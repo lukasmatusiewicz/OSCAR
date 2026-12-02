@@ -2,9 +2,12 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { EncryptionService } from '../../src/security/EncryptionService.js';
-import { DecryptedTaskPayload } from '@oscar/shared';
+import { DecryptedTaskPayload, TaskEntitySchema } from '@oscar/shared';
 import { inProcessApp } from '../helpers/inProcessApp.js';
 import { logger } from '../../src/utils/logger.js';
+
+const ENTITY_ID_PATTERN = /^[a-zA-Z0-9_-]{20,36}$/;
+const MEMO_ID_BATCH_SIZE = 25;
 
 describe('Tasks Route Integration', () => {
   let taskStore: TaskStore;
@@ -78,6 +81,8 @@ describe('Tasks Route Integration', () => {
 
       expect(res.status).toBe(201);
       expect(res.body.id).toMatch(/^task_/);
+      expect(() => TaskEntitySchema.parse(res.body)).not.toThrow();
+      expect(res.body.memoId).toMatch(ENTITY_ID_PATTERN);
       expect(res.body.category).toBe('WORK');
       expect(res.body.priority).toBe('HIGH');
       expect(res.body.status).toBe('DRAFT');
@@ -96,6 +101,26 @@ describe('Tasks Route Integration', () => {
       expect(decrypted.contactPerson).toBe('Dr. Klaus Schmidt');
       expect(decrypted.amount).toBe('5000 EUR');
       expect(decrypted.scheduledTime).toBe('14:30');
+    });
+
+    it('generates schema-compliant ids for every task even with degenerate Math.random', async () => {
+      const randomSpy = vi.spyOn(Math, 'random');
+      try {
+        for (let i = 0; i < MEMO_ID_BATCH_SIZE; i++) {
+          randomSpy.mockReturnValue(i % 2 === 0 ? 0 : Number.MIN_VALUE);
+          const res = await inProcessApp(app)
+            .post('/api/tasks')
+            .set('x-oscar-encryption-key', testKeyBase64)
+            .send({ title: `Batch Task ${i}` });
+
+          expect(res.status).toBe(201);
+          expect(res.body.memoId).toMatch(ENTITY_ID_PATTERN);
+          expect(res.body.id).toMatch(ENTITY_ID_PATTERN);
+          expect(() => TaskEntitySchema.parse(res.body)).not.toThrow();
+        }
+      } finally {
+        randomSpy.mockRestore();
+      }
     });
 
     it('rejects manual task creation with invalid data returning 400', async () => {
