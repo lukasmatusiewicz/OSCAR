@@ -18,7 +18,7 @@ Run cross-model or independent Checker subagents against this checklist **before
 ### 1. Crypto & Auth Reality
 - [ ] **Key Lifecycle**: Verify AES-256-GCM session keys are generated client-side, transmitted only via `X-Oscar-Encryption-Key`, and zeroed in `finally` blocks (`EncryptionService.zeroKey`) after every cryptographic operation.
 - [ ] **Key Management & Dev Fallback Policy**: Confirm `OSCAR_MASTER_KEY` is required in production (`NODE_ENV=production`) with zero hardcoded production keys; verify any ephemeral/dev-only fallback key behavior is strictly gated to non-production environments and never logs raw key material.
-- [ ] **Auth & CORS Boundaries**: Verify strict CORS origin enforcement, `401` on missing session keys, `400` (`InvalidKeyError`) on malformed keys, `422` (`DecryptionError` / `DECRYPTION_FAILED`) on tampered/wrong-key decryption failures, and least-privilege route access.
+- [ ] **Auth & CORS Boundaries**: Verify strict CORS origin enforcement, `400` (`InvalidKeyError` / `INVALID_ENCRYPTION_KEY`) on missing or malformed session keys (outside `OSCAR_MASTER_KEY` or `NODE_ENV=development` fallback), `422` (`DecryptionError` / `DECRYPTION_FAILED`) on tampered/wrong-key decryption failures, and least-privilege route access.
 - [ ] **Secrets Scan & GitHub Push Protection**: Confirm zero API keys, service account credentials, or `.env` secrets are committed to Git history or bundled into client build artifacts. Synthetic secret tokens in tests (e.g., AWS/Slack/JWT fixtures) MUST be constructed via runtime string concatenation (e.g., `'AKIA' + '...'` or `'xoxb-' + '...'`) so GitHub Push Protection secret scanning never blocks legitimate test suites.
 
 ### 2. Adversarial Privacy Probes
@@ -29,7 +29,7 @@ Run cross-model or independent Checker subagents against this checklist **before
 ### 3. README / Spec Parity
 - [ ] **Status Codes & Schemas**: Verify `docs/spec/openapi.yaml` matches Express route implementations (e.g., `POST /api/memos` returns `201 Created`, error responses match `ValidationError` / `ServerError` schemas).
 - [ ] **Verified Metrics**: Ensure test counts, coverage figures, and supported features in `README.md` and `docs/spec/` match actual command outputs.
-- [ ] **Links & Quickstart**: Validate all internal documentation links, CLI commands, and local/Docker quickstart steps against a clean environment.
+- [ ] **Links & Quickstart**: Validate all internal documentation links, CLI commands, and local quickstart steps against a clean environment.
 
 ### 4. Mutation & Weak-Test Check
 - [ ] **Route Decryption Verification**: Confirm tests actually decrypt persisted `encryptedPayload` blobs with the client key to verify round-trip integrity rather than asserting only HTTP status codes.
@@ -39,7 +39,7 @@ Run cross-model or independent Checker subagents against this checklist **before
 ### 5. Startup & Failure-Mode Resilience
 - [ ] **Fail-Fast Credential Probes**: Verify server startup validates required runtime configuration and fails fast with actionable diagnostics when critical dependencies are misconfigured.
 - [ ] **Process Handlers**: Confirm graceful shutdown on `SIGINT`/`SIGTERM` and unhandled rejection/exception logging without leaking PII.
-- [ ] **4xx / 5xx Mapping**: Verify Zod validation errors and `InvalidKeyError` map to `400`, `DecryptionError` to `422`, payload size limits to `413`, unsupported media types to `415`, missing keys to `401`, and unexpected errors to sanitized `500` responses.
+- [ ] **4xx / 5xx Mapping**: Verify Zod validation errors, malformed JSON `SyntaxError`, and `InvalidKeyError` (including missing or malformed session keys outside `OSCAR_MASTER_KEY` / `NODE_ENV=development` fallback) map to `400`, `NotFoundError` to `404`, payload size limits (`PayloadTooLargeError`) to `413`, unsupported media types (`UnsupportedMediaTypeError`) to `415`, `DecryptionError` to `422`, and unexpected errors to sanitized `500` responses.
 
 ### 6. Frontend Error / Offline UX
 - [ ] **Key Loss Messaging**: Verify clear user guidance when the client-side session encryption key is missing, cleared, or rotated.
@@ -48,6 +48,6 @@ Run cross-model or independent Checker subagents against this checklist **before
 
 ### 7. CI/CD & Hygiene
 - [ ] **Workflow Hardening**: Confirm `.github/workflows/ci.yml` enforces least-privilege `permissions: { contents: read }`, `concurrency` cancellation, and explicit `timeout-minutes` on every job.
-- [ ] **Coverage Gates & Engines**: Verify Vitest coverage thresholds and consistent `"engines": { "node": ">=20.6.0" }` across root, `server/`, and `client/` `package.json` files.
+- [ ] **Coverage Gates & Engines**: Verify Vitest coverage thresholds and consistent `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json` files.
 - [ ] **Lockfiles & No Duplicate Specs**: Confirm `package-lock.json` files are up to date and no duplicate test suites (e.g., root `tests/e2e/`) or redundant manifests (`manifest.json`) exist.
 - [ ] **Atomic Commits & Zero-File-Touch Governance**: Verify all PR commits are atomic Conventional Commits (`feat(...)`, `docs(...)`, `chore(...)`, etc.) and that the Master Orchestrator maintained Zero-File-Touch boundaries (delegating code/doc edits to PoLP-scoped subagents).
