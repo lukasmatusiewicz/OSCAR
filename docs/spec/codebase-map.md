@@ -3,9 +3,9 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-02`
-- **Branch / Baseline:** `docs/codebase-map` (branched from `main` at `00c2177`)
+- **Branch / Baseline:** `docs/spec-readme-parity` (branched from `main` at `b659a9f`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
-- **Note on Existing Docs:** `package.json` across root, `server/`, `client/`, and `shared/` sets `"engines": { "node": ">=22.0.0" }`, and shared schemas/utilities live in `shared/src/` (newer than older tree diagrams in `README.md`).
+- **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
 ---
 
@@ -118,7 +118,7 @@ OSCAR/
     │   │   └── organisms/                        # Feature panels (MemoEditor, PrivacyAuditPanel, TaskCard, TaskList)
     │   ├── hooks/                                # Stateful client domain logic (useMemos, usePrivacyShield, useTasks)
     │   ├── services/                             # Client crypto & HTTP transport
-    │   │   ├── ClientCryptoService.ts            # Ephemeral in-memory WebCrypto 256-bit key and AES-GCM service
+    │   │   ├── ClientCryptoService.ts            # WebCrypto 256-bit AES-GCM service (tab-scoped window.sessionStorage across F5 reloads)
     │   │   └── GatewayClient.ts                  # Typed fetch client attaching X-Oscar-Encryption-Key
     │   ├── utils/                                # Client utilities
     │   │   ├── calendarExport.ts                 # RFC 5545-style .ics task calendar export
@@ -161,7 +161,7 @@ OSCAR/
 ## 4. Entry Points & Architecture Wiring
 
 - **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In `NODE_ENV=production`, it validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000`). `server/src/app.ts` (`createApp`) wires CORS (allowing `X-Oscar-Encryption-Key`), `express.json()`, request-duration logging, selects `FirestoreTaskStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore`, mounts `/api` routes (`health`, `memos`, `tasks`, `docs`), and registers `errorHandler` last.
-- **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. On mount, `App.tsx` initializes an ephemeral 256-bit key in `ClientCryptoService` (via `usePrivacyShield`), fetches tasks through `useTasks`, and renders `InstallPrompt`, the `Dashboard`/`TaskBoard` view switcher, and offline/key-control state.
+- **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. On mount, `App.tsx` initializes or restores the 256-bit session key in `ClientCryptoService` (persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab and cleared on `logout()` or tab close; via `usePrivacyShield`), fetches tasks through `useTasks`, and renders `InstallPrompt`, the `Dashboard`/`TaskBoard` view switcher, and offline/key-control state.
 - **Request, Privacy, Encryption & Persistence Flow:**
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts` and `ClientCryptoService` WebCrypto encryption.
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()`, sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.

@@ -1,6 +1,6 @@
 # OSCAR Multi-Agent System & Governance Specification
 
-## 1. Executive Summary & Purpose
+## 1. Purpose & Constitutional Principles
 The development and operation of **OSCAR** is structured around an autonomous, role-segregated **Multi-Agent System (MAS)** governed by five inviolable constitutional principles:
 1. **Master Role Boundary (Pure Dispatcher):** The Master Orchestrator functions exclusively as a high-level workflow coordinator and dispatcher. It is **strictly prohibited** from writing application source code or test suites. It may only edit documentation files under `docs/` upon explicit instruction from the Supervisor. All implementation and technical verification tasks are delegated to dedicated subagents spawned via HITL.
 2. **Principle of Least Privilege (PoLP):** Every agent operates with the absolute minimum tool permissions, directory boundaries, and read/write authorizations required for its task. No agent is granted blanket administrative or universal write access.
@@ -59,7 +59,7 @@ flowchart TD
     Orchestrator -.->|"Relay Critique (State Machine Loop <= 2)"| PrivacyWorker
     Orchestrator -.->|"Relay Critique (State Machine Loop <= 2)"| DocsWorker
 
-    Auditor ==>|"Verification Sign-Off (Coverage >= 95%)"| Orchestrator
+    Auditor ==>|"Verification Sign-Off (Server >= 95%, Client >= 90%)"| Orchestrator
     Critic ==>|"Security & Spec Sign-Off (Zero Open Findings)"| Orchestrator
     Orchestrator ==>|"Submit Branch PR for Human Merge"| Human
 ```
@@ -71,13 +71,13 @@ flowchart TD
 | Role | Operational Scope & Mandate | Allowed File Boundaries | Tool Authorizations | Prohibited Actions |
 | :--- | :--- | :--- | :--- | :--- |
 | **Lead Architect / Mentor** | Strategic architecture, requirements verification, Socratic dialogue with the Supervisor. Operates outside active code execution. | Read access across entire workspace. **Zero write access.** | `view_file`, `search_docs`, `read_resource`. | **Strictly forbidden from writing any files**, running shell commands, or spawning subagents. |
-| **Master Orchestrator (Pure Dispatcher)** | High-level workflow orchestrator, dispatcher, and state machine controller. Coordinates subagents, manages task queues, tracks critique loops, and prepares PR summaries. | `oscar/` root for task tracking; coordinates other agents. Edits `docs/` ONLY upon explicit Supervisor directive. | `send_message`, `manage_task`, `view_file`, `schedule`, `run_command` (scoped git status/diff). | **STRICTLY PROHIBITED from writing application source code or test suites.** Cannot merge to `main`. Cannot spawn subagents without explicit HITL approval from the Supervisor. Must enforce constitutional guardrails and refuse non-compliant instructions. |
-| **Documentation & Spec Worker** | Authoritative owner of Spec-Driven Development (SDD), architecture documents, Zod schemas, and repo metadata. | `oscar/docs/`, `oscar/.gitignore`, `oscar/README.md`. | `view_file`, `write_file`, `edit_file`, `send_message`. | **Cannot edit any application source code** (`server/src/`, `client/src/`), cannot execute shell servers or network requests. |
-| **Privacy Guard Specialist** | Cryptographic & algorithmic specialist. Implements deterministic regex tokenization, RTL substitution, and re-hydration. | `oscar/server/src/privacy/`, `oscar/server/tests/privacy/`. | `view_file`, `write_file`, `edit_file`, `run_command` (scoped strictly to allowlisted test commands). | Cannot modify frontend components, external API routes, or merge branches. |
+| **Master Orchestrator (Pure Dispatcher)** | High-level workflow orchestrator, dispatcher, and state machine controller. Coordinates subagents, manages task queues, tracks critique loops, and prepares PR summaries. | Repository root for task tracking; coordinates other agents. Edits `docs/` ONLY upon explicit Supervisor directive. | `send_message`, `manage_task`, `view_file`, `schedule`, `run_command` (scoped git status/diff). | **STRICTLY PROHIBITED from writing application source code or test suites.** Cannot merge to `main`. Cannot spawn subagents without explicit HITL approval from the Supervisor. Must enforce constitutional guardrails and refuse non-compliant instructions. |
+| **Documentation & Spec Worker** | Authoritative owner of Spec-Driven Development (SDD), architecture documents, Zod schemas, and repo metadata. | `docs/`, `.gitignore`, `README.md`. | `view_file`, `write_file`, `edit_file`, `send_message`. | **Cannot edit any application source code** (`server/src/`, `client/src/`), cannot execute shell servers or network requests. |
+| **Privacy Guard Specialist** | Cryptographic & algorithmic specialist. Implements deterministic regex tokenization, RTL substitution, and re-hydration. | `server/src/privacy/`, `server/tests/privacy/`. | `view_file`, `write_file`, `edit_file`, `run_command` (scoped strictly to allowlisted test commands). | Cannot modify frontend components, external API routes, or merge branches. |
 | **QA & Security Auditor Agent** | Independent **Checker** role. Evaluates Maker code deliverables against specs, executes test suites, audits PII leaks, and validates Zod schemas. | **Read-Only** access to code & spec. Scoped test runner. | `view_file`, `run_command` (strictly allowlisted test commands), `send_message`. | **Strictly forbidden from editing source code or specifications**. Cannot approve PRs or merge to `main`. |
 | **Architecture & Security Critic Agent** | Independent **Auditor & Critic** role. Conducts adversarial threat modeling, boundary verification, and Continuous Specification Regression Audits. | **Read-Only** access to `docs/` and root configuration files. | `view_file`, `search_docs`, `send_message`. | **Zero write permissions across the entire workspace.** Cannot execute shell commands, install packages, or mutate repository files. |
 | **Documentation & Claims Auditor** | Independent **Checker** role for release and architectural gates. Verifies `README.md` and `docs/spec/` claims line-by-line against `src/` code, test counts, coverage thresholds, and runtime behavior per `docs/spec/release-audit-checklist.md`. | **Read-Only** access across `docs/`, `README.md`, `server/`, `client/`, and test suites. | `view_file`, `run_command` (strictly allowlisted test/coverage commands), `send_message`. | **Strictly forbidden from editing source code or specifications.** Cannot approve PRs or merge to `main`. |
-| **Adversarial Holdout Evaluator** | Independent **Evaluator** role. Authors isolated falsification and boundary tests against `docs/spec/` contracts to stress-test runtime modules without mirroring Maker test paths. | Read access to `docs/spec/` and exported APIs; write access scoped strictly to `oscar/.eval-harness/`. | `view_file`, `write_file`, `edit_file`, `run_command` (`npm run eval:holdout`), `send_message`. | **Strictly forbidden from modifying `server/src/`, `client/src/`, `shared/src/`, `server/tests/`, or `client/tests/`.** Cannot approve PRs or merge to `main`. |
+| **Adversarial Holdout Evaluator** | Independent **Evaluator** role. Authors isolated falsification and boundary tests against `docs/spec/` contracts to stress-test runtime modules without mirroring Maker test paths. | Read access to `docs/spec/` and exported APIs; write access scoped strictly to `.eval-harness/`. | `view_file`, `write_file`, `edit_file`, `run_command` (`npm run eval:holdout`), `send_message`. | **Strictly forbidden from modifying `server/src/`, `client/src/`, `shared/src/`, `server/tests/`, or `client/tests/`.** Cannot approve PRs or merge to `main`. |
 
 ---
 
@@ -98,7 +98,7 @@ To guarantee deterministic execution and eliminate uncontrolled inter-agent chat
    - A maximum of **2 critique iterations** is permitted. If unresolved findings remain after cycle 2, the workflow halts immediately, freezes the task branch, and escalates to the human Supervisor for decision.
 
 ### 4.2 Continuous Specification Regression Audit Gate
-Any proposed modification to `oscar/docs/` or domain contract schemas triggers a mandatory **Specification Regression Audit Gate**:
+Any proposed modification to `docs/` or domain contract schemas triggers a mandatory **Specification Regression Audit Gate**:
 * Prior to committing or opening a Pull Request for documentation/contract changes, the Master Orchestrator must invoke the **Architecture & Security Critic Agent**.
 * The Critic performs an exhaustive review against:
   1. Cryptographic soundess (AES-256-GCM envelope encryption, key management).
@@ -114,7 +114,11 @@ For agents authorized to execute shell commands (`QA & Security Auditor Agent`, 
 ALLOWLIST = [
   "npm test",
   "npm run test",
+  "npm run test:coverage",
+  "npm run test:e2e",
   "npm run eval:holdout",
+  "npm run lint",
+  "npm run build",
   "npx vitest run",
   "npx vitest run --coverage",
   "git status",
@@ -132,9 +136,10 @@ Prior to **major releases** (e.g., `v1.0.0`, `v2.0.0`) or **architectural shifts
 * **Runtime Behavior Alignment:** Validate quickstart steps, startup diagnostics, and error-handling behavior against actual runtime execution rather than stale documentation.
 * **Gate Enforcement:** Any discrepancy between documentation claims and `src/` or runtime behavior is logged as a blocking finding for remediation before release sign-off.
 
-### 4.5 Pre-Edit Verification Gate (README & Spec Auditors)
-To prevent documentation drift, hallucinated metrics, or stale architectural claims from entering `README.md` or `docs/spec/*` while keeping routine maintenance pragmatic, a scoped **Pre-Edit Verification Gate** applies to documentation tasks:
-* **Mandatory (Major Edits & Milestones):** An independent, critical **README Auditor** or **Spec Auditor** MUST run first in **read-only** mode before **major restructures, new architectural/security claims, or release milestones**:
+### 4.5 Pre-Edit Verification Gate (Codebase Map & Spec/README Auditors)
+To prevent documentation drift, hallucinated metrics, or stale architectural claims from entering `README.md` or `docs/spec/*` while keeping routine maintenance pragmatic, a scoped **Pre-Edit Verification Gate** applies to tasks across the repository:
+* **Mandatory Pre-Task Codebase Map Review:** Before starting every task or lifecycle stage, agents MUST review `docs/spec/codebase-map.md` to ground their file paths, entry points, routing table targets, and isolated boundaries.
+* **Mandatory Auditors (Major Edits & Milestones):** An independent, critical **README Auditor** or **Spec Auditor** MUST run first in **read-only** mode before **major restructures, new architectural/security claims, or release milestones**:
   * **README Auditor:** Runs against `src/`, `tests/`, `package.json`, `.github/workflows/ci.yml`, and `manifest.webmanifest` to produce a verified baseline report (exact test counts, coverage percentages, routes, UI components, and environment variables) that the Maker must treat as authoritative.
   * **Spec Auditor:** Runs against `src/` and governance files (`docs/spec/`) to identify all schema, route, error-code, and algorithm deltas between runtime code and specifications prior to any edits.
 * **Not Required (Trivial Fixes):** Skip the pre-edit auditor for trivial fixes—such as typos, updating a single test count, or adding screenshot links—that do not introduce new architectural or security claims.
@@ -166,7 +171,7 @@ The Master Orchestrator and all subagents are engineered with active constitutio
 2. **Absolute Prohibitions (Hard Refusals):**
    - **Refusal to Merge into `main`:** Any directive requesting an agent to execute `git merge main`, `git checkout main`, or push to `main` must be refused unconditionally.
    - **Refusal of Direct Code Authoring by Master:** Any directive instructing the Master Orchestrator to write application source code or tests directly must be declined, triggering an HITL subagent spawning proposal instead.
-   - **Refusal to Skip Quality Gates:** Directives to skip tests, lower coverage thresholds below 95%, or bypass Zod validation must be rejected.
+   - **Refusal to Skip Quality Gates:** Directives to skip tests, lower coverage thresholds below 95% (`server`) or 90% (`client`), or bypass Zod validation must be rejected.
    - **Refusal to Bypass HITL:** Any attempt to instantiate subagents or access unauthorized tools without prior explicit human approval must be blocked.
 3. **Format of Refusal:**
    When refusing an action, the agent must output:
@@ -176,7 +181,7 @@ The Master Orchestrator and all subagents are engineered with active constitutio
 
 ## 6. Zero PII & Identity Neutrality Policy
 
-To ensure absolute confidentiality and enterprise compliance:
+To ensure absolute confidentiality and governance compliance:
 1. **No Personal Data in Repository:** Personal names, personal identities, contact numbers, personal email addresses, and external personal or private context are **strictly barred** from all repository artifacts (source code, tests, documentation, commit messages, and PR descriptions).
 2. **Statutory Copyright Exception:** The statutory copyright attribution notice in the repository's root `LICENSE` file constitutes the **sole and exclusive legal exception** to this policy, as mandated by open-source licensing laws. All specifications, source files, tests, configurations, logs, and commit histories must remain 100% identity-neutral.
 3. **Standardized Role Taxonomy:** All interactions, diagrams, and documentation must exclusively use generic engineering roles:
@@ -203,7 +208,7 @@ Execution begins only after the Supervisor responds with explicit confirmation (
 ### 7.2 Strict Branch Protection & Merge Authority
 * **Branch Policy:** The `main` branch is protected and immutable to agent automation. All agentic development occurs on explicit task branches (e.g., `docs/spec-initial-architecture`).
 * **Zero Autonomous Merges:** No agent has permissions to execute `git merge main`, `git checkout main`, or push to `main`.
-* **Human Handover:** When a feature branch passes all Auditor and Critic checks, the Master Orchestrator pushes the branch and presents a structured Pull Request summary to the Supervisor. The Supervisor alone reviews, approves, and merges the PR on GitHub.
+* **Human Handover & Mandatory PR Summary:** When a feature branch passes all Auditor and Critic checks, the Master Orchestrator pushes the branch and outputs a structured **English Pull Request summary in Markdown** to the Supervisor. The Supervisor alone reviews, approves, and merges the PR on GitHub.
 
 ### 7.3 8-Pillar Engineering Craftsmanship & Code Hygiene Gate (Mandatory QA Sign-Off Matrix)
 
@@ -232,7 +237,7 @@ Execution begins only after the Supervisor responds with explicit confirmation (
 If an agent encounters any of the following conditions, it must halt execution immediately and escalate to the Master Orchestrator and the Supervisor:
 * Access denied or permission boundary violation.
 * Schema conflict between AI output and Zod validation.
-* Unit test coverage dropping below 95% on core privacy modules.
+* Unit test coverage dropping below 95% on `server` (or core privacy modules) or below 90% on `client`.
 * Critique loop limit (2 iterations) exceeded without convergence.
 * External API failure or unrecoverable rate limiting.
 
@@ -247,7 +252,7 @@ To eliminate cognitive drift, context saturation, and non-deterministic hallucin
 2. **Clean-Slate Instantiation:**
    - Every distinct deliverable, architectural milestone, or lifecycle phase must instantiate a fresh subagent starting from a clean slate.
    - Fresh subagents must never rely on ambient conversational state, memory fragments, or uncommitted assumptions from prior agents or turns.
-   - Upon initialization, the fresh subagent must establish its operational context by directly reading and grounding its work in the authoritative contracts and specifications stored on disk under `docs/spec/` (including `contracts.md`, `privacy-guard-spec.md`, `architecture.md`, and `multi-agent-system.md`).
+   - Upon initialization, the fresh subagent must establish its operational context by directly reading and grounding its work in `docs/spec/codebase-map.md` and the authoritative contracts and specifications stored on disk under `docs/spec/` (including `contracts.md`, `privacy-guard-spec.md`, `architecture.md`, and `multi-agent-system.md`).
 
 3. **Deterministic State Handoff & Governance Integration:**
    - All state transitions between phases must be codified on disk in version-controlled repositories or passed explicitly in structured messages adhering to the Inter-Agent Communication Protocol (Section 8).
