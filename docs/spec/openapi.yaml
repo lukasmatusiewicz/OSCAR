@@ -6,7 +6,7 @@ info:
   contact:
     name: OSCAR Core Engineering Team
   license:
-    name: Proprietary
+    name: MIT
 
 servers:
   - url: http://localhost:3000
@@ -48,11 +48,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/CreateMemoResponse'
         '400':
-          description: Validation failure or malformed JSON payload
+          description: Validation failure, malformed JSON payload (SyntaxError), or missing/invalid encryption key (INVALID_ENCRYPTION_KEY)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ValidationError'
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '413':
+          description: Payload too large (PayloadTooLargeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '415':
+          description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error (zero PII, zero stack trace leaked)
           content:
@@ -67,6 +81,7 @@ paths:
       summary: List encrypted tasks
       description: Retrieves all persisted tasks with AES-256-GCM ciphertext payloads. Queryable metadata (category, priority, status, tags) remains visible for indexing while sensitive titles, summaries, and subtasks remain strictly encrypted.
       operationId: listTasks
+      security: []
       responses:
         '200':
           description: List of stored encrypted task entities
@@ -103,11 +118,25 @@ paths:
               schema:
                 $ref: '#/components/schemas/TaskEntity'
         '400':
-          description: Validation failure
+          description: Validation failure, malformed JSON payload (SyntaxError), or missing/invalid encryption key (INVALID_ENCRYPTION_KEY)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ValidationError'
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '413':
+          description: Payload too large (PayloadTooLargeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '415':
+          description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
@@ -145,17 +174,31 @@ paths:
               schema:
                 $ref: '#/components/schemas/TaskEntity'
         '400':
-          description: Validation failure
+          description: Validation failure, malformed JSON payload (SyntaxError), or missing/invalid encryption key (INVALID_ENCRYPTION_KEY)
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/ValidationError'
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
         '404':
           description: Task not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotFoundError'
+        '413':
+          description: Payload too large (PayloadTooLargeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '415':
+          description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '422':
           description: Decryption failed (DECRYPTION_FAILED) due to wrong/rotated session key or tampered ciphertext
           content:
@@ -174,6 +217,7 @@ paths:
       summary: Delete task
       description: Permanently removes a task entity from the persistent store.
       operationId: deleteTask
+      security: []
       parameters:
         - name: id
           in: path
@@ -250,13 +294,19 @@ paths:
             text/yaml:
               schema:
                 type: string
+        '500':
+          description: OpenAPI specification not found or failed to read specification file
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
 
   /api/docs:
     get:
       tags:
         - Documentation
       summary: Interactive API documentation viewer (HTML)
-      description: Serves an interactive API explorer interface (e.g. Swagger UI or Redoc) for exploring and executing OSCAR Gateway endpoints.
+      description: Serves the interactive Scalar API Reference (@scalar/api-reference) HTML viewer for exploring and executing OSCAR Gateway endpoints.
       operationId: getDocsHtml
       security: []
       responses:
@@ -273,7 +323,7 @@ components:
       type: apiKey
       in: header
       name: X-Oscar-Encryption-Key
-      description: 256-bit Base64 or Hex AES-GCM session key used for zero-knowledge envelope encryption and decryption across the API boundary.
+      description: 32-byte (256-bit) Base64-encoded AES-256-GCM session key supplied per request over TLS for envelope encryption and decryption across the API boundary (64-character hex format is only accepted via the server-side OSCAR_MASTER_KEY environment variable).
 
   schemas:
     PIIType:
@@ -563,6 +613,12 @@ components:
             - string
             - 'null'
           description: Colloquial or explicit time specification
+        scheduledDate:
+          type:
+            - string
+            - 'null'
+          format: date-time
+          description: ISO 8601 scheduled date string or null
       description: In-memory decrypted cleartext task payload with post-rehydration bounds expansion
 
     TaskEntity:

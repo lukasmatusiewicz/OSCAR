@@ -4,8 +4,8 @@
 
 [![Release](https://img.shields.io/badge/Release-v1.0.0-blue.svg)](package.json)
 [![Architecture](https://img.shields.io/badge/Architecture-Spec--Driven-0A66C2.svg)](docs/spec/architecture.md)
-[![Testing](https://img.shields.io/badge/Testing-608%2F608%20Passing%20(100%25)-brightgreen.svg)](#verification--metrics)
-[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.27%25%20br.%20%7C%20Client%2090.87%25%20br.-brightgreen.svg)](#verification--metrics)
+[![Testing](https://img.shields.io/badge/Testing-637%2F637%20Passing%20(100%25)-brightgreen.svg)](#verification--metrics)
+[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.27%25%20br.%20%7C%20Client%2091.64%25%20br.-brightgreen.svg)](#verification--metrics)
 [![Regulatory](https://img.shields.io/badge/Regulatory-EU%20AI%20Act%20Art.%2013%20Provenance%20Fields-purple.svg)](docs/spec/multi-agent-system.md)
 [![PWA](https://img.shields.io/badge/PWA-Installable%20Manifest-success.svg)](client/public/manifest.webmanifest)
 [![CI / Vitest Pipeline](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml/badge.svg)](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml)
@@ -18,8 +18,8 @@
 
 OSCAR is currently an initial **v1.0 MVP prototype**.
 
-* **What works today:** single-user task extraction from memos, local PII masking before LLM calls, Gemini structured outputs with a deterministic offline fallback, `AES-256-GCM` encryption at rest in Firestore, and an installable PWA manifest.
-* **Long-term goal:** evolving OSCAR into a full-featured, privacy-first personal assistant capable of safely handling sensitive personal documents—including a **confidential personal knowledge base (Confidential RAG)** where users can ingest sensitive documents (e.g., medical results, contracts) and query them via Gemini without exposing PII (storing encrypted originals at rest while sending only masked context chunks to the LLM, alongside future client-side E2EE, multi-device key sync, and isolated holdout evaluation).
+* **What works today:** single-user task extraction from memos, local PII masking before LLM calls, Gemini structured outputs with a deterministic offline fallback, `AES-256-GCM` encryption at rest in Firestore, an installable PWA manifest, and an isolated adversarial holdout harness (`.eval-harness/` via `npm run eval:holdout`).
+* **Long-term goal:** evolving OSCAR into a privacy-first personal assistant capable of safely handling sensitive personal documents—including a **confidential personal knowledge base (Confidential RAG)** where users can ingest sensitive documents (e.g., medical results, contracts) and query them via Gemini without exposing PII (storing encrypted originals at rest while sending only masked context chunks to the LLM, alongside future multi-tenant auth, passphrase-derived cross-device E2EE keys, and Service Worker asset caching).
 
 ---
 
@@ -40,7 +40,7 @@ flowchart LR
 ### Repository Layers
 1. **Specifications & Contracts (`docs/spec/`):** OpenAPI 3.1, Zod schemas, PII masking rules, and system architecture.
 2. **Application Runtimes (`server/` & `client/`):** Express 5 gateway and React 18 Vite PWA implementing the contracts.
-3. **Automated Verification (`server/tests/` & `client/tests/`):** 608 unit, integration, adversarial, and DOM privacy tests.
+3. **Automated Verification (`server/tests/`, `client/tests/` & `.eval-harness/`):** 637 standard unit, integration, adversarial, and DOM privacy tests across 48 suites, plus 28 isolated adversarial holdout tests across 3 suites in `.eval-harness/`.
 4. **Agent Governance (`docs/spec/multi-agent-system.md` & `docs/spec/release-audit-checklist.md`):** Maker-Checker-Critic roles, pre-edit auditors, and release audit checklist.
 
 ---
@@ -50,8 +50,8 @@ flowchart LR
 OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prototype/showcase that masks sensitive PII locally before sending memos to a cloud LLM, then rehydrates extracted tasks and stores encrypted payloads at rest.
 
 ### 1. Privacy Guard & Encryption
-* **Encryption at Rest (Session Key over TLS):** AES-256-GCM encryption at rest with a per-request 256-bit session key generated in-memory on the client (`crypto.getRandomValues`) and supplied over TLS, using random 96-bit IVs and 128-bit authentication tags. Server-side memory zeroing (`Buffer.fill(0)`) is applied as best-effort cleanup on key buffers (subject to JS runtime/GC semantics).
-* **Multilingual Deterministic NER `PrivacyGuard`:** Deterministic algorithmic + regex NER heuristics combining regex scanners (`SECRET_KEY`, `IBAN`, `EMAIL`, `PHONE`, `AMOUNT_MONEY`, `NATIONAL_ID`, `ADDRESS`, `HEALTH_DATA`) with multilingual (PL/DE/EN) morphological lemmatization (`LinguisticNormalizer`), temporal boundary protection (`TemporalResolver`), deterministic token mapping (`{{PERSON_1}}` / `[PERSON_1]`, `{{PHONE_1}}` / `[PHONE_1]`, `{{EMAIL_1}}` / `[EMAIL_1]`), and an optional Tier-2 ML extension point (`maskAsync`, currently unused in production routes).
+* **Encryption at Rest (Session Key over TLS):** AES-256-GCM encryption at rest with a per-request 256-bit session key generated on the client (`crypto.getRandomValues`, persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab) and supplied over TLS, using random 96-bit IVs and 128-bit authentication tags. Server-side memory zeroing (`Buffer.fill(0)`) is applied as best-effort cleanup on key buffers (subject to JS runtime/GC semantics).
+* **Multilingual Deterministic NER `PrivacyGuard`:** Deterministic algorithmic + regex NER heuristics combining regex scanners (`SECRET_KEY`, `IBAN`, `EMAIL`, `PHONE`, `AMOUNT_MONEY`, `NATIONAL_ID`, `ADDRESS`, `HEALTH_DATA`) with multilingual (PL/DE/EN) morphological lemmatization (`LinguisticNormalizer`), temporal boundary protection (`TemporalResolver`), deterministic bracketed token mapping (`[PERSON_1]`, `[PHONE_1]`, `[EMAIL_1]`), and an optional Tier-2 ML extension point (`maskAsync`, currently unused in production routes).
 
 ### 2. Gemini 2.5 Flash Gateway & Fallback Extractor
 * **Structured Output Cloud Inference:** Built on the official Google GenAI SDK (`@google/genai`) targeting `gemini-2.5-flash` with JSON Schema output (`responseSchema`) and `<user_memo>` XML prompt-injection sandboxing.
@@ -65,7 +65,7 @@ OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prot
 * **Zero-PII Logging:** Structured JSON and console telemetry across both client and server (`debug`, `info`, `warn`, `error`) with correlation IDs and latency instrumentation, avoiding raw PII or key material in log outputs.
 
 ### 5. Responsive UI & PWA Manifest
-* **Mobile-First Atomic Design:** Built down to `360px` viewports with a responsive CSS grid, high-contrast light slate UI, segmented nav switcher (`Intake` / `Task Board`), `PrivacyAuditPanel` (`Simulate Offline` demo switch + Lock/Init Key control), undecryptable/sync-error banners, installable PWA manifest (`manifest.webmanifest`) + `InstallPrompt`, and 1-click **RFC 5545-style `.ics` iCalendar export** (without 75-octet line folding) for scheduled tasks.
+* **Mobile-First Atomic Design:** Built down to `360px` viewports with a responsive CSS grid, high-contrast light slate UI, segmented nav switcher (`Dashboard` / `Task Board`), `PrivacyAuditPanel` (`Simulate Offline` demo switch + Lock/Init Key control), undecryptable/sync-error banners, installable PWA manifest (`manifest.webmanifest`) + `InstallPrompt`, and 1-click **RFC 5545-style `.ics` iCalendar export** (without 75-octet line folding) for scheduled tasks.
 
 ---
 
@@ -73,16 +73,17 @@ OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prot
 
 ### What Works Today
 * **Single-User Prototype/Showcase:** Runs locally with the in-memory `TaskStore` or against Google Cloud Firestore.
-* **Automated Test Suite:** 608 passing tests across 46 suites (376 server, 232 client).
+* **Automated Test Suite:** 637 passing standard tests across 48 suites (392 `server` tests / 20 suites, 245 `client` tests / 28 suites).
+* **Isolated Adversarial Holdout Harness (`.eval-harness/`):** 28 passing holdout tests across 3 suites (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
 * **AES-256-GCM Encryption at Rest:** Per-request 256-bit session key supplied over TLS with 96-bit IVs and 128-bit auth tags.
 * **Deterministic NER & Offline Fallback:** Algorithmic + regex NER heuristics (PL/DE/EN) and `< 5ms` `DeterministicFallbackExtractor` when Gemini is unreachable or omitted.
 * **Demo Controls & PWA Manifest:** `Simulate Offline` demo switch in `PrivacyAuditPanel` and an installable `manifest.webmanifest`.
 
 ### Roadmap (Future Goals)
 * **Multi-Tenant Authentication (v2.0):** User accounts, authentication, and per-tenant data isolation are not yet implemented.
-* **Client-Side E2EE / Passphrase-Derived Keys (v2.0):** The 256-bit session key is currently ephemeral in-memory and lost on page reload (`F5`), so tasks encrypted in a prior session cannot be decrypted after reload until passphrase-derived keys / auth are added.
+* **Client-Side E2EE / Passphrase-Derived Keys (v2.0):** The 256-bit random session key is currently persisted in tab-scoped `window.sessionStorage` (`oscar_session_key`), surviving `F5` reloads within the same browser tab and cleared on `logout()` or tab close; cross-tab/cross-device passphrase-derived keys and user auth remain on the v2.0 roadmap.
 * **Service Worker Asset Caching:** The PWA manifest is installable, but Service Worker offline asset caching is not yet implemented.
-* **Isolated Holdout Test Harness:** All 608 tests live in the main repository; a separate holdout evaluation harness remains a future goal.
+* **Confidential RAG (v2.0):** Encrypted personal document ingestion and masked-context retrieval via Gemini.
 
 ---
 
@@ -102,7 +103,7 @@ sequenceDiagram
     participant DB as Cloud Firestore<br/>(Atomic writeBatch)
 
     User->>UI: Input Multilingual Voice/Text Memo
-    UI->>UI: Real-time Client Privacy Shield Preview ({{PERSON_1}}, {{EMAIL_1}})
+    UI->>UI: Real-time Client Privacy Shield Preview ([PERSON_1], [EMAIL_1])
     UI->>GW: POST /api/memos (X-Oscar-Encryption-Key Header)
     GW->>PG: mask(rawText) — Priority Overlap Resolution & RTL Substitution
     PG-->>GW: Sanitized Text + Ephemeral In-Memory Vault Map
@@ -144,7 +145,7 @@ sequenceDiagram
          ▼
   [5. Local PII Rehydration & AES-256-GCM Envelope Encryption]
          │  ├── Depth-First Single-Pass Atomic Regex Unmasking
-         │  ├── WebCrypto / Node Crypto AES-256-GCM (256-bit ephemeral session key, 12-byte IV, 16-byte AuthTag)
+         │  ├── WebCrypto / Node Crypto AES-256-GCM (256-bit session key, 12-byte IV, 16-byte AuthTag)
          │  └── Ephemeral Vault Garbage-Collected & Best-Effort Key Buffer Zeroing (.fill(0))
          ▼
   [6. Google Cloud Firestore Atomic Batch Commit]
@@ -156,63 +157,89 @@ sequenceDiagram
 
 ## Verification & Metrics
 
-OSCAR v1.0.0 currently passes **608 automated tests across 46 test suites (100% pass rate)** with measured branch coverage (`server`: **376 tests / 19 suites** @ `95.27%` branch, `99.07%` lines/statements; `client`: **232 tests / 27 suites** @ `90.87%` branch, `97.61%` lines/statements), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`).
+OSCAR v1.0.0 currently passes **637 automated tests across 48 test suites (100% pass rate)** with measured V8 coverage (`server`: **392 tests / 20 suites** @ `95.27%` branch, `99.11%` lines/statements, `100%` functions; `client`: **245 tests / 28 suites** @ `91.64%` branch, `97.72%` lines/statements, `100%` functions), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). In addition, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **28 / 28 tests across 3 suites (100%)** outside standard unit test counts and coverage graphs.
 
 | Verification Tier | Workspace | Test Suites | Passing Tests | Coverage Gate / Measured | Key Assurance Domains |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Backend Unit, API & Adversarial** | `server` | 19 | 376 | `>= 95%` Gate (`95.27%` br., `99.07%` lines/stmts) | Deterministic NER `PrivacyGuard`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService` (AES-256-GCM & best-effort memory zeroing), `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `FirestoreTaskStore` (`GoogleAuth` + `verifyConnection()`), `/api/memos`, `/api/tasks`, `/api/health`, `/api/docs`, chaotic multilingual & E2E suites |
-| **Frontend Atomic UI, Hooks & Security** | `client` | 27 | 232 | `>= 90%` Gate (`90.87%` br., `97.61%` lines/stmts) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `ClientCryptoService` (WebCrypto ephemeral 256-bit session key + AES-GCM), `clientPiiMasker.ts`, `GatewayClient`, `PrivacyAuditPanel`, RFC 5545-style `.ics` Calendar Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
+| **Backend Unit, API & Adversarial** | `server` | 20 | 392 | `>= 95%` Gate (`95.27%` br., `99.11%` lines/stmts, `100%` funcs) | Deterministic NER `PrivacyGuard`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService` (AES-256-GCM & best-effort memory zeroing), `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `FirestoreTaskStore` (`GoogleAuth` + `verifyConnection()`), `/api/memos`, `/api/tasks`, `/api/health`, `/api/docs`, chaotic multilingual & E2E suites |
+| **Frontend Atomic UI, Hooks & Security** | `client` | 28 | 245 | `>= 90%` Gate (`91.64%` br., `97.72%` lines/stmts, `100%` funcs) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `ClientCryptoService` (WebCrypto 256-bit session key in tab-scoped `window.sessionStorage` + AES-GCM), `clientPiiMasker.ts`, `GatewayClient`, `PrivacyAuditPanel`, RFC 5545-style `.ics` Calendar Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
+| **Isolated Adversarial Holdout** | `.eval-harness/` | 3 | 28 | Isolated (`npm run eval:holdout`; excluded from unit coverage) | `fallbackAndTemporal.holdout.spec.ts` (9), `privacyGuard.holdout.spec.ts` (11), `cryptoAndStorage.holdout.spec.ts` (8) |
 | **Static Analysis & Types** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS** | ESLint (`@typescript-eslint`) + TypeScript 5.7 (`tsc --noEmit` & `vite build`) |
-| **TOTAL VERIFIED** | **All** | **46 Suites** | **608 / 608 (100%)** | **Server 95.27% br. / 99.07% lines \| Client 90.87% br. / 97.61% lines** | **v1.0.0 Baseline** |
+| **TOTAL VERIFIED (Standard Suites)** | `server` + `client` | **48 Suites** | **637 / 637 (100%)** | **Server 95.27% br. / 99.11% lines \| Client 91.64% br. / 97.72% lines** | **v1.0.0 Baseline** (+ 28/28 isolated holdout tests across 3 suites in `.eval-harness/`) |
 
 ---
 
 ## Project Structure
 
 ```text
-oscar/
+OSCAR/
+├── .github/
+│   └── workflows/
+│       └── ci.yml                     # CI pipeline: lint/typecheck, server & client Vitest, build
+├── .eval-harness/                     # Isolated adversarial holdout suite (3 suites, 28 tests)
+│   ├── README.md                      # Holdout isolation rules & execution instructions
+│   ├── vitest.config.ts               # Holdout Vitest config targeting *.holdout.spec.ts
+│   ├── cryptoAndStorage.holdout.spec.ts
+│   ├── fallbackAndTemporal.holdout.spec.ts
+│   └── privacyGuard.holdout.spec.ts
 ├── docs/
 │   └── spec/                          # Specifications & Architecture Docs
 │       ├── architecture.md            # System tiers, sequence flows, encryption, and rate limits
+│       ├── codebase-map.md            # Verified repository tree, routing table & boundaries
 │       ├── contracts.md               # Zod runtime schemas & JSON Schemas
 │       ├── multi-agent-system.md      # Maker-Checker-Critic topology, PoLP matrix & 8 Pillars
 │       ├── openapi.yaml               # OpenAPI 3.1.0 Gateway specification (v1.0.0)
 │       ├── privacy-guard-spec.md      # PII detection rules, RTL substitution & atomic re-hydration
 │       └── release-audit-checklist.md # 7-Area Release Audit Checklist
-├── client/                            # React 18 + TypeScript + Vite PWA (27 suites, 232 tests)
+├── shared/                            # Shared workspace (@oscar/shared) consumed by server & client
+│   ├── package.json                   # Subpath exports for contracts, normalizer, temporal resolver
+│   ├── tsconfig.json                  # Strict TypeScript config for shared utilities
+│   └── src/
+│       ├── index.ts                   # Barrel re-export of shared modules
+│       ├── contracts.ts               # Authoritative Zod schemas & inferred TypeScript types
+│       ├── LinguisticNormalizer.ts    # Deterministic PL/DE/EN name & address lemmatization
+│       └── TemporalResolver.ts        # Relative date/time parsing & TEMPORAL_STOP_WORDS set
+├── client/                            # React 18 + TypeScript + Vite PWA (28 suites, 245 tests)
 │   ├── public/
-│   │   ├── manifest.webmanifest       # Web App Manifest & icons
+│   │   ├── manifest.webmanifest       # Web App Manifest for standalone installation
 │   │   ├── icon-192.png / icon-512.png
+│   │   ├── icon-maskable-512.png
 │   │   └── icon-192.svg / icon-512.svg
 │   ├── src/
+│   │   ├── main.tsx                   # Client entry point mounting <App />
+│   │   ├── App.tsx                    # Root shell: key init, view switcher, footer
+│   │   ├── index.css                  # Global responsive layout and component styles
 │   │   ├── components/
 │   │   │   ├── atoms/                 # Badge, Button, Input, InstallPrompt, PrivacyShieldBadge
 │   │   │   ├── molecules/             # CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge
 │   │   │   └── organisms/             # MemoEditor, PrivacyAuditPanel, TaskCard, TaskList
 │   │   ├── hooks/                     # useTasks, useMemos, usePrivacyShield
 │   │   ├── services/                  # ClientCryptoService (WebCrypto), GatewayClient
-│   │   ├── types/
-│   │   │   └── contracts.ts           # Frontend domain & API type contracts
-│   │   ├── utils/                     # calendarExport (.ics), clientPiiMasker.ts, linguisticNormalizer, temporalResolver, logger
+│   │   ├── utils/                     # calendarExport (.ics), clientPiiMasker.ts, logger
 │   │   └── views/                     # Dashboard, TaskBoard
-│   └── tests/                         # Vitest + React Testing Library + Zero-PII DOM Security Suite
-├── server/                            # Node.js + Express 5 + TypeScript Gateway (19 suites, 376 tests)
+│   ├── tests/                         # Vitest + React Testing Library + Zero-PII DOM Security Suite
+│   ├── package.json
+│   └── package-lock.json
+├── server/                            # Node.js + Express 5 + TypeScript Gateway (20 suites, 392 tests)
 │   ├── src/
+│   │   ├── index.ts                   # HTTP server bootstrap, prod key check, shutdown handlers
 │   │   ├── app.ts                     # Express 5 application factory & middleware wiring
-│   │   ├── agent/                     # GeminiOrchestrator (@google/genai), DeterministicFallbackExtractor, TemporalResolver
+│   │   ├── agent/                     # GeminiOrchestrator (@google/genai), DeterministicFallbackExtractor
 │   │   ├── gateway/                   # Token-bucket RateLimiter (12 RPM)
 │   │   ├── middleware/                # Defensive errorHandler (zero stack-trace / PII leakage)
-│   │   ├── privacy/                   # PrivacyGuard (Deterministic Algorithmic + Regex NER), LinguisticNormalizer
+│   │   ├── privacy/                   # PrivacyGuard (Deterministic Algorithmic + Regex NER)
 │   │   ├── routes/                    # memos, tasks, health, docs (OpenAPI / Scalar viewer)
 │   │   ├── security/                  # EncryptionService (AES-256-GCM), requestKey derivation
 │   │   ├── store/                     # ITaskRepository, FirestoreTaskStore (GoogleAuth + verifyConnection + writeBatch), TaskStore (In-Memory)
-│   │   ├── types/
-│   │   │   └── contracts.ts           # Backend Zod runtime contracts
 │   │   └── utils/                     # Structured logger
-│   └── tests/                         # Unit, Route Integration, Chaotic Multilingual & E2E Test Suites
+│   ├── tests/                         # Unit, Route Integration, Chaotic Multilingual & E2E Test Suites
+│   ├── package.json
+│   └── package-lock.json
 ├── .env.example                       # Sanitized environment configuration template
 ├── firebase.json                      # Firebase Hosting & SPA rewrite configuration
+├── LICENSE                            # MIT license notice
 ├── package.json                       # Workspace root orchestrator (v1.0.0)
+├── package-lock.json                  # Root workspace dependency lockfile
 └── README.md                          # Project overview, architecture, and quickstart
 ```
 
@@ -221,7 +248,7 @@ oscar/
 ## Quickstart
 
 ### Prerequisites
-* **Node.js:** `>= 20.6.0` LTS (required by `tsx --env-file`; v20.6+, v22, or v24 recommended)
+* **Node.js:** `>= 22.0.0` (matching `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json` files)
 * **npm:** `>= 10.0.0`
 * **Google Gemini API Key *(Optional)*:** Obtainable from [Google AI Studio](https://aistudio.google.com/app/apikey). If omitted, OSCAR automatically operates using the built-in `< 5ms` `DeterministicFallbackExtractor` rule engine.
 * **Google Cloud Firestore *(Optional)*:** If `FIREBASE_PROJECT_ID` / credentials are omitted, the server automatically falls back to the in-memory `TaskStore`.
@@ -231,7 +258,7 @@ oscar/
 ```bash
 # Clone the repository and enter the workspace
 git clone https://github.com/lukasmatusiewicz/OSCAR.git
-cd OSCAR/oscar
+cd OSCAR
 
 # Install dependencies across root, server, and client
 npm install
@@ -242,7 +269,7 @@ npm --prefix client install
 cp .env.example server/.env
 ```
 
-Edit `server/.env` as needed (all fields have safe local defaults; `FIREBASE_*` and `FIRESTORE_EMULATOR_HOST` are optional when using the in-memory `TaskStore` fallback):
+Edit `server/.env` as needed (all fields have safe local defaults; `OSCAR_MASTER_KEY` is required only when `NODE_ENV=production` and optional in `NODE_ENV=development`; `FIREBASE_*` and `FIRESTORE_EMULATOR_HOST` are optional when using the in-memory `TaskStore` fallback):
 
 ```env
 GEMINI_API_KEY=your_gemini_api_key_here
@@ -250,6 +277,8 @@ PORT=3000
 NODE_ENV=development
 CORS_ORIGIN=http://localhost:5173
 LOG_LEVEL=info
+# Required when NODE_ENV=production (64-char hex or 32-byte Base64):
+# OSCAR_MASTER_KEY=your_64_char_hex_or_32_byte_base64_key
 # Optional Firestore / Emulator configuration:
 # FIREBASE_PROJECT_ID=your_project_id
 # FIRESTORE_EMULATOR_HOST=localhost:8080
@@ -280,7 +309,7 @@ npm run dev
 ### 3. Running Tests, Linting & Production Builds
 
 ```bash
-# Run all 608 automated tests across server (376) and client (232)
+# Run all 637 standard automated tests across server (392) and client (245)
 npm test
 
 # Run server or client test suites individually
@@ -292,6 +321,9 @@ npm run test:coverage
 
 # Run full-stack End-to-End (E2E) test suites
 npm run test:e2e
+
+# Run the isolated adversarial holdout harness (28 tests across 3 suites in .eval-harness/)
+npm run eval:holdout
 
 # Verify zero ESLint errors/warnings across both workspaces
 npm run lint
@@ -314,6 +346,7 @@ OSCAR includes a Web App Manifest ([`manifest.webmanifest`](client/public/manife
 OSCAR follows **Spec-Driven Development (SDD)**—architectural boundaries, threat models, and data contracts are documented in `docs/spec/`:
 
 * [**System Architecture Specification (`docs/spec/architecture.md`)**](docs/spec/architecture.md) — Tier architecture, end-to-end confidential sequences, AES-256-GCM envelope encryption, 12 RPM rate limiting, and fallback resilience.
+* [**Codebase Map (`docs/spec/codebase-map.md`)**](docs/spec/codebase-map.md) — Verified repository tree, task-to-file routing table, entry points, and isolated boundaries.
 * [**Privacy Guard Specification (`docs/spec/privacy-guard-spec.md`)**](docs/spec/privacy-guard-spec.md) — Deterministic algorithmic & regex NER PII detection, priority overlap resolution, Right-to-Left span substitution, atomic single-pass rehydration, and zero-leakage guarantees.
 * [**OpenAPI 3.1 Gateway Contract (`docs/spec/openapi.yaml`)**](docs/spec/openapi.yaml) — REST API specification for `/api/memos`, `/api/tasks`, `/api/health`, and `/api/docs` (`v1.0.0`).
 * [**Domain & Data Schema Contracts (`docs/spec/contracts.md`)**](docs/spec/contracts.md) — Zod schemas, `EncryptedPayload`, `TaskEntity`, `MemoEntity`, and GDPR/EU AI Act provenance models.
