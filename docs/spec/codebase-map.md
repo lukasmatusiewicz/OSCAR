@@ -1,0 +1,182 @@
+# OSCAR Codebase Map
+
+## 1. Header & Scope Note
+
+- **Last Verified:** `2026-12-02`
+- **Branch / Baseline:** `docs/codebase-map` (branched from `main` at `00c2177`)
+- **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
+- **Note on Existing Docs:** `package.json` across root, `server/`, `client/`, and `shared/` sets `"engines": { "node": ">=22.0.0" }`, and shared schemas/utilities live in `shared/src/` (newer than older tree diagrams in `README.md`).
+
+---
+
+## 2. Annotated Project File Tree
+
+```text
+OSCAR/
+├── .env.example                                  # Sanitized runtime environment template
+├── .firebaserc                                   # Firebase CLI default project alias
+├── .gitattributes                                # Git line-ending normalization rules
+├── .gitignore                                    # Secret, credential, dependency, and build exclusions
+├── firebase.json                                 # Firebase Hosting config (client/dist SPA rewrites)
+├── LICENSE                                       # MIT license notice
+├── package.json                                  # Root script orchestrator (dev, build, test, lint, eval:holdout)
+├── package-lock.json                             # Root workspace dependency lockfile
+├── README.md                                     # Project overview, metrics, and quickstart guide
+├── .github/                                      # GitHub configuration and automation
+│   └── workflows/
+│       └── ci.yml                                # CI pipeline: lint/typecheck, server & client Vitest, build
+├── .eval-harness/                                # Isolated adversarial holdout suite (outside app/build graphs)
+│   ├── README.md                                 # Holdout isolation rules and execution instructions
+│   ├── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts
+│   ├── cryptoAndStorage.holdout.spec.ts          # AES-256-GCM tampering, key zeroing, zero-plaintext storage probes
+│   ├── fallbackAndTemporal.holdout.spec.ts       # Fallback extraction, date/time, and stop-word boundary probes
+│   └── privacyGuard.holdout.spec.ts              # Evasion, Unicode, checksum, and runtime-secret probes
+├── docs/                                         # Project documentation
+│   └── spec/                                     # Authoritative Spec-Driven Development (SDD) specifications
+│       ├── architecture.md                       # System tiers, sequence flows, crypto, and rate-limit rules
+│       ├── codebase-map.md                       # Verified repository tree, routing table, and boundaries
+│       ├── contracts.md                          # Zod runtime schemas and JSON Schema definitions
+│       ├── multi-agent-system.md                 # MAS topology, PoLP matrix, governance gates, and 8 Pillars
+│       ├── openapi.yaml                          # OpenAPI 3.1.0 contract for the Express gateway
+│       ├── privacy-guard-spec.md                 # NER PII detection, RTL substitution, and rehydration rules
+│       └── release-audit-checklist.md            # 7-area release verification checklist
+├── shared/                                       # Shared workspace (@oscar/shared) consumed by server and client
+│   ├── package.json                              # Subpath exports for contracts, normalizer, temporal resolver
+│   ├── tsconfig.json                             # Strict TypeScript config for shared utilities
+│   └── src/
+│       ├── index.ts                              # Barrel re-export of shared modules
+│       ├── contracts.ts                          # Authoritative Zod schemas and inferred TypeScript types
+│       ├── LinguisticNormalizer.ts               # Deterministic PL/DE/EN name & address lemmatization
+│       └── TemporalResolver.ts                   # Relative date/time parsing and TEMPORAL_STOP_WORDS set
+├── server/                                       # Node.js + Express 5 + TypeScript backend gateway
+│   ├── .prettierrc                               # Server Prettier formatting rules
+│   ├── eslint.config.mjs                         # Server ESLint flat config (no-console, no-explicit-any)
+│   ├── package.json                              # Server dependencies and dev/build/test/lint scripts
+│   ├── package-lock.json                         # Server dependency lockfile
+│   ├── tsconfig.json                             # Strict NodeNext TS config mapping @oscar/shared
+│   ├── vitest.config.ts                          # Node Vitest config with 95% V8 coverage thresholds
+│   ├── src/
+│   │   ├── index.ts                              # HTTP server bootstrap, prod key check, shutdown handlers
+│   │   ├── app.ts                                # Express 5 app factory, CORS, logging, router & error wiring
+│   │   ├── agent/                                # Task extraction orchestrators
+│   │   │   ├── DeterministicFallbackExtractor.ts # Offline rule-based extractor and command/bullet cleaners
+│   │   │   └── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox
+│   │   ├── gateway/                              # Gateway traffic protection
+│   │   │   └── RateLimiter.ts                    # 12-RPM token-bucket limiter, 8000ms timeout, backoff retries
+│   │   ├── middleware/                           # Express middleware
+│   │   │   └── errorHandler.ts                   # Maps Zod, key, decryption, and HTTP errors without PII/stacks
+│   │   ├── privacy/                              # Server PII sanitization boundary
+│   │   │   └── PrivacyGuard.ts                   # Regex/checksum NER masking, RTL replacement, rehydration
+│   │   ├── routes/                               # REST API route factories under /api
+│   │   │   ├── docs.ts                           # Scalar API viewer and raw openapi.yaml endpoint
+│   │   │   ├── health.ts                         # GET /api/health readiness probe
+│   │   │   ├── memos.ts                          # POST /api/memos sanitize -> extract -> encrypt -> persist
+│   │   │   └── tasks.ts                          # GET/POST/PATCH/DELETE /api/tasks encrypted CRUD routes
+│   │   ├── security/                             # Server-side envelope cryptography
+│   │   │   ├── EncryptionService.ts              # WebCrypto AES-256-GCM encrypt/decrypt and key buffer zeroing
+│   │   │   └── requestKey.ts                     # X-Oscar-Encryption-Key, OSCAR_MASTER_KEY, dev fallback
+│   │   ├── store/                                # Task/memo/audit persistence adapters
+│   │   │   ├── ITaskRepository.ts                # Repository interface including atomic batch persistence
+│   │   │   ├── FirestoreTaskStore.ts             # Cloud Firestore adapter (GoogleAuth, verifyConnection, batch)
+│   │   │   └── TaskStore.ts                      # In-memory repository fallback for local dev and tests
+│   │   └── utils/
+│   │       └── logger.ts                         # Structured zero-PII JSON/console server logger
+│   └── tests/                                    # Server Vitest suite (tests/**/*.spec.ts)
+│       ├── setup.ts                              # Vitest global test setup
+│       ├── index.spec.ts                         # Server startup, prod master-key check, shutdown tests
+│       ├── agent/                                # GeminiOrchestrator, FallbackExtractor, TemporalResolver specs
+│       ├── e2e/                                  # Full-stack confidential roundtrip & GDPR draft editing specs
+│       ├── gateway/                              # RateLimiter token-bucket and timeout specs
+│       ├── helpers/                              # Shared test helper (inProcessApp.ts)
+│       ├── middleware/                           # errorHandler status-mapping and zero-leakage specs
+│       ├── privacy/                              # PrivacyGuard, LinguisticNormalizer, chaotic multilingual specs
+│       ├── routes/                               # Express route integration specs (docs, health, memos, tasks)
+│       ├── security/                             # EncryptionService and requestKey specs
+│       ├── shared/                               # Shared Zod contracts validation specs
+│       ├── store/                                # FirestoreTaskStore batch and PII-omission specs
+│       └── utils/                                # Server logger specs
+└── client/                                       # React 18 + Vite + TypeScript PWA frontend
+    ├── .prettierrc                               # Client Prettier formatting rules
+    ├── eslint.config.mjs                         # Client ESLint flat config (React hooks, no-console, strict TS)
+    ├── index.html                                # Vite HTML shell mounting #root
+    ├── package.json                              # Client dependencies and Vite/Vitest/lint scripts
+    ├── package-lock.json                         # Client dependency lockfile
+    ├── tsconfig.json                             # Strict bundler TS config mapping @oscar/shared
+    ├── vite.config.ts                            # Vite build config and /api proxy to localhost:3000
+    ├── vitest.config.ts                          # jsdom Vitest config with 90% V8 coverage thresholds
+    ├── public/                                   # Static PWA assets
+    │   ├── manifest.webmanifest                  # Web App Manifest for standalone installation
+    │   └── icon-*.png / icon-*.svg               # App icons (192, 512, maskable-512)
+    ├── src/
+    │   ├── main.tsx                              # Client entry point mounting <App />
+    │   ├── App.tsx                               # Root shell: key init, view switcher, footer
+    │   ├── index.css                             # Global responsive layout and component styles
+    │   ├── vite-env.d.ts                         # Vite client type declarations
+    │   ├── components/
+    │   │   ├── atoms/                            # Pure UI primitives (Badge, Button, Input, InstallPrompt, PrivacyShieldBadge)
+    │   │   ├── molecules/                        # Composed UI units (CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge)
+    │   │   └── organisms/                        # Feature panels (MemoEditor, PrivacyAuditPanel, TaskCard, TaskList)
+    │   ├── hooks/                                # Stateful client domain logic (useMemos, usePrivacyShield, useTasks)
+    │   ├── services/                             # Client crypto & HTTP transport
+    │   │   ├── ClientCryptoService.ts            # Ephemeral in-memory WebCrypto 256-bit key and AES-GCM service
+    │   │   └── GatewayClient.ts                  # Typed fetch client attaching X-Oscar-Encryption-Key
+    │   ├── utils/                                # Client utilities
+    │   │   ├── calendarExport.ts                 # RFC 5545-style .ics task calendar export
+    │   │   ├── clientPiiMasker.ts                # Deterministic offline client PII preview/masker
+    │   │   └── logger.ts                         # Structured client console logger
+    │   └── views/                                # Top-level views
+    │       ├── Dashboard.tsx                     # Intake editor, privacy audit panel, and active task list
+    │       └── TaskBoard.tsx                     # Kanban/status board view across task lifecycle states
+    └── tests/                                    # Client Vitest + React Testing Library suite
+        ├── setup.ts                              # jsdom & testing-library setup
+        ├── App.test.tsx                          # Root shell and navigation tests
+        ├── main.test.ts                          # Entry bootstrap and unhandledrejection tests
+        ├── components/                           # Unit tests for atoms/, molecules/, and organisms/
+        ├── features/                             # Offline banner, key-loss recovery, and PWA manifest tests
+        ├── hooks/                                # hooks.test.tsx covering useMemos, useTasks, usePrivacyShield
+        ├── security/                             # zeroPiiLeakage.test.tsx DOM & network leakage verification
+        ├── services/                             # ClientCryptoService and GatewayClient tests
+        ├── utils/                                # calendarExport, linguisticNormalizer, logger, temporalResolver tests
+        └── views/                                # Dashboard and TaskBoard view tests
+```
+
+---
+
+## 3. Task-to-File Routing Table ("Where to Look First")
+
+| Engineering Task | Start Here (Exact Minimal Files) |
+| :--- | :--- |
+| Add/modify REST API routes or middleware | `server/src/app.ts`, `server/src/routes/memos.ts`, `server/src/routes/tasks.ts`, `server/src/routes/health.ts`, `server/src/routes/docs.ts`, `server/src/middleware/errorHandler.ts`, `server/src/gateway/RateLimiter.ts` |
+| Modify `PrivacyGuard`, `LinguisticNormalizer`, or `TemporalResolver` | `server/src/privacy/PrivacyGuard.ts`, `shared/src/LinguisticNormalizer.ts`, `shared/src/TemporalResolver.ts`, `client/src/utils/clientPiiMasker.ts` |
+| Modify `GeminiOrchestrator` or `DeterministicFallbackExtractor` | `server/src/agent/GeminiOrchestrator.ts`, `server/src/agent/DeterministicFallbackExtractor.ts`, `server/src/gateway/RateLimiter.ts` |
+| Modify `AES-256-GCM` encryption, key handling, or `FirestoreTaskStore` / `TaskStore` | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts` |
+| Modify shared Zod/TypeScript contracts (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/contracts.spec.ts` |
+| Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Gateway services | `client/src/components/atoms/`, `client/src/components/molecules/`, `client/src/components/organisms/`, `client/src/views/Dashboard.tsx`, `client/src/views/TaskBoard.tsx`, `client/src/hooks/`, `client/src/services/ClientCryptoService.ts`, `client/src/services/GatewayClient.ts` |
+| Run or add unit, E2E, or isolated holdout tests | `package.json`, `server/vitest.config.ts`, `server/tests/`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
+| Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `package.json`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
+| Update specifications or OpenAPI contract | `docs/spec/architecture.md`, `docs/spec/contracts.md`, `docs/spec/privacy-guard-spec.md`, `docs/spec/openapi.yaml`, `docs/spec/multi-agent-system.md`, `docs/spec/release-audit-checklist.md`, `docs/spec/codebase-map.md` |
+
+---
+
+## 4. Entry Points & Architecture Wiring
+
+- **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In `NODE_ENV=production`, it validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000`). `server/src/app.ts` (`createApp`) wires CORS (allowing `X-Oscar-Encryption-Key`), `express.json()`, request-duration logging, selects `FirestoreTaskStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore`, mounts `/api` routes (`health`, `memos`, `tasks`, `docs`), and registers `errorHandler` last.
+- **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. On mount, `App.tsx` initializes an ephemeral 256-bit key in `ClientCryptoService` (via `usePrivacyShield`), fetches tasks through `useTasks`, and renders `InstallPrompt`, the `Dashboard`/`TaskBoard` view switcher, and offline/key-control state.
+- **Request, Privacy, Encryption & Persistence Flow:**
+  1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts` and `ClientCryptoService` WebCrypto encryption.
+  2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()`, sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
+- **Shared Contracts Wiring:** Authoritative Zod schemas and shared linguistic/temporal modules live in `shared/src/` (`contracts.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
+- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck`, `test-server`, `test-client`, and `build-verification` on Node 22.
+
+---
+
+## 5. Restricted, Isolated & Sensitive Zones
+
+- **Isolated Holdout Harness (`.eval-harness/`):** Physically excluded from `shared/tsconfig.json`, `server/tsconfig.json`, `client/tsconfig.json`, `client/vite.config.ts`, `server/vitest.config.ts`, and `client/vitest.config.ts` so holdout tests do not share build or coverage graphs with Maker tests. Execute solely via `npm run eval:holdout`.
+- **Environment & Credential Files:** `.gitignore` blocks all `.env` / `.env.*` files (except `.env.example`), `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, and `*firebase-adminsdk*.json`. Never read, search inside, log, or commit secret files; use `.env.example` as the template.
+- **Lockfiles:** `package-lock.json`, `server/package-lock.json`, and `client/package-lock.json` pin installed dependencies (`npm ci` in `.github/workflows/ci.yml`); do not edit them manually outside approved dependency updates.
+- **Specification Governance (`docs/spec/multi-agent-system.md`):**
+  - **§4.2 Continuous Specification Regression Audit Gate:** Changes to `docs/` or domain schemas require Architecture & Security Critic review (crypto soundness, ECMAScript RegExp validity, Zod/OpenAPI/Firestore sync, zero PII).
+  - **§4.5 Pre-Edit Verification Gate:** Major restructures or new architectural/security claims in `README.md` or `docs/spec/` require a read-only Auditor baseline first (not required for trivial fixes).
+  - **§4.6 Documentation Tone & Engineering Humility:** Use plain, factual engineering language without promotional superlatives, and keep implemented scope distinct from future goals.
+  - **§7.2 Protected `main` Branch:** `main` is immutable to agent automation; work occurs on task branches and merges require human Supervisor approval.
