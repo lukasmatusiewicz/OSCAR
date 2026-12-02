@@ -22,9 +22,7 @@ describe('Client Structured Multi-Level Logger Suite', () => {
     errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     logger.resetLevel();
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem('LOG_LEVEL');
-    }
+    window.localStorage.removeItem('LOG_LEVEL');
   });
 
   afterEach(() => {
@@ -33,9 +31,7 @@ describe('Client Structured Multi-Level Logger Suite', () => {
     warnSpy.mockRestore();
     errorSpy.mockRestore();
     logger.resetLevel();
-    if (typeof window !== 'undefined' && window.localStorage) {
-      window.localStorage.removeItem('LOG_LEVEL');
-    }
+    window.localStorage.removeItem('LOG_LEVEL');
   });
 
   describe('Constants and Type Guards', () => {
@@ -77,9 +73,7 @@ describe('Client Structured Multi-Level Logger Suite', () => {
     });
 
     it('prioritizes programmatic setLevel() over localStorage and environment', () => {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('LOG_LEVEL', 'error');
-      }
+      window.localStorage.setItem('LOG_LEVEL', 'error');
 
       logger.setLevel('debug');
       expect(logger.getLevel()).toBe('debug');
@@ -90,20 +84,16 @@ describe('Client Structured Multi-Level Logger Suite', () => {
     });
 
     it('resolves case-insensitive localStorage override', () => {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('LOG_LEVEL', '  WARN  ');
-        expect(logger.getLevel()).toBe('warn');
+      window.localStorage.setItem('LOG_LEVEL', '  WARN  ');
+      expect(logger.getLevel()).toBe('warn');
 
-        window.localStorage.setItem('LOG_LEVEL', 'DEBUG');
-        expect(logger.getLevel()).toBe('debug');
-      }
+      window.localStorage.setItem('LOG_LEVEL', 'DEBUG');
+      expect(logger.getLevel()).toBe('debug');
     });
 
     it('ignores invalid values in localStorage and falls back safely', () => {
-      if (typeof window !== 'undefined' && window.localStorage) {
-        window.localStorage.setItem('LOG_LEVEL', 'unsupported_level');
-        expect(logger.getLevel()).toBe('info');
-      }
+      window.localStorage.setItem('LOG_LEVEL', 'unsupported_level');
+      expect(logger.getLevel()).toBe('info');
     });
 
     it('ignores invalid level strings passed to setLevel()', () => {
