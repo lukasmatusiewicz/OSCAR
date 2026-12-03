@@ -165,8 +165,8 @@ describe('DeterministicFallbackExtractor', () => {
     it('synthesizes clean semantic titles from conversational memos without copying raw salutations verbatim', () => {
       const conversationalMemos = [
         {
-          memo: 'Hey Lukas, please remind me to schedule a meeting with [PERSON_1] tomorrow at 14:00 in [ADDRESS_1]',
-          forbiddenSubstrings: ['Hey Lukas', 'please remind me to']
+          memo: 'Hey Alex, please remind me to schedule a meeting with [PERSON_1] tomorrow at 14:00 in [ADDRESS_1]',
+          forbiddenSubstrings: ['Hey Alex', 'please remind me to']
         },
         {
           memo: 'Cześć, pamiętaj żeby zaplanować spotkanie z dr Anną Nowak jutro o 15:00',
@@ -201,7 +201,7 @@ describe('DeterministicFallbackExtractor', () => {
 
     it('extracts and populates smart metadata fields: location, contactPerson, amount, scheduledTime', () => {
       const memo =
-        'Hey Lukas, remind me to meet with [PERSON_1] at [ADDRESS_1] regarding budget [AMOUNT_MONEY_1] tomorrow at 14:30.\n' +
+        'Hey Alex, remind me to meet with [PERSON_1] at [ADDRESS_1] regarding budget [AMOUNT_MONEY_1] tomorrow at 14:30.\n' +
         '- Prepare slide deck\n' +
         '- Confirm attendee list';
 

@@ -299,7 +299,7 @@ When passed to `@google/genai`, the Zod schema compiles to this exact OpenAPI 3.
 To ensure consistent high quality and utility of extracted tasks, the inference pipeline enforces three fundamental invariants:
 
 1. **Synthesized Semantic Title Invariant:**
-   - The model must NEVER produce a title that is a raw, mechanical substring or naive truncation of the user memo (e.g., "Hi Lukas, please remind me to...").
+   - The model must NEVER produce a title that is a raw, mechanical substring or naive truncation of the user memo (e.g., "Hi Alex, please remind me to...").
    - The title must ALWAYS be an active, synthesized, imperative semantic statement encapsulating the primary action and intent (e.g., "Schedule follow-up consultation with Dr. Weber", "Transfer retainer of 1,500 EUR to Acme Corp").
    - Character length is strictly bounded between 3 and 120 characters in masked space, expanding up to 250 characters post re-hydration.
 

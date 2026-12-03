@@ -355,7 +355,7 @@ export function rehydrate<T>(
 
 1. **Synthesized Semantic Title Invariant:**
    - Tasks emitted by the inference pipeline must ALWAYS possess an active, concise semantic title (e.g., "Schedule medical checkup with Dr. Weber", "Process payment for 50k zł").
-   - Raw substrings, informal salutations ("Hey Lukas..."), or conversational fragments are strictly forbidden from serving as task titles.
+   - Raw substrings, informal salutations ("Hey Alex..."), or conversational fragments are strictly forbidden from serving as task titles.
    - Masked titles are bound to $\le 120$ characters; post-rehydration expanded bounds allow $\le 250$ characters to absorb lengthened entities.
 
 2. **Recursive Traversal of Smart Task Metadata:**
