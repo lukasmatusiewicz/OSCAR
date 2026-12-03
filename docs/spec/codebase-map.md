@@ -2,8 +2,8 @@
 
 ## 1. Header & Scope Note
 
-- **Last Verified:** `2026-12-02`
-- **Branch / Baseline:** `docs/spec-readme-parity` (branched from `main` at `b659a9f`)
+- **Last Verified:** `2026-12-03`
+- **Branch / Baseline:** `ci/add-eval-holdout` (branched from `main` at `85b9b8b`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -24,7 +24,7 @@ OSCAR/
 ├── README.md                                     # Project overview, metrics, and quickstart guide
 ├── .github/                                      # GitHub configuration and automation
 │   └── workflows/
-│       └── ci.yml                                # CI pipeline: lint/typecheck, server & client Vitest, build
+│       └── ci.yml                                # CI pipeline: lint/typecheck, server & client Vitest, build, eval-holdout
 ├── .eval-harness/                                # Isolated adversarial holdout suite (outside app/build graphs)
 │   ├── README.md                                 # Holdout isolation rules and execution instructions
 │   ├── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts
@@ -166,7 +166,7 @@ OSCAR/
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts` and `ClientCryptoService` WebCrypto encryption.
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()`, sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
 - **Shared Contracts Wiring:** Authoritative Zod schemas and shared linguistic/temporal modules live in `shared/src/` (`contracts.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
-- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck`, `test-server`, `test-client`, and `build-verification` on Node 22.
+- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck`, `test-server`, `test-client`, `build-verification`, and `eval-holdout` on Node 22.
 
 ---
 
