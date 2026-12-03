@@ -6,6 +6,11 @@
   "engines": {
     "node": ">=22.0.0"
   },
+  "scripts": {
+    "lint": "node ../server/node_modules/eslint/bin/eslint.js --config ../server/eslint.config.mjs src/",
+    "format:check": "node ../server/node_modules/prettier/bin/prettier.cjs --config ../server/.prettierrc --check src/",
+    "typecheck": "node ../server/node_modules/typescript/bin/tsc -p tsconfig.json --noEmit"
+  },
   "exports": {
     ".": "./src/index.ts",
     "./contracts": "./src/contracts.ts",

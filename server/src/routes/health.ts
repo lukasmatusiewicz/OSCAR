@@ -23,4 +23,3 @@ export function createHealthRouter(): Router {
 
   return router;
 }
-

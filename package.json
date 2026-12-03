@@ -8,12 +8,13 @@
   },
   "scripts": {
     "dev": "concurrently -n \"SERVER,CLIENT\" -c \"blue,green\" \"npm --prefix server run dev\" \"npm --prefix client run dev\"",
-    "build": "npm --prefix server run build && npm --prefix client run build",
+    "build": "npm --prefix shared run typecheck && npm --prefix server run build && npm --prefix client run build",
     "test": "npm --prefix server test && npm --prefix client test",
     "test:coverage": "npm --prefix server run test:coverage && npm --prefix client run test:coverage",
     "test:e2e": "npm --prefix server run test:e2e",
     "eval:holdout": "npm --prefix server exec -- vitest run --config .eval-harness/vitest.config.ts",
-    "lint": "npm --prefix server run lint && npm --prefix client run lint"
+    "lint": "npm --prefix shared run lint && npm --prefix server run lint && npm --prefix client run lint",
+    "format:check": "npm --prefix shared run format:check && npm --prefix server run format:check && npm --prefix client run format:check"
   },
   "devDependencies": {
     "concurrently": "^9.2.5"
