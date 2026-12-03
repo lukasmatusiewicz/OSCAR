@@ -3,7 +3,13 @@ import { Request, Response, NextFunction } from 'express';
 import { createApp, DEFAULT_CORS_ORIGIN } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { EncryptionService } from '../../src/security/EncryptionService.js';
-import { DecryptedTaskPayload } from '@oscar/shared';
+import {
+  DecryptedTaskPayload,
+  EntityIdSchema,
+  MEMO_ID_PREFIX,
+  TASK_ID_PREFIX,
+  AUDIT_ID_PREFIX,
+} from '@oscar/shared';
 import { errorHandler } from '../../src/middleware/errorHandler.js';
 import { GeminiOrchestrator } from '../../src/agent/GeminiOrchestrator.js';
 import { inProcessApp } from '../helpers/inProcessApp.js';
@@ -23,6 +29,7 @@ describe('Memos Route Integration', () => {
 
   describe('POST /api/memos', () => {
     it('processes valid memo, sanitizes PII, extracts task, encrypts payload, and returns 201 with metrics', async () => {
+      const commitBatchSpy = vi.spyOn(taskStore, 'commitBatch');
       const memoContent =
         'Schedule strategy review with Alice Newman (alice@example.com, +49 170 1234567) to approve 15000 EUR project budget tomorrow.';
 
@@ -45,6 +52,21 @@ describe('Memos Route Integration', () => {
       const createdTask = res.body.task;
       expect(createdTask.status).toBe('DRAFT');
       expect(createdTask.id).toMatch(/^task_/);
+      expect(EntityIdSchema.parse(res.body.memo.id)).toBe(res.body.memo.id);
+      expect(res.body.memo.id.startsWith(MEMO_ID_PREFIX)).toBe(true);
+      expect(EntityIdSchema.parse(createdTask.id)).toBe(createdTask.id);
+      expect(createdTask.id.startsWith(TASK_ID_PREFIX)).toBe(true);
+      expect(EntityIdSchema.parse(createdTask.memoId)).toBe(createdTask.memoId);
+      expect(createdTask.memoId).toBe(res.body.memo.id);
+
+      expect(commitBatchSpy).toHaveBeenCalledTimes(1);
+      const persistedAuditLog = commitBatchSpy.mock.calls[0]?.[2];
+      expect(persistedAuditLog).toBeDefined();
+      if (!persistedAuditLog) {
+        throw new Error('Expected auditLog to be passed to commitBatch');
+      }
+      expect(EntityIdSchema.parse(persistedAuditLog.id)).toBe(persistedAuditLog.id);
+      expect(persistedAuditLog.id.startsWith(AUDIT_ID_PREFIX)).toBe(true);
       expect(createdTask.encryptedPayload).toBeDefined();
       expect(createdTask.encryptedPayload.ciphertext).toBeDefined();
       expect(createdTask.encryptedPayload.iv).toBeDefined();
