@@ -5,7 +5,15 @@ import { useTasks } from '../../src/hooks/useTasks';
 import { useMemos } from '../../src/hooks/useMemos';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
 import { gatewayClient } from '../../src/services/GatewayClient';
-import { TaskEntity, MemoEntitySchema, DecryptedTaskPayload, PIITokenMap } from '@oscar/shared';
+import {
+  TaskEntity,
+  MemoEntitySchema,
+  EntityIdSchema,
+  DecryptedTaskPayload,
+  PIITokenMap,
+  MEMO_ID_PREFIX,
+  TASK_ID_PREFIX,
+} from '@oscar/shared';
 
 describe('Reactive State Hooks', () => {
   beforeEach(() => {
@@ -216,6 +224,8 @@ describe('Reactive State Hooks', () => {
 
       // Verify MemoEntity conforms to MemoEntitySchema
       expect(MemoEntitySchema.safeParse(memoEntity).success).toBe(true);
+      expect(EntityIdSchema.parse(memoEntity!.id)).toBe(memoEntity!.id);
+      expect(memoEntity!.id.startsWith(MEMO_ID_PREFIX)).toBe(true);
       expect(memoEntity!.sanitizedContentPreview).toContain('[EMAIL_1]');
       expect(memoEntity!.sanitizedContentPreview).not.toContain('client@partner.com');
       expect(memoEntity!.hasPII).toBe(true);
@@ -224,6 +234,10 @@ describe('Reactive State Hooks', () => {
 
       // Verify task creation callback and deterministic fallback transparency
       expect(createdTask).not.toBeNull();
+      expect(EntityIdSchema.parse(createdTask!.id)).toBe(createdTask!.id);
+      expect(createdTask!.id.startsWith(TASK_ID_PREFIX)).toBe(true);
+      expect(EntityIdSchema.parse(createdTask!.memoId)).toBe(createdTask!.memoId);
+      expect(createdTask!.memoId).toBe(memoEntity!.id);
       expect(createdTask!.status).toBe('DRAFT');
       expect(createdTask!.provenance).toBe('DETERMINISTIC_FALLBACK');
       expect(createdTask!.modelVersion).toBe('rule-based-v1');

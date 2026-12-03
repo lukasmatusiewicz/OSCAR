@@ -11,6 +11,9 @@ import {
   resolveRelativeDate,
   extractScheduledTime,
   TEMPORAL_STOP_WORDS,
+  MEMO_ID_PREFIX,
+  TASK_ID_PREFIX,
+  generateEntityId,
 } from '@oscar/shared';
 import { ClientCryptoService } from '../services/ClientCryptoService';
 import { gatewayClient } from '../services/GatewayClient';
@@ -68,7 +71,7 @@ export function useMemos(options?: UseMemosOptions) {
             timestamp: new Date().toISOString(),
           });
 
-          const memoId = `memo_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          const memoId = generateEntityId(MEMO_ID_PREFIX);
           const nowIso = new Date().toISOString();
 
           const memoEntity: MemoEntity = {
@@ -82,7 +85,7 @@ export function useMemos(options?: UseMemosOptions) {
             updatedAt: nowIso,
           };
 
-          const taskId = `task_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          const taskId = generateEntityId(TASK_ID_PREFIX);
           const rawClauses = rawContent
             .split(/(?:(?<!\d)[.?!](?:\s+|$)|(?<!\d)[.?!]$|\r?\n)+/)
             .map((c) => c.trim())
