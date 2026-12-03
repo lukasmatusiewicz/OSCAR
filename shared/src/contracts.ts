@@ -4,6 +4,12 @@ import { z } from 'zod';
 // 2. Common & Shared Primitives
 // ==========================================
 
+export const TASK_ID_PREFIX = 'task_';
+export const MEMO_ID_PREFIX = 'memo_';
+export const MANUAL_MEMO_ID_PREFIX = 'memo_manual_';
+export const AUDIT_ID_PREFIX = 'audit_';
+export const ENTITY_ID_RANDOM_LENGTH = 20;
+
 export const EntityIdSchema = z
   .string()
   .regex(
@@ -12,6 +18,14 @@ export const EntityIdSchema = z
   );
 
 export type EntityId = z.infer<typeof EntityIdSchema>;
+
+/**
+ * Builds an EntityIdSchema-compliant id of deterministic length:
+ * prefix + ENTITY_ID_RANDOM_LENGTH lowercase hex chars (UUID without dashes).
+ */
+export function generateEntityId(prefix: string): string {
+  return `${prefix}${globalThis.crypto.randomUUID().replaceAll('-', '').substring(0, ENTITY_ID_RANDOM_LENGTH)}`;
+}
 
 export const FirestoreTimestampSchema = z.union([
   z.string().datetime(),

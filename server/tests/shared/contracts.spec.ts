@@ -7,6 +7,13 @@ import {
   UpdateTaskInputSchema,
   FirestoreTimestampSchema,
   HealthResponseSchema,
+  EntityIdSchema,
+  TASK_ID_PREFIX,
+  MEMO_ID_PREFIX,
+  MANUAL_MEMO_ID_PREFIX,
+  AUDIT_ID_PREFIX,
+  ENTITY_ID_RANDOM_LENGTH,
+  generateEntityId,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -102,6 +109,25 @@ describe('Shared Domain Contracts Suite', () => {
         HealthResponseSchema.safeParse({ status: 'error', timestamp: '2026-11-15T12:00:00.000Z' })
           .success,
       ).toBe(false);
+    });
+  });
+
+  describe('generateEntityId', () => {
+    it('generates EntityIdSchema-compliant IDs with deterministic lengths for all prefixes', () => {
+      const cases = [
+        { prefix: TASK_ID_PREFIX, expectedLength: 25 },
+        { prefix: MEMO_ID_PREFIX, expectedLength: 25 },
+        { prefix: MANUAL_MEMO_ID_PREFIX, expectedLength: 32 },
+        { prefix: AUDIT_ID_PREFIX, expectedLength: 26 },
+      ];
+
+      for (const { prefix, expectedLength } of cases) {
+        const id = generateEntityId(prefix);
+        expect(id.startsWith(prefix)).toBe(true);
+        expect(id.length).toBe(prefix.length + ENTITY_ID_RANDOM_LENGTH);
+        expect(id.length).toBe(expectedLength);
+        expect(EntityIdSchema.parse(id)).toBe(id);
+      }
     });
   });
 });
