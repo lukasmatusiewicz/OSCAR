@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-03`
-- **Branch / Baseline:** `ci/add-eval-holdout` (branched from `main` at `85b9b8b`)
+- **Branch / Baseline:** `chore/lint-format-and-hygiene-cleanup` (branched from `main` at `78f3028`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -19,12 +19,12 @@ OSCAR/
 ├── .gitignore                                    # Secret, credential, dependency, and build exclusions
 ├── firebase.json                                 # Firebase Hosting config (client/dist SPA rewrites)
 ├── LICENSE                                       # MIT license notice
-├── package.json                                  # Root script orchestrator (dev, build, test, lint, eval:holdout)
+├── package.json                                  # Root script orchestrator (dev, build, test, lint, format:check, eval:holdout)
 ├── package-lock.json                             # Root workspace dependency lockfile
 ├── README.md                                     # Project overview, metrics, and quickstart guide
 ├── .github/                                      # GitHub configuration and automation
 │   └── workflows/
-│       └── ci.yml                                # CI pipeline: lint/typecheck, server & client Vitest, build, eval-holdout
+│       └── ci.yml                                # CI pipeline: lint/typecheck/format, server & client Vitest, build, eval-holdout
 ├── .eval-harness/                                # Isolated adversarial holdout suite (outside app/build graphs)
 │   ├── README.md                                 # Holdout isolation rules and execution instructions
 │   ├── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts
@@ -41,19 +41,19 @@ OSCAR/
 │       ├── privacy-guard-spec.md                 # NER PII detection, RTL substitution, and rehydration rules
 │       └── release-audit-checklist.md            # 7-area release verification checklist
 ├── shared/                                       # Shared workspace (@oscar/shared) consumed by server and client
-│   ├── package.json                              # Subpath exports for contracts, normalizer, temporal resolver
-│   ├── tsconfig.json                             # Strict TypeScript config for shared utilities
+│   ├── package.json                              # Subpath exports + lint, format:check, and typecheck scripts (via server tooling)
+│   ├── tsconfig.json                             # Strict TS config (noUnusedLocals/Parameters) for shared modules
 │   └── src/
 │       ├── index.ts                              # Barrel re-export of shared modules
-│       ├── contracts.ts                          # Authoritative Zod schemas and inferred TypeScript types
+│       ├── contracts.ts                          # Authoritative Zod schemas, shared constants/errors, and TypeScript types
 │       ├── LinguisticNormalizer.ts               # Deterministic PL/DE/EN name & address lemmatization
 │       └── TemporalResolver.ts                   # Relative date/time parsing and TEMPORAL_STOP_WORDS set
 ├── server/                                       # Node.js + Express 5 + TypeScript backend gateway
-│   ├── .prettierrc                               # Server Prettier formatting rules
-│   ├── eslint.config.mjs                         # Server ESLint flat config (no-console, no-explicit-any)
-│   ├── package.json                              # Server dependencies and dev/build/test/lint scripts
+│   ├── .prettierrc                               # Server Prettier formatting rules (endOfLine: auto)
+│   ├── eslint.config.mjs                         # Server ESLint flat config covering src/ and tests/ (no-console, no-explicit-any)
+│   ├── package.json                              # Server dependencies and dev/build/test/lint/format:check scripts
 │   ├── package-lock.json                         # Server dependency lockfile
-│   ├── tsconfig.json                             # Strict NodeNext TS config mapping @oscar/shared
+│   ├── tsconfig.json                             # Strict NodeNext TS config (noUnusedLocals/Parameters) mapping @oscar/shared
 │   ├── vitest.config.ts                          # Node Vitest config with 95% V8 coverage thresholds
 │   ├── src/
 │   │   ├── index.ts                              # HTTP server bootstrap, prod key check, shutdown handlers
@@ -96,10 +96,10 @@ OSCAR/
 │       ├── store/                                # FirestoreTaskStore batch and PII-omission specs
 │       └── utils/                                # Server logger specs
 └── client/                                       # React 18 + Vite + TypeScript PWA frontend
-    ├── .prettierrc                               # Client Prettier formatting rules
-    ├── eslint.config.mjs                         # Client ESLint flat config (React hooks, no-console, strict TS)
+    ├── .prettierrc                               # Client Prettier formatting rules (endOfLine: auto)
+    ├── eslint.config.mjs                         # Client ESLint flat config covering src/ and tests/ (React hooks, no-console, strict TS)
     ├── index.html                                # Vite HTML shell mounting #root
-    ├── package.json                              # Client dependencies and Vite/Vitest/lint scripts
+    ├── package.json                              # Client dependencies and Vite/Vitest/lint/format:check scripts
     ├── package-lock.json                         # Client dependency lockfile
     ├── tsconfig.json                             # Strict bundler TS config mapping @oscar/shared
     ├── vite.config.ts                            # Vite build config and /api proxy to localhost:3000
@@ -166,7 +166,7 @@ OSCAR/
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts` and `ClientCryptoService` WebCrypto encryption.
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()`, sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
 - **Shared Contracts Wiring:** Authoritative Zod schemas and shared linguistic/temporal modules live in `shared/src/` (`contracts.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
-- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck`, `test-server`, `test-client`, `build-verification`, and `eval-holdout` on Node 22.
+- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), and `eval-holdout` on Node 22.
 
 ---
 

@@ -12,8 +12,6 @@ import {
 } from '@oscar/shared';
 import { logger } from '../utils/logger.js';
 
-export { TEMPORAL_STOP_WORDS };
-
 export interface RawMatch {
   type: PIIType;
   value: string;
@@ -83,7 +81,7 @@ export const INTERNATIONAL_CITIES = [
   'Gdańsku',
 ];
 
-export const EXCLUDED_NAME_WORDS = new Set([
+const EXCLUDED_NAME_WORDS = new Set([
   ...TEMPORAL_STOP_WORDS,
   'new',
   'york',
@@ -256,7 +254,6 @@ export const EXCLUDED_NAME_WORDS = new Set([
   'me',
   'you',
   'him',
-  'her',
   'us',
   'them',
   'myself',
@@ -649,7 +646,7 @@ export function isValidSingleName(word: string): boolean {
   return false;
 }
 
-export const NAME_PARTICLES = new Set([
+const NAME_PARTICLES = new Set([
   'de',
   'la',
   'le',
@@ -677,9 +674,7 @@ export const NAME_PARTICLES = new Set([
 
 function filterNonParticleWords(candidateWords: string[]): string[] {
   return candidateWords
-    .filter(
-      (rawWord, idx) => !(idx < candidateWords.length - 1 && /^(?:st|ste)\.$/i.test(rawWord)),
-    )
+    .filter((rawWord, idx) => !(idx < candidateWords.length - 1 && /^(?:st|ste)\.$/i.test(rawWord)))
     .map((w) => w.toLowerCase().replace(/[.,]/g, ''))
     .filter((w) => !NAME_PARTICLES.has(w));
 }
@@ -714,7 +709,7 @@ function normalizeForMatching(text: string): {
   const mapStart: number[] = [];
   const mapEnd: number[] = [];
 
-  for (let i = 0; i < text.length; ) {
+  for (let i = 0; i < text.length;) {
     const cp = text.codePointAt(i)!;
     const ch = String.fromCodePoint(cp);
     const charLen = ch.length;
@@ -899,7 +894,7 @@ export function rehydrate<T>(target: T, tokenMapOrTokens: Map<string, string> | 
   return target;
 }
 
-export interface TransformersTokenEntity {
+interface TransformersTokenEntity {
   entity_group?: string;
   entity?: string;
   word?: string;
@@ -908,9 +903,7 @@ export interface TransformersTokenEntity {
   score?: number;
 }
 
-export type TransformersPipeline = (
-  text: string,
-) => Promise<unknown> | unknown;
+type TransformersPipeline = (text: string) => Promise<unknown> | unknown;
 
 export class PrivacyGuard {
   private static customPipeline: TransformersPipeline | null | undefined = undefined;
@@ -1019,11 +1012,15 @@ export class PrivacyGuard {
 
       const result = this.processMatches(text, allMatches);
       const latencyMs = Date.now() - startTime;
-      logger.debug('PrivacyGuard', `Semantic mask completed with ${result.tokenCount} token(s) in ${latencyMs}ms`, {
-        latencyMs,
-        detectedTypes: Array.from(new Set(result.tokens.map((t) => t.type))),
-        riskLevel: result.riskLevel,
-      });
+      logger.debug(
+        'PrivacyGuard',
+        `Semantic mask completed with ${result.tokenCount} token(s) in ${latencyMs}ms`,
+        {
+          latencyMs,
+          detectedTypes: Array.from(new Set(result.tokens.map((t) => t.type))),
+          riskLevel: result.riskLevel,
+        },
+      );
       return result;
     } catch {
       return this.mask(text);
@@ -1165,7 +1162,10 @@ export class PrivacyGuard {
     const U_LEFT = '(?<![\\p{L}\\p{N}])';
     const U_RIGHT = '(?![\\p{L}\\p{N}])';
 
-    const toOrigSpan = (mStart: number, mEnd: number): { startIndex: number; endIndex: number; value: string } | null => {
+    const toOrigSpan = (
+      mStart: number,
+      mEnd: number,
+    ): { startIndex: number; endIndex: number; value: string } | null => {
       if (mEnd <= mStart || mStart < 0 || mEnd > normalized.length) return null;
       const startIndex = mapStart[mStart];
       const endIndex = mapEnd[mEnd - 1];
@@ -1283,22 +1283,25 @@ export class PrivacyGuard {
       '(?:' +
         // 1. With international prefix (+ or 00)
         '(?:\\+|00)\\d{1,3}[\\s.-]?(?:' +
-          '\\d[\\s.-]?(?:\\d{2}[\\s.-]?){3}\\d{2}' +
-          '|' +
-          '(?:\\(?\\d{1,4}\\)?[\\s.-]?)?\\d{3,4}[\\s.-]?\\d{3,4}' +
-          '|' +
-          '\\d{1,4}[\\s.-]?\\d{5,8}' +
+        '\\d[\\s.-]?(?:\\d{2}[\\s.-]?){3}\\d{2}' +
+        '|' +
+        '(?:\\(?\\d{1,4}\\)?[\\s.-]?)?\\d{3,4}[\\s.-]?\\d{3,4}' +
+        '|' +
+        '\\d{1,4}[\\s.-]?\\d{5,8}' +
         ')' +
         '|' +
         // 2. Parenthesized area code: (030) 9876-5432
         '\\(\\d{2,4}\\)[\\s.-]?\\d{3,4}[\\s.-]?\\d{3,4}' +
         '|' +
         // 3. Delimited 10-digit US/CAN: 555-123-4567 or 555.123.4567
-        U_LEFT + '\\d{3}[.-]\\d{3}[.-]\\d{4}' +
+        U_LEFT +
+        '\\d{3}[.-]\\d{3}[.-]\\d{4}' +
         '|' +
         // 4. 9-digit PL/EU (delimited or continuous): 601 234 567 or 123412412
-        U_LEFT + '\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{3}' +
-      ')' + U_RIGHT,
+        U_LEFT +
+        '\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{3}' +
+        ')' +
+        U_RIGHT,
       'gu',
     );
     for (const m of normalized.matchAll(phoneRegex)) {
@@ -1454,7 +1457,8 @@ export class PrivacyGuard {
           const span = toOrigSpan(m.index, m.index + m[0].length);
           if (span) {
             const alreadyMatched = initialPersonMatches.some(
-              (existing) => span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
+              (existing) =>
+                span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
             );
             if (!alreadyMatched) {
               initialPersonMatches.push({ type: 'PERSON', ...span });
@@ -1468,7 +1472,9 @@ export class PrivacyGuard {
       if (m.index !== undefined && m[1]) {
         const candidateWords = m[1].split(/\s+/);
         while (candidateWords.length > 1) {
-          const lastWord = candidateWords[candidateWords.length - 1].toLowerCase().replace(/[.,]/g, '');
+          const lastWord = candidateWords[candidateWords.length - 1]
+            .toLowerCase()
+            .replace(/[.,]/g, '');
           if (TEMPORAL_STOP_WORDS.has(lastWord) || EXCLUDED_NAME_WORDS.has(lastWord)) {
             candidateWords.pop();
           } else {
@@ -1519,7 +1525,9 @@ export class PrivacyGuard {
         if (m.index !== undefined && m[1]) {
           const candidateWords = m[1].split(/\s+/);
           while (candidateWords.length > 1) {
-            const lastWord = candidateWords[candidateWords.length - 1].toLowerCase().replace(/[.,]/g, '');
+            const lastWord = candidateWords[candidateWords.length - 1]
+              .toLowerCase()
+              .replace(/[.,]/g, '');
             if (TEMPORAL_STOP_WORDS.has(lastWord) || EXCLUDED_NAME_WORDS.has(lastWord)) {
               candidateWords.pop();
             } else {
@@ -1548,7 +1556,8 @@ export class PrivacyGuard {
           const span = toOrigSpan(nStart, nEnd);
           if (!span) continue;
           const alreadyMatched = initialPersonMatches.some(
-            (existing) => span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
+            (existing) =>
+              span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
           );
           if (!alreadyMatched) {
             initialPersonMatches.push({ type: 'PERSON', ...span });
@@ -1582,7 +1591,8 @@ export class PrivacyGuard {
           const span = toOrigSpan(nm.index, nm.index + nm[0].length);
           if (!span) continue;
           const alreadyMatched = matches.some(
-            (existing) => span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
+            (existing) =>
+              span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
           );
           if (!alreadyMatched) {
             matches.push({ type: 'PERSON', ...span });
@@ -1615,7 +1625,6 @@ export class PrivacyGuard {
       'st\\.',
       'street',
       'ave\\.',
-      'avenue',
       'rd\\.',
       'road',
       'blvd\\.',

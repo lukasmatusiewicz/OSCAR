@@ -193,10 +193,7 @@ function resolveUpcomingWeekday(referenceDate: Date, targetDay: number): string 
  * @param referenceDate Base reference date (defaults to current date/time).
  * @returns ISO-8601 calendar date string (YYYY-MM-DD) or null if no temporal expression detected.
  */
-export function resolveRelativeDate(
-  text: string,
-  referenceDate: Date = new Date(),
-): string | null {
+export function resolveRelativeDate(text: string, referenceDate: Date = new Date()): string | null {
   if (!text || typeof text !== 'string') {
     return null;
   }
@@ -291,6 +288,32 @@ export function resolveRelativeDate(
 }
 
 /**
+ * Validates hour/minute/meridiem bounds and formats as 24-hour HH:mm.
+ */
+function formatNormalizedTime(
+  hour: number,
+  minute: number,
+  meridiem: string | null,
+): string | null {
+  if (minute < 0 || minute > 59) {
+    return null;
+  }
+  let normalizedHour = hour;
+  if (meridiem) {
+    if (normalizedHour < 1 || normalizedHour > 12) {
+      return null;
+    }
+    if (meridiem === 'pm' && normalizedHour < 12) normalizedHour += 12;
+    if (meridiem === 'am' && normalizedHour === 12) normalizedHour = 0;
+    return `${String(normalizedHour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  }
+  if (normalizedHour >= 0 && normalizedHour <= 23) {
+    return `${String(normalizedHour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+  }
+  return null;
+}
+
+/**
  * Extracts and normalizes scheduled time from memo text to HH:mm format.
  * Recognizes:
  * - Standard time: HH:mm or HH:mm:ss (e.g. 12:00, 15:30)
@@ -310,20 +333,13 @@ export function extractScheduledTime(text: string): string | null {
 
   const prefixMatch = text.match(prefixedRegex);
   if (prefixMatch) {
-    let hour = parseInt(prefixMatch[1], 10);
-    const minute = prefixMatch[2] ? parseInt(prefixMatch[2], 10) : 0;
-    const meridiem = prefixMatch[3] ? prefixMatch[3].toLowerCase() : null;
-
-    if (minute >= 0 && minute <= 59) {
-      if (meridiem) {
-        if (hour >= 1 && hour <= 12) {
-          if (meridiem === 'pm' && hour < 12) hour += 12;
-          if (meridiem === 'am' && hour === 12) hour = 0;
-          return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-        }
-      } else if (hour >= 0 && hour <= 23) {
-        return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-      }
+    const formatted = formatNormalizedTime(
+      parseInt(prefixMatch[1], 10),
+      prefixMatch[2] ? parseInt(prefixMatch[2], 10) : 0,
+      prefixMatch[3] ? prefixMatch[3].toLowerCase() : null,
+    );
+    if (formatted) {
+      return formatted;
     }
   }
 
@@ -332,18 +348,13 @@ export function extractScheduledTime(text: string): string | null {
     /\b([01]?\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?(?:\s*(am|pm))?\b(?!\s*(?:[€$£¥]|zł|złotych|pln|eur|euro|usd|chf|gbp|%))/iu;
   const standardMatch = text.match(standardTimeRegex);
   if (standardMatch) {
-    let hour = parseInt(standardMatch[1], 10);
-    const minute = parseInt(standardMatch[2], 10);
-    const meridiem = standardMatch[3] ? standardMatch[3].toLowerCase() : null;
-
-    if (meridiem) {
-      if (hour >= 1 && hour <= 12) {
-        if (meridiem === 'pm' && hour < 12) hour += 12;
-        if (meridiem === 'am' && hour === 12) hour = 0;
-        return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
-      }
-    } else if (hour >= 0 && hour <= 23 && minute >= 0 && minute <= 59) {
-      return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+    const formatted = formatNormalizedTime(
+      parseInt(standardMatch[1], 10),
+      parseInt(standardMatch[2], 10),
+      standardMatch[3] ? standardMatch[3].toLowerCase() : null,
+    );
+    if (formatted) {
+      return formatted;
     }
   }
 

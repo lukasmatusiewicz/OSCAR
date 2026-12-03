@@ -25,6 +25,32 @@ import { getEncryptionKeyFromRequest } from '../security/requestKey.js';
 import type { ITaskRepository } from '../store/ITaskRepository.js';
 import { logger } from '../utils/logger.js';
 
+function upsertSummaryMetadataLine(
+  summary: string,
+  pattern: RegExp,
+  line: string,
+  getInsertIndex: (lines: string[]) => number,
+): string {
+  const lines = summary.split('\n');
+  const matchIndices: number[] = [];
+  lines.forEach((l, idx) => {
+    if (pattern.test(l)) {
+      matchIndices.push(idx);
+    }
+  });
+
+  if (matchIndices.length > 0) {
+    lines[matchIndices[0]] = line;
+    for (let i = matchIndices.length - 1; i >= 1; i--) {
+      lines.splice(matchIndices[i], 1);
+    }
+  } else {
+    lines.splice(getInsertIndex(lines), 0, line);
+  }
+
+  return lines.join('\n');
+}
+
 export interface MemoRouterDependencies {
   orchestrator: GeminiOrchestrator;
   taskStore: ITaskRepository;
@@ -59,188 +85,166 @@ export function createMemoRouter(deps: MemoRouterDependencies): Router {
       try {
         // 3. Mask PII using ECMAScript Priority Overlap Resolution
         const sanitization = PrivacyGuard.mask(input.content);
-      logger.info('Memos', `Sanitized inbound memo: ${sanitization.tokenCount} token(s) detected`, {
-        tokenCount: sanitization.tokenCount,
-        tokenTypes: Array.from(new Set(sanitization.tokens.map((t) => t.type))),
-        riskLevel: sanitization.riskLevel,
-      });
+        logger.info(
+          'Memos',
+          `Sanitized inbound memo: ${sanitization.tokenCount} token(s) detected`,
+          {
+            tokenCount: sanitization.tokenCount,
+            tokenTypes: Array.from(new Set(sanitization.tokens.map((t) => t.type))),
+            riskLevel: sanitization.riskLevel,
+          },
+        );
 
-      // 4. Extract structured task from sanitized prompt
-      const orchestratorResult = await deps.orchestrator.extractTasks(sanitization.sanitizedText);
-      logger.debug('Memos', `Extracted task via ${orchestratorResult.provenance} (${orchestratorResult.modelVersion})`, {
-        category: orchestratorResult.task.category,
-        priority: orchestratorResult.task.priority,
-        provenance: orchestratorResult.provenance,
-        modelVersion: orchestratorResult.modelVersion,
-      });
+        // 4. Extract structured task from sanitized prompt
+        const orchestratorResult = await deps.orchestrator.extractTasks(sanitization.sanitizedText);
+        logger.debug(
+          'Memos',
+          `Extracted task via ${orchestratorResult.provenance} (${orchestratorResult.modelVersion})`,
+          {
+            category: orchestratorResult.task.category,
+            priority: orchestratorResult.task.priority,
+            provenance: orchestratorResult.provenance,
+            modelVersion: orchestratorResult.modelVersion,
+          },
+        );
 
-      // 5. Re-hydrate synthetic tokens in the extracted task structure
-      const rehydratedTask = PrivacyGuard.rehydrate(orchestratorResult.task, sanitization.tokens);
+        // 5. Re-hydrate synthetic tokens in the extracted task structure
+        const rehydratedTask = PrivacyGuard.rehydrate(orchestratorResult.task, sanitization.tokens);
 
-      const rawLocation = rehydratedTask.location
-        ? PrivacyGuard.rehydrate(rehydratedTask.location, sanitization.tokens)
-        : (rehydratedTask.location ?? null);
-      const rawContactPerson = rehydratedTask.contactPerson
-        ? PrivacyGuard.rehydrate(rehydratedTask.contactPerson, sanitization.tokens)
-        : (rehydratedTask.contactPerson ?? null);
-      const amount = rehydratedTask.amount
-        ? PrivacyGuard.rehydrate(rehydratedTask.amount, sanitization.tokens)
-        : (rehydratedTask.amount ?? null);
-      const scheduledTime = rehydratedTask.scheduledTime
-        ? PrivacyGuard.rehydrate(rehydratedTask.scheduledTime, sanitization.tokens)
-        : (rehydratedTask.scheduledTime ?? null);
+        const amount = rehydratedTask.amount ?? null;
+        const scheduledTime = rehydratedTask.scheduledTime ?? null;
+        const location = rehydratedTask.location
+          ? normalizeAddressCasing(rehydratedTask.location)
+          : null;
+        const contactPerson = rehydratedTask.contactPerson
+          ? normalizePersonToNominative(rehydratedTask.contactPerson)
+          : null;
 
-      const location = rawLocation ? normalizeAddressCasing(rawLocation) : null;
-      const contactPerson = rawContactPerson ? normalizePersonToNominative(rawContactPerson) : null;
+        let summary = rehydratedTask.summary ?? '';
+        if (contactPerson) {
+          summary = upsertSummaryMetadataLine(
+            summary,
+            /(?:•\s*)?👤\s*Contact:[^\r\n]*/i,
+            `• 👤 Contact: ${contactPerson}`,
+            () => 1,
+          );
+        }
 
-      let summary = rehydratedTask.summary ?? '';
-      if (contactPerson) {
-        const contactLine = `• 👤 Contact: ${contactPerson}`;
-        const contactPattern = /(?:•\s*)?👤\s*Contact:[^\r\n]*/i;
-        const lines = summary.split('\n');
-        const contactIndices: number[] = [];
-        lines.forEach((l, idx) => {
-          if (contactPattern.test(l)) {
-            contactIndices.push(idx);
-          }
+        if (location) {
+          summary = upsertSummaryMetadataLine(
+            summary,
+            /(?:•\s*)?📍\s*Location:[^\r\n]*/i,
+            `• 📍 Location: ${location}`,
+            (lines) => {
+              const contactIdx = lines.findIndex((l) => l.includes('👤 Contact:'));
+              return contactIdx !== -1 ? contactIdx + 1 : Math.min(1, lines.length);
+            },
+          );
+        }
+
+        summary = deduplicateSummaryMetadata(summary);
+
+        if (summary.length < 5) {
+          summary = summary.padEnd(5, '.');
+        } else if (summary.length > 1000) {
+          summary = `${summary.substring(0, 997)}...`;
+        }
+
+        // 6. Validate re-hydrated task against DecryptedTaskPayloadSchema (bounds expansion accommodation)
+        const decryptedPayload: DecryptedTaskPayload = DecryptedTaskPayloadSchema.parse({
+          title:
+            input.title && input.title.trim().length > 0
+              ? input.title.trim()
+              : stripCommandPrefixes(rehydratedTask.title),
+          summary,
+          subtasks: rehydratedTask.subtasks,
+          location,
+          contactPerson,
+          amount,
+          scheduledTime,
+        });
+        logger.debug('Memos', 'Rehydrated task structure and validated payload', {
+          hasLocation: Boolean(location),
+          hasContactPerson: Boolean(contactPerson),
+          subtasksCount: decryptedPayload.subtasks?.length ?? 0,
         });
 
-        if (contactIndices.length > 0) {
-          lines[contactIndices[0]] = contactLine;
-          for (let i = contactIndices.length - 1; i >= 1; i--) {
-            lines.splice(contactIndices[i], 1);
-          }
-          summary = lines.join('\n');
-        } else {
-          lines.splice(1, 0, contactLine);
-          summary = lines.join('\n');
-        }
-      }
+        // 7. Envelope encrypt sensitive task & memo payloads with AES-256-GCM
+        const encryptedTaskPayload = await EncryptionService.encrypt(decryptedPayload, keyBuffer);
+        const encryptedMemoPayload = await EncryptionService.encrypt(
+          {
+            rawContent: input.content,
+            timestamp: sanitization.timestamp,
+          },
+          keyBuffer,
+        );
 
-      if (location) {
-        const locationLine = `• 📍 Location: ${location}`;
-        const locationPattern = /(?:•\s*)?📍\s*Location:[^\r\n]*/i;
-        const lines = summary.split('\n');
-        const locationIndices: number[] = [];
-        lines.forEach((l, idx) => {
-          if (locationPattern.test(l)) {
-            locationIndices.push(idx);
-          }
-        });
+        // 8. Construct TaskEntity and MemoEntity conformant with authoritative schemas
+        const memoId = generateEntityId(MEMO_ID_PREFIX);
+        const taskId = generateEntityId(TASK_ID_PREFIX);
+        const nowIso = new Date().toISOString();
 
-        if (locationIndices.length > 0) {
-          lines[locationIndices[0]] = locationLine;
-          for (let i = locationIndices.length - 1; i >= 1; i--) {
-            lines.splice(locationIndices[i], 1);
-          }
-          summary = lines.join('\n');
-        } else {
-          const contactIdx = lines.findIndex((l) => l.includes('👤 Contact:'));
-          const insertIdx = contactIdx !== -1 ? contactIdx + 1 : Math.min(1, lines.length);
-          lines.splice(insertIdx, 0, locationLine);
-          summary = lines.join('\n');
-        }
-      }
+        const memoEntity: MemoEntity = {
+          id: memoId,
+          userId: 'usr_session_default_01',
+          encryptedPayload: encryptedMemoPayload,
+          hasPII: sanitization.tokenCount > 0,
+          maskedFieldsCount: sanitization.tokenCount,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
 
-      summary = deduplicateSummaryMetadata(summary);
+        const taskEntity: TaskEntity = {
+          id: taskId,
+          memoId,
+          userId: 'usr_session_default_01',
+          encryptedPayload: encryptedTaskPayload,
+          category: rehydratedTask.category,
+          priority: rehydratedTask.priority,
+          status: 'DRAFT', // EU AI Act human review initial state
+          scheduledDate: rehydratedTask.scheduledDate,
+          tags: rehydratedTask.tags,
+          provenance: orchestratorResult.provenance,
+          modelVersion: orchestratorResult.modelVersion,
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          scheduledTime,
+        };
 
-      if (summary.length < 5) {
-        summary = summary.padEnd(5, '.');
-      } else if (summary.length > 1000) {
-        summary = `${summary.substring(0, 997)}...`;
-      }
-
-      // 6. Validate re-hydrated task against DecryptedTaskPayloadSchema (bounds expansion accommodation)
-      const decryptedPayload: DecryptedTaskPayload = DecryptedTaskPayloadSchema.parse({
-        title:
-          input.title && input.title.trim().length > 0
-            ? input.title.trim()
-            : stripCommandPrefixes(rehydratedTask.title),
-        summary,
-        subtasks: rehydratedTask.subtasks,
-        location,
-        contactPerson,
-        amount,
-        scheduledTime,
-      });
-      logger.debug('Memos', 'Rehydrated task structure and validated payload', {
-        hasLocation: Boolean(location),
-        hasContactPerson: Boolean(contactPerson),
-        subtasksCount: decryptedPayload.subtasks?.length ?? 0,
-      });
-
-      // 7. Envelope encrypt sensitive task & memo payloads with AES-256-GCM
-      const encryptedTaskPayload = await EncryptionService.encrypt(decryptedPayload, keyBuffer);
-      const encryptedMemoPayload = await EncryptionService.encrypt(
-        {
-          rawContent: input.content,
-          timestamp: sanitization.timestamp,
-        },
-        keyBuffer,
-      );
-
-      // 8. Construct TaskEntity and MemoEntity conformant with authoritative schemas
-      const memoId = generateEntityId(MEMO_ID_PREFIX);
-      const taskId = generateEntityId(TASK_ID_PREFIX);
-      const nowIso = new Date().toISOString();
-
-      const memoEntity: MemoEntity = {
-        id: memoId,
-        userId: 'usr_session_default_01',
-        encryptedPayload: encryptedMemoPayload,
-        hasPII: sanitization.tokenCount > 0,
-        maskedFieldsCount: sanitization.tokenCount,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-
-      const taskEntity: TaskEntity = {
-        id: taskId,
-        memoId,
-        userId: 'usr_session_default_01',
-        encryptedPayload: encryptedTaskPayload,
-        category: rehydratedTask.category,
-        priority: rehydratedTask.priority,
-        status: 'DRAFT', // EU AI Act human review initial state
-        scheduledDate: rehydratedTask.scheduledDate,
-        tags: rehydratedTask.tags,
-        provenance: orchestratorResult.provenance,
-        modelVersion: orchestratorResult.modelVersion,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-        scheduledTime,
-      };
-
-      // 9. Persist to store atomically via commitBatch with PrivacyAuditLog
-      const auditLog: PrivacyAuditLog = {
-        id: generateEntityId(AUDIT_ID_PREFIX),
-        userId: 'usr_session_default_01',
-        action: 'MASK_SUCCESS',
-        detectedTypes: Array.from(new Set(sanitization.tokens.map((t) => t.type))),
-        tokenCount: sanitization.tokenCount,
-        riskLevel: sanitization.riskLevel,
-        durationMs: Date.now() - requestStart,
-        timestamp: nowIso,
-      };
-
-      await deps.taskStore.commitBatch(memoEntity, taskEntity, auditLog);
-      logger.info('Memos', `Atomically committed memo and task batch in ${Date.now() - requestStart}ms`, {
-        memoId,
-        taskId,
-        durationMs: Date.now() - requestStart,
-      });
-
-      // 10. Return structured response with created tasks and redacted PII telemetry (no cleartext originalValue)
-      const response: CreateMemoResponse = {
-        task: taskEntity,
-        tasks: [taskEntity],
-        memo: memoEntity,
-        piiStats: {
-          detectedEntityCount: sanitization.tokenCount,
-          maskedTokens: sanitization.tokens.map(({ token, type }) => ({ token, type })),
+        // 9. Persist to store atomically via commitBatch with PrivacyAuditLog
+        const auditLog: PrivacyAuditLog = {
+          id: generateEntityId(AUDIT_ID_PREFIX),
+          userId: 'usr_session_default_01',
+          action: 'MASK_SUCCESS',
+          detectedTypes: Array.from(new Set(sanitization.tokens.map((t) => t.type))),
+          tokenCount: sanitization.tokenCount,
           riskLevel: sanitization.riskLevel,
-        },
-      };
+          durationMs: Date.now() - requestStart,
+          timestamp: nowIso,
+        };
+
+        await deps.taskStore.commitBatch(memoEntity, taskEntity, auditLog);
+        logger.info(
+          'Memos',
+          `Atomically committed memo and task batch in ${Date.now() - requestStart}ms`,
+          {
+            memoId,
+            taskId,
+            durationMs: Date.now() - requestStart,
+          },
+        );
+
+        // 10. Return structured response with created tasks and redacted PII telemetry (no cleartext originalValue)
+        const response: CreateMemoResponse = {
+          task: taskEntity,
+          tasks: [taskEntity],
+          memo: memoEntity,
+          piiStats: {
+            detectedEntityCount: sanitization.tokenCount,
+            maskedTokens: sanitization.tokens.map(({ token, type }) => ({ token, type })),
+            riskLevel: sanitization.riskLevel,
+          },
+        };
 
         res.status(201).json(response);
       } finally {

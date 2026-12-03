@@ -24,7 +24,8 @@ export type EntityId = z.infer<typeof EntityIdSchema>;
  * prefix + ENTITY_ID_RANDOM_LENGTH lowercase hex chars (UUID without dashes).
  */
 export function generateEntityId(prefix: string): string {
-  return `${prefix}${globalThis.crypto.randomUUID().replaceAll('-', '').substring(0, ENTITY_ID_RANDOM_LENGTH)}`;
+  const webCrypto = (globalThis as unknown as { crypto: { randomUUID(): string } }).crypto;
+  return `${prefix}${webCrypto.randomUUID().replaceAll('-', '').substring(0, ENTITY_ID_RANDOM_LENGTH)}`;
 }
 
 export const FirestoreTimestampSchema = z.union([
@@ -41,6 +42,46 @@ export const FirestoreTimestampSchema = z.union([
 ]);
 
 export type FirestoreTimestamp = z.infer<typeof FirestoreTimestampSchema>;
+
+export const HEADER_ENCRYPTION_KEY = 'x-oscar-encryption-key';
+export const AES_GCM_ALGORITHM = 'AES-GCM';
+export const AES_GCM_KEY_BYTES = 32; // 256 bits
+export const AES_GCM_IV_BYTES = 12; // 96 bits
+export const AES_GCM_TAG_BITS = 128; // 16 bytes
+
+export class InvalidKeyError extends Error {
+  constructor(message = 'Invalid AES-256 key: key must be exactly 32 bytes (256 bits)') {
+    super(message);
+    this.name = 'InvalidKeyError';
+  }
+}
+
+export class DecryptionError extends Error {
+  constructor(
+    message = 'Failed to decrypt payload: authentication tag mismatch or corrupted ciphertext',
+  ) {
+    super(message);
+    this.name = 'DecryptionError';
+  }
+}
+
+export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+
+export const LOG_LEVELS: Record<LogLevel, number> = {
+  debug: 0,
+  info: 1,
+  warn: 2,
+  error: 3,
+};
+
+/**
+ * Validates whether a candidate string is a recognized LogLevel.
+ */
+export function isValidLogLevel(candidate: string): candidate is LogLevel {
+  return (
+    candidate === 'debug' || candidate === 'info' || candidate === 'warn' || candidate === 'error'
+  );
+}
 
 export const EncryptedPayloadSchema = z.object({
   ciphertext: z.string().min(1).describe('Base64-encoded AES-256-GCM ciphertext'),
@@ -124,9 +165,6 @@ export type TaskStatus = z.infer<typeof TaskStatusSchema>;
 
 export const AIProvenanceSchema = z.enum(['GEMINI_FLASH', 'DETERMINISTIC_FALLBACK']);
 export type AIProvenance = z.infer<typeof AIProvenanceSchema>;
-
-export const ProvenanceSchema = AIProvenanceSchema;
-export type Provenance = AIProvenance;
 
 export const SubtaskItemSchema = z.object({
   title: z.string().min(1).max(200).describe('Concise, actionable subtask checklist item'),

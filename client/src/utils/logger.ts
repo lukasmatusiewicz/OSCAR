@@ -12,14 +12,10 @@
  * - ERROR: Crimson (#dc2626)
  */
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+import { type LogLevel, LOG_LEVELS, isValidLogLevel } from '@oscar/shared';
 
-export const LOG_LEVELS: Record<LogLevel, number> = {
-  debug: 0,
-  info: 1,
-  warn: 2,
-  error: 3,
-};
+export { LOG_LEVELS, isValidLogLevel };
+export type { LogLevel };
 
 export const CLIENT_LOG_STYLES: Record<LogLevel, { badge: string; css: string }> = {
   debug: {
@@ -41,16 +37,6 @@ export const CLIENT_LOG_STYLES: Record<LogLevel, { badge: string; css: string }>
 };
 
 export const DEFAULT_CLIENT_LOG_LEVEL: LogLevel = 'info';
-
-/**
- * Validates whether an arbitrary string matches a permitted LogLevel.
- *
- * @param candidate Value to validate.
- * @returns True if candidate is a LogLevel.
- */
-export function isValidLogLevel(candidate: string): candidate is LogLevel {
-  return candidate === 'debug' || candidate === 'info' || candidate === 'warn' || candidate === 'error';
-}
 
 /**
  * Client Structured Logger class for React browser environments.
@@ -105,7 +91,9 @@ export class ClientLogger {
 
     try {
       if (typeof import.meta !== 'undefined' && import.meta.env?.VITE_LOG_LEVEL) {
-        const viteLevel = String(import.meta.env.VITE_LOG_LEVEL).trim().toLowerCase();
+        const viteLevel = String(import.meta.env.VITE_LOG_LEVEL)
+          .trim()
+          .toLowerCase();
         if (isValidLogLevel(viteLevel)) {
           return viteLevel;
         }
