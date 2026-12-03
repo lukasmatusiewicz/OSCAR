@@ -2,14 +2,15 @@ import http from 'node:http';
 import { Socket } from 'node:net';
 import type { Express } from 'express';
 
-export interface InProcessResponse<T = any> {
+export interface InProcessResponse<T = Record<string, unknown>> {
   status: number;
   headers: Record<string, unknown>;
   body: T;
   text: string;
 }
 
-export interface InProcessRequestBuilder<T = any> extends PromiseLike<InProcessResponse<T>> {
+export interface InProcessRequestBuilder<T = Record<string, unknown>>
+  extends PromiseLike<InProcessResponse<T>> {
   set(headerName: string, headerValue: string): InProcessRequestBuilder<T>;
   send(payload: unknown): InProcessRequestBuilder<T>;
 }
@@ -21,7 +22,7 @@ export interface InProcessRequestBuilder<T = any> extends PromiseLike<InProcessR
  * restrictions (connect EACCES 127.0.0.1) in compliance with Section 7.6.
  */
 export function inProcessApp(app: Express) {
-  function createBuilder<T = any>(
+  function createBuilder<T = Record<string, unknown>>(
     method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'OPTIONS',
     url: string,
   ): InProcessRequestBuilder<T> {
@@ -109,10 +110,10 @@ export function inProcessApp(app: Express) {
   }
 
   return {
-    get: <T = any>(url: string) => createBuilder<T>('GET', url),
-    post: <T = any>(url: string) => createBuilder<T>('POST', url),
-    patch: <T = any>(url: string) => createBuilder<T>('PATCH', url),
-    delete: <T = any>(url: string) => createBuilder<T>('DELETE', url),
-    options: <T = any>(url: string) => createBuilder<T>('OPTIONS', url),
+    get: <T = Record<string, unknown>>(url: string) => createBuilder<T>('GET', url),
+    post: <T = Record<string, unknown>>(url: string) => createBuilder<T>('POST', url),
+    patch: <T = Record<string, unknown>>(url: string) => createBuilder<T>('PATCH', url),
+    delete: <T = Record<string, unknown>>(url: string) => createBuilder<T>('DELETE', url),
+    options: <T = Record<string, unknown>>(url: string) => createBuilder<T>('OPTIONS', url),
   };
 }

@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { createApp, DEFAULT_CORS_ORIGIN } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
+import { HealthResponse } from '@oscar/shared';
 import { inProcessApp } from '../helpers/inProcessApp.js';
 
 describe('Health and CORS Route Integration', () => {
@@ -14,7 +15,7 @@ describe('Health and CORS Route Integration', () => {
 
   describe('GET /api/health', () => {
     it('returns 200 with health status and ISO timestamp', async () => {
-      const res = await inProcessApp(app).get('/api/health');
+      const res = await inProcessApp(app).get<HealthResponse>('/api/health');
 
       expect(res.status).toBe(200);
       expect(res.body.status).toBe('ok');

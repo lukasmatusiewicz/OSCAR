@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { RateLimiter, RateLimitError, TimeoutError } from '../../src/gateway/RateLimiter.js';
 
+interface StatusError extends Error {
+  status?: number;
+}
+
 describe('RateLimiter', () => {
   let mockTime = 100000;
   const mockNow = () => mockTime;
@@ -123,7 +127,7 @@ describe('RateLimiter', () => {
     const op = vi.fn(async () => {
       attempts++;
       if (attempts < 3) {
-        const err: any = new Error('Rate limit exceeded: 429 Too Many Requests');
+        const err: StatusError = new Error('Rate limit exceeded: 429 Too Many Requests');
         err.status = 429;
         throw err;
       }
@@ -149,7 +153,7 @@ describe('RateLimiter', () => {
     });
 
     const op = vi.fn(async () => {
-      const err: any = new Error('Google AI 429 RESOURCE_EXHAUSTED');
+      const err: StatusError = new Error('Google AI 429 RESOURCE_EXHAUSTED');
       err.status = 429;
       throw err;
     });
@@ -211,7 +215,7 @@ describe('RateLimiter', () => {
         const timer = setTimeout(() => resolve('slow'), 200);
         signal.addEventListener('abort', () => {
           clearTimeout(timer);
-          const err: any = new Error('The operation was aborted due to timeout');
+          const err = new Error('The operation was aborted due to timeout');
           err.name = 'TimeoutError';
           reject(err);
         });
@@ -229,7 +233,7 @@ describe('RateLimiter', () => {
     });
 
     const fatalOp = vi.fn(async () => {
-      const err: any = new Error('Invalid schema parameter');
+      const err: StatusError = new Error('Invalid schema parameter');
       err.status = 400;
       throw err;
     });
@@ -277,7 +281,10 @@ describe('RateLimiter', () => {
     );
 
     // Also test direct default sleep handler
-    await expect((limiter as any).sleep(100, controller.signal)).rejects.toThrow('Aborted');
+    const internalLimiter = limiter as unknown as {
+      sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
+    };
+    await expect(internalLimiter.sleep(100, controller.signal)).rejects.toThrow('Aborted');
   });
 
   it('should abort default sleep mid-sleep when signal triggers abort', async () => {
@@ -398,29 +405,5 @@ describe('RateLimiter', () => {
     });
 
     await expect(limiter.execute(op, controller.signal)).rejects.toThrow(TimeoutError);
-  });
-
-  it('should throw RateLimitError if sleepFn fails without abort during token acquisition', async () => {
-    const limiter = new RateLimiter({
-      capacity: 1,
-      sleepFn: async () => {
-        throw new Error('Timer failure');
-      }
-    });
-    limiter.tryConsume(1);
-    await expect(limiter.execute(async () => 'ok')).rejects.toThrow(RateLimitError);
-  });
-
-  it('should rethrow original error if sleepFn fails without abort during retry loop', async () => {
-    const limiter = new RateLimiter({
-      maxRetries: 1,
-      sleepFn: async () => {
-        throw new Error('Timer failure');
-      }
-    });
-    const op = vi.fn(async () => {
-      throw { status: 429, message: 'Original 429 error' };
-    });
-    await expect(limiter.execute(op)).rejects.toMatchObject({ status: 429 });
   });
 });

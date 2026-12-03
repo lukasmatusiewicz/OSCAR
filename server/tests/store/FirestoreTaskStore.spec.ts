@@ -10,6 +10,7 @@ import {
   COLLECTION_PRIVACY_AUDIT_LOGS,
 } from '../../src/store/FirestoreTaskStore.js';
 import {
+  CreateMemoResponse,
   TaskEntity,
   MemoEntity,
   PrivacyAuditLog,
@@ -542,7 +543,7 @@ describe('FirestoreTaskStore Enterprise Persistence Suite', () => {
     it('creates, lists, patches, and deletes a task via HTTP endpoints with Firestore persistence', async () => {
       // 1. POST /api/tasks
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('X-Oscar-Encryption-Key', rawKeyBase64)
         .send({
           title: 'Secure Firestore Task Execution',
@@ -562,14 +563,14 @@ describe('FirestoreTaskStore Enterprise Persistence Suite', () => {
       expect(inFirestore?.encryptedPayload.ciphertext).toBe(createdTask.encryptedPayload.ciphertext);
 
       // 2. GET /api/tasks
-      const listRes = await inProcessApp(app).get('/api/tasks');
+      const listRes = await inProcessApp(app).get<TaskEntity[]>('/api/tasks');
       expect(listRes.status).toBe(200);
       expect(listRes.body).toHaveLength(1);
-      expect((listRes.body as TaskEntity[])[0].id).toBe(createdTask.id);
+      expect(listRes.body[0].id).toBe(createdTask.id);
 
       // 3. PATCH /api/tasks/:id
       const patchRes = await inProcessApp(app)
-        .patch(`/api/tasks/${createdTask.id}`)
+        .patch<TaskEntity>(`/api/tasks/${createdTask.id}`)
         .set('X-Oscar-Encryption-Key', rawKeyBase64)
         .send({
           status: 'COMPLETED',
@@ -602,7 +603,7 @@ describe('FirestoreTaskStore Enterprise Persistence Suite', () => {
       const memoContent = 'Urgent meeting with John Doe at john.doe@example.com regarding budget.';
 
       const memoRes = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('X-Oscar-Encryption-Key', rawKeyBase64)
         .send({ content: memoContent });
 

@@ -141,7 +141,6 @@ describe('EncryptionService', () => {
 
   it('should zero session key buffer reliably via withSessionKey even when errors occur', async () => {
     const sessionKey = EncryptionService.generateKey();
-    const keyCopy = new Uint8Array(sessionKey);
 
     let observedDuringExecution = false;
 
@@ -177,12 +176,22 @@ describe('EncryptionService', () => {
       keyId: 'v1'
     };
 
-    await expect(EncryptionService.decrypt(malformed as any, key)).rejects.toThrow();
+    await expect(
+      EncryptionService.decrypt(
+        malformed as Parameters<typeof EncryptionService.decrypt>[0],
+        key,
+      ),
+    ).rejects.toThrow();
   });
 
   it('should reject non-string and non-Uint8Array key types', async () => {
     const payload = { test: true };
-    await expect(EncryptionService.encrypt(payload, 12345 as any)).rejects.toThrow(InvalidKeyError);
+    await expect(
+      EncryptionService.encrypt(
+        payload,
+        12345 as unknown as Parameters<typeof EncryptionService.encrypt>[1],
+      ),
+    ).rejects.toThrow(InvalidKeyError);
   });
 
   it('should reject payload with invalid IV byte length during decryption', async () => {
