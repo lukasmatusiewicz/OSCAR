@@ -9,6 +9,10 @@ import {
   DecryptedTaskPayloadSchema,
   normalizePersonToNominative,
   normalizeAddressCasing,
+  MEMO_ID_PREFIX,
+  TASK_ID_PREFIX,
+  AUDIT_ID_PREFIX,
+  generateEntityId,
 } from '@oscar/shared';
 import { PrivacyGuard } from '../privacy/PrivacyGuard.js';
 import { GeminiOrchestrator } from '../agent/GeminiOrchestrator.js';
@@ -176,8 +180,8 @@ export function createMemoRouter(deps: MemoRouterDependencies): Router {
       );
 
       // 8. Construct TaskEntity and MemoEntity conformant with authoritative schemas
-      const memoId = `memo_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
-      const taskId = `task_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`;
+      const memoId = generateEntityId(MEMO_ID_PREFIX);
+      const taskId = generateEntityId(TASK_ID_PREFIX);
       const nowIso = new Date().toISOString();
 
       const memoEntity: MemoEntity = {
@@ -209,7 +213,7 @@ export function createMemoRouter(deps: MemoRouterDependencies): Router {
 
       // 9. Persist to store atomically via commitBatch with PrivacyAuditLog
       const auditLog: PrivacyAuditLog = {
-        id: `audit_${Date.now()}_${Math.random().toString(36).substring(2, 10)}`,
+        id: generateEntityId(AUDIT_ID_PREFIX),
         userId: 'usr_session_default_01',
         action: 'MASK_SUCCESS',
         detectedTypes: Array.from(new Set(sanitization.tokens.map((t) => t.type))),

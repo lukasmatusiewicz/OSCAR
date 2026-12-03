@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import {
   CreateTaskInputSchema,
@@ -6,23 +5,14 @@ import {
   TaskEntity,
   DecryptedTaskPayload,
   DecryptedTaskPayloadSchema,
+  TASK_ID_PREFIX,
+  MANUAL_MEMO_ID_PREFIX,
+  generateEntityId,
 } from '@oscar/shared';
 import { EncryptionService } from '../security/EncryptionService.js';
 import { getEncryptionKeyFromRequest } from '../security/requestKey.js';
 import type { ITaskRepository } from '../store/ITaskRepository.js';
 import { logger } from '../utils/logger.js';
-
-export const TASK_ID_PREFIX = 'task_';
-export const MANUAL_MEMO_ID_PREFIX = 'memo_manual_';
-export const ENTITY_ID_RANDOM_LENGTH = 20;
-
-/**
- * Builds an EntityIdSchema-compliant id of deterministic length:
- * prefix + ENTITY_ID_RANDOM_LENGTH lowercase hex chars (UUID without dashes).
- */
-export function generateEntityId(prefix: string): string {
-  return `${prefix}${randomUUID().replaceAll('-', '').substring(0, ENTITY_ID_RANDOM_LENGTH)}`;
-}
 
 export interface TaskRouterDependencies {
   taskStore: ITaskRepository;
