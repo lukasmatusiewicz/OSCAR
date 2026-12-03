@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   GeminiOrchestrator,
+  GenAiClientLike,
   sanitizeForPrompt,
   GEMINI_TASK_SCHEMA,
   SYSTEM_INSTRUCTION
@@ -8,9 +9,24 @@ import {
 import { RateLimiter } from '../../src/gateway/RateLimiter.js';
 import { ExtractedTaskSchema } from '@oscar/shared';
 
+interface GenerateContentParams {
+  model: string;
+  contents: string;
+  config: {
+    systemInstruction: string;
+    responseMimeType: string;
+    responseSchema: unknown;
+    abortSignal?: AbortSignal;
+  };
+}
+
+interface StatusError extends Error {
+  status?: number;
+}
+
 describe('GeminiOrchestrator', () => {
-  let mockGenerateContent: ReturnType<typeof vi.fn>;
-  let mockGenAiClient: any;
+  let mockGenerateContent: ReturnType<typeof vi.fn<GenAiClientLike['models']['generateContent']>>;
+  let mockGenAiClient: GenAiClientLike;
   let rateLimiter: RateLimiter;
 
   const validGeminiTask = {
@@ -79,10 +95,10 @@ describe('GeminiOrchestrator', () => {
       ]);
 
       // Smart metadata schema verification conforming to contracts.md Section 4.2
-      expect((GEMINI_TASK_SCHEMA.properties as any).location).toEqual({ type: 'STRING', nullable: true });
-      expect((GEMINI_TASK_SCHEMA.properties as any).contactPerson).toEqual({ type: 'STRING', nullable: true });
-      expect((GEMINI_TASK_SCHEMA.properties as any).amount).toEqual({ type: 'STRING', nullable: true });
-      expect((GEMINI_TASK_SCHEMA.properties as any).scheduledTime).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.location).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.contactPerson).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.amount).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.scheduledTime).toEqual({ type: 'STRING', nullable: true });
     });
 
     it('should include explicit PII token preservation directives in SYSTEM_INSTRUCTION', () => {
@@ -108,7 +124,7 @@ describe('GeminiOrchestrator', () => {
       const result = await orchestrator.extractTask(memo);
 
       expect(mockGenerateContent).toHaveBeenCalledTimes(1);
-      const callArgs = mockGenerateContent.mock.calls[0][0];
+      const callArgs = mockGenerateContent.mock.calls[0][0] as GenerateContentParams;
 
       expect(callArgs.model).toBe('gemini-2.5-flash');
       expect(callArgs.contents).toBe(sanitizeForPrompt(memo));
@@ -124,7 +140,7 @@ describe('GeminiOrchestrator', () => {
     });
 
     it('should fall back to DeterministicFallbackExtractor when Gemini API returns 429 quota exhaustion', async () => {
-      const rateLimitErr: any = new Error('Resource has been exhausted (e.g. check quota)');
+      const rateLimitErr: StatusError = new Error('Resource has been exhausted (e.g. check quota)');
       rateLimitErr.status = 429;
       mockGenerateContent.mockRejectedValue(rateLimitErr);
 
@@ -145,10 +161,11 @@ describe('GeminiOrchestrator', () => {
     });
 
     it('should fall back to DeterministicFallbackExtractor on 8000ms SLA timeout', async () => {
-      mockGenerateContent.mockImplementation((params: any) => {
+      mockGenerateContent.mockImplementation((params: unknown) => {
+        const { config } = params as GenerateContentParams;
         return new Promise((_, reject) => {
-          params.config.abortSignal?.addEventListener('abort', () => {
-            const err: any = new Error('The operation was aborted due to timeout');
+          config.abortSignal?.addEventListener('abort', () => {
+            const err = new Error('The operation was aborted due to timeout');
             err.name = 'TimeoutError';
             reject(err);
           });
@@ -224,7 +241,7 @@ describe('GeminiOrchestrator', () => {
     });
 
     it('should fall back to DeterministicFallbackExtractor on network 503 Service Unavailable', async () => {
-      const serviceErr: any = new Error('503 Service Unavailable');
+      const serviceErr: StatusError = new Error('503 Service Unavailable');
       serviceErr.status = 503;
       mockGenerateContent.mockRejectedValue(serviceErr);
 

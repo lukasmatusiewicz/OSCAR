@@ -149,7 +149,7 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Médecin a donné ordonnance: Doliprane 1000mg', expectedTerm: 'ordonnance: Doliprane 1000mg' }
       ];
 
-      for (const { text, expectedTerm } of medicalCases) {
+      for (const { text } of medicalCases) {
         const res = PrivacyGuard.mask(text);
         expect(res.tokens.length).toBeGreaterThanOrEqual(1);
         const hToken = res.tokens.find((t) => t.type === 'HEALTH_DATA');
@@ -758,10 +758,13 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('returns cached pipeline from getPipeline when cachedPipeline is already set', async () => {
-      (PrivacyGuard as any).cachedPipeline = async () => [];
+      const guardWithPrivate = PrivacyGuard as unknown as {
+        cachedPipeline: Parameters<typeof PrivacyGuard.setPipeline>[0];
+      };
+      guardWithPrivate.cachedPipeline = async () => [];
       const pipe = await PrivacyGuard.getPipeline();
       expect(pipe).toBeDefined();
-      (PrivacyGuard as any).cachedPipeline = null;
+      guardWithPrivate.cachedPipeline = null;
     });
 
     it('validates standalone national identifier helpers: isValidPesel, isGermanSteuerId, isValidSsn', () => {
@@ -1444,7 +1447,9 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('exercises cached pipeline branches in getPipeline and maskAsync', async () => {
-      const mockPipe = ((text: string) => Promise.resolve([{ entity_group: 'PER', word: 'Alice', start: 0, end: 5 }])) as unknown as any;
+      const mockPipe: NonNullable<Parameters<typeof PrivacyGuard.setPipeline>[0]> = (
+        _text: string,
+      ) => Promise.resolve([{ entity_group: 'PER', word: 'Alice', start: 0, end: 5 }]);
       PrivacyGuard.setPipeline(mockPipe);
 
       const pipe1 = await PrivacyGuard.getPipeline();

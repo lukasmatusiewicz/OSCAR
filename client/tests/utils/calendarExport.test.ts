@@ -336,15 +336,14 @@ describe('calendarExport utility suite', () => {
     });
 
     it('guards against execution in SSR/Node environments where window or document is undefined', () => {
-      const originalWindow = global.window;
-      // @ts-expect-error simulating SSR
-      delete global.window;
-
-      expect(() => {
-        downloadICalendarFile(baseTask, basePayload);
-      }).not.toThrow();
-
-      global.window = originalWindow;
+      vi.stubGlobal('window', undefined);
+      try {
+        expect(() => {
+          downloadICalendarFile(baseTask, basePayload);
+        }).not.toThrow();
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 });

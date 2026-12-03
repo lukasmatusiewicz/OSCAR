@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   DecryptedTaskPayload,
   TaskCategory,
@@ -74,8 +74,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     decryptedPayload?.subtasks ? [...decryptedPayload.subtasks] : [],
   );
 
-  // Synchronize edit fields when incoming props change
-  useEffect(() => {
+  const syncEditFieldsFromProps = useCallback(() => {
     setEditTitle(decryptedPayload?.title || '');
     setEditSummary(decryptedPayload?.summary || '');
     setEditCategory(task.category);
@@ -86,6 +85,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     setEditScheduledDate(decryptedPayload?.scheduledDate || task.scheduledDate || '');
     setEditSubtasks(decryptedPayload?.subtasks ? [...decryptedPayload.subtasks] : []);
   }, [decryptedPayload, task]);
+
+  // Synchronize edit fields when incoming props change
+  useEffect(() => {
+    syncEditFieldsFromProps();
+  }, [syncEditFieldsFromProps]);
 
   const handleSaveEdit = () => {
     const finalSubtasks = editSubtasks
@@ -116,15 +120,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   };
 
   const handleCancelEdit = () => {
-    setEditTitle(decryptedPayload?.title || '');
-    setEditSummary(decryptedPayload?.summary || '');
-    setEditCategory(task.category);
-    setEditLocation(decryptedPayload?.location || '');
-    setEditContactPerson(decryptedPayload?.contactPerson || '');
-    setEditAmount(decryptedPayload?.amount || '');
-    setEditScheduledTime(decryptedPayload?.scheduledTime || task.scheduledTime || '');
-    setEditScheduledDate(decryptedPayload?.scheduledDate || task.scheduledDate || '');
-    setEditSubtasks(decryptedPayload?.subtasks ? [...decryptedPayload.subtasks] : []);
+    syncEditFieldsFromProps();
     setIsEditing(false);
   };
 
@@ -224,8 +220,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               fontSize: '0.6875rem',
               padding: '0.15rem 0.4rem',
               borderRadius: '4px',
-              backgroundColor:
-                task.provenance === 'DETERMINISTIC_FALLBACK' ? '#fef3c7' : '#f1f5f9',
+              backgroundColor: task.provenance === 'DETERMINISTIC_FALLBACK' ? '#fef3c7' : '#f1f5f9',
               color: task.provenance === 'DETERMINISTIC_FALLBACK' ? '#92400e' : '#475569',
               fontWeight: 600,
             }}
@@ -320,9 +315,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             }}
           >
             <strong style={{ fontSize: '0.875rem', color: '#1e293b' }}>
-              {isDraft
-                ? '✏️ Interactive Draft Editor (Human Oversight)'
-                : '✏️ Edit Task'}
+              {isDraft ? '✏️ Interactive Draft Editor (Human Oversight)' : '✏️ Edit Task'}
             </strong>
             <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
               Refine metadata and checklist items before confirming
@@ -753,7 +746,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                           flexShrink: 0,
                         }}
                       />
-                      <span style={{ minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
+                      <span
+                        style={{ minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' }}
+                      >
                         {subtask.title}
                       </span>
                     </li>

@@ -671,7 +671,7 @@ describe('Reactive State Hooks', () => {
     });
 
     it('deletes task from state and invokes gatewayClient.deleteTask', async () => {
-      const deleteSpy = vi.spyOn(gatewayClient, 'deleteTask').mockResolvedValueOnce({ success: true } as any);
+      const deleteSpy = vi.spyOn(gatewayClient, 'deleteTask').mockResolvedValueOnce(true);
       const { result } = renderHook(() => useTasks());
 
       const encPayload = await ClientCryptoService.encrypt({

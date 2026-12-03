@@ -4,6 +4,7 @@ import { createApp, DEFAULT_CORS_ORIGIN } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { EncryptionService } from '../../src/security/EncryptionService.js';
 import {
+  CreateMemoResponse,
   DecryptedTaskPayload,
   EntityIdSchema,
   MEMO_ID_PREFIX,
@@ -34,7 +35,7 @@ describe('Memos Route Integration', () => {
         'Schedule strategy review with Alice Newman (alice@example.com, +49 170 1234567) to approve 15000 EUR project budget tomorrow.';
 
       const res = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -123,7 +124,7 @@ describe('Memos Route Integration', () => {
 
     it('correctly normalizes nominative contact name, title-cases address, and formats summary with bullets for beatą kozidrak', async () => {
       const res = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -151,7 +152,7 @@ describe('Memos Route Integration', () => {
 
     it('deduplicates contactPerson and location when input memo already contains card markers or rehydration occurs', async () => {
       const res = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -208,7 +209,7 @@ describe('Memos Route Integration', () => {
       });
 
       const res = await inProcessApp(customApp)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -254,7 +255,7 @@ describe('Memos Route Integration', () => {
       });
 
       const res = await inProcessApp(locationApp)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -303,7 +304,7 @@ describe('Memos Route Integration', () => {
       });
 
       const res = await inProcessApp(noMarkerApp)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -347,7 +348,7 @@ describe('Memos Route Integration', () => {
       });
 
       const res = await inProcessApp(boundaryApp)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -365,7 +366,7 @@ describe('Memos Route Integration', () => {
 
     it('falls back to rehydratedTask.title when request title is empty whitespace or omitted', async () => {
       const res = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -410,7 +411,7 @@ describe('Memos Route Integration', () => {
       });
 
       const res = await inProcessApp(multiContactApp)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
@@ -429,9 +430,11 @@ describe('Memos Route Integration', () => {
     });
 
     it('rejects invalid memo input with empty content returning 400 Zod error response', async () => {
-      const res = await inProcessApp(app).post('/api/memos').send({
-        content: '',
-      });
+      const res = await inProcessApp(app)
+        .post<{ error: string; issues: { path: string; message: string }[] }>('/api/memos')
+        .send({
+          content: '',
+        });
 
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('Validation failed');
@@ -441,7 +444,9 @@ describe('Memos Route Integration', () => {
     });
 
     it('rejects request with missing content property returning 400 Zod error response', async () => {
-      const res = await inProcessApp(app).post('/api/memos').send({});
+      const res = await inProcessApp(app)
+        .post<{ error: string; issues: { path: string; message: string }[] }>('/api/memos')
+        .send({});
 
       expect(res.status).toBe(400);
       expect(res.body.error).toBe('Validation failed');
@@ -581,7 +586,7 @@ describe('Memos Route Integration', () => {
 
     it('strips command prefix, normalizes hyphenated surname, omits outer PII, and deduplicates summary bullets', async () => {
       const res = await inProcessApp(app)
-        .post('/api/memos')
+        .post<CreateMemoResponse>('/api/memos')
         .set('Origin', DEFAULT_CORS_ORIGIN)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({

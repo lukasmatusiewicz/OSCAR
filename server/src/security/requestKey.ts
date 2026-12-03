@@ -1,9 +1,9 @@
 import { Request } from 'express';
-import { InvalidKeyError } from './EncryptionService.js';
+import { AES_GCM_KEY_BYTES, HEADER_ENCRYPTION_KEY, InvalidKeyError } from '@oscar/shared';
 import { logger } from '../utils/logger.js';
 
-export const HEADER_ENCRYPTION_KEY = 'x-oscar-encryption-key';
-const EXPECTED_KEY_BYTES = 32;
+export { HEADER_ENCRYPTION_KEY };
+const EXPECTED_KEY_BYTES = AES_GCM_KEY_BYTES;
 const BASE64_PATTERN = /^[A-Za-z0-9+/]+={0,2}$/;
 const HEX_64_PATTERN = /^[0-9a-fA-F]{64}$/;
 
@@ -23,7 +23,9 @@ const DEFAULT_SERVER_KEY_HEX = '0123456789abcdef0123456789abcdef0123456789abcdef
 function parseBase64Key(rawValue: string): Uint8Array {
   const trimmed = rawValue.trim();
   if (trimmed.length === 0 || trimmed.length % 4 !== 0 || !BASE64_PATTERN.test(trimmed)) {
-    throw new InvalidKeyError('Invalid X-Oscar-Encryption-Key header: expected valid 32-byte base64 string');
+    throw new InvalidKeyError(
+      'Invalid X-Oscar-Encryption-Key header: expected valid 32-byte base64 string',
+    );
   }
 
   const buffer = Buffer.from(trimmed, 'base64');
@@ -45,7 +47,9 @@ function parseBase64Key(rawValue: string): Uint8Array {
  */
 export function parseMasterKey(rawMasterKey: string | undefined): Uint8Array {
   if (!rawMasterKey || rawMasterKey.trim().length === 0) {
-    throw new InvalidKeyError('OSCAR_MASTER_KEY is required and must be a 64-char hex or 32-byte base64 key');
+    throw new InvalidKeyError(
+      'OSCAR_MASTER_KEY is required and must be a 64-char hex or 32-byte base64 key',
+    );
   }
 
   const trimmed = rawMasterKey.trim();
@@ -82,7 +86,9 @@ export function getEncryptionKeyFromRequest(req: Request): Uint8Array {
   const headerKey = req.headers[HEADER_ENCRYPTION_KEY];
   if (headerKey !== undefined) {
     if (typeof headerKey !== 'string') {
-      throw new InvalidKeyError('Invalid X-Oscar-Encryption-Key header: expected a single string value');
+      throw new InvalidKeyError(
+        'Invalid X-Oscar-Encryption-Key header: expected a single string value',
+      );
     }
     return parseBase64Key(headerKey);
   }

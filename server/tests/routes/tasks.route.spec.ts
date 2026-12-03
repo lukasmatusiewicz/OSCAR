@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { EncryptionService } from '../../src/security/EncryptionService.js';
-import { DecryptedTaskPayload, TaskEntitySchema } from '@oscar/shared';
+import { DecryptedTaskPayload, TaskEntity, TaskEntitySchema } from '@oscar/shared';
 import { inProcessApp } from '../helpers/inProcessApp.js';
 import { logger } from '../../src/utils/logger.js';
 
@@ -24,7 +24,7 @@ describe('Tasks Route Integration', () => {
 
   describe('GET /api/tasks', () => {
     it('returns 200 array of encrypted tasks', async () => {
-      const res = await inProcessApp(app).get('/api/tasks');
+      const res = await inProcessApp(app).get<TaskEntity[]>('/api/tasks');
 
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body)).toBe(true);
@@ -43,7 +43,7 @@ describe('Tasks Route Integration', () => {
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({ content: 'Task number two for client delivery' });
 
-      const res = await inProcessApp(app).get('/api/tasks');
+      const res = await inProcessApp(app).get<TaskEntity[]>('/api/tasks');
 
       expect(res.status).toBe(200);
       expect(Array.isArray(res.body)).toBe(true);
@@ -62,7 +62,7 @@ describe('Tasks Route Integration', () => {
   describe('POST /api/tasks (Manual Task Creation)', () => {
     it('validates input, encrypts payload, and creates TaskEntity returning 201 with smart metadata', async () => {
       const res = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Manual Security Review',
@@ -109,7 +109,7 @@ describe('Tasks Route Integration', () => {
         for (let i = 0; i < MEMO_ID_BATCH_SIZE; i++) {
           randomSpy.mockReturnValue(i % 2 === 0 ? 0 : Number.MIN_VALUE);
           const res = await inProcessApp(app)
-            .post('/api/tasks')
+            .post<TaskEntity>('/api/tasks')
             .set('x-oscar-encryption-key', testKeyBase64)
             .send({ title: `Batch Task ${i}` });
 
@@ -134,7 +134,7 @@ describe('Tasks Route Integration', () => {
 
     it('applies default values for summary, category, priority, status, and tags when omitted', async () => {
       const res = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Minimal Task',
@@ -158,7 +158,7 @@ describe('Tasks Route Integration', () => {
   describe('PATCH /api/tasks/:id', () => {
     it('updates status and metadata of an existing task and returns 200', async () => {
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Deploy Production Hotfix',
@@ -168,7 +168,7 @@ describe('Tasks Route Integration', () => {
       const taskId = createRes.body.id;
 
       const patchRes = await inProcessApp(app)
-        .patch(`/api/tasks/${taskId}`)
+        .patch<TaskEntity>(`/api/tasks/${taskId}`)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           status: 'COMPLETED',
@@ -214,7 +214,7 @@ describe('Tasks Route Integration', () => {
 
     it('updates sensitive fields (title, summary, subtasks) and smart metadata by re-encrypting payload', async () => {
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Initial Title',
@@ -226,7 +226,7 @@ describe('Tasks Route Integration', () => {
       const taskId = createRes.body.id;
 
       const patchRes = await inProcessApp(app)
-        .patch(`/api/tasks/${taskId}`)
+        .patch<TaskEntity>(`/api/tasks/${taskId}`)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Updated Confidential Title',
@@ -256,7 +256,7 @@ describe('Tasks Route Integration', () => {
 
     it('updates title only preserving existing decrypted payload fields', async () => {
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Initial Title',
@@ -271,7 +271,7 @@ describe('Tasks Route Integration', () => {
       const taskId = createRes.body.id;
 
       const patchRes = await inProcessApp(app)
-        .patch(`/api/tasks/${taskId}`)
+        .patch<TaskEntity>(`/api/tasks/${taskId}`)
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Updated Title Only',
@@ -301,7 +301,7 @@ describe('Tasks Route Integration', () => {
 
     it('forwards error when updating sensitive fields fails decryption', async () => {
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Task to Fail Patch',
@@ -326,7 +326,7 @@ describe('Tasks Route Integration', () => {
 
     it('zeros key buffer in finally when decrypt throws during PATCH /api/tasks/:id', async () => {
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Task for ZeroKey Cleanup Test',
@@ -355,7 +355,7 @@ describe('Tasks Route Integration', () => {
     it('deletes an existing task and returns 200 with confirmation and structured logging', async () => {
       const loggerSpy = vi.spyOn(logger, 'info');
       const createRes = await inProcessApp(app)
-        .post('/api/tasks')
+        .post<TaskEntity>('/api/tasks')
         .set('x-oscar-encryption-key', testKeyBase64)
         .send({
           title: 'Temporary Task to Delete',

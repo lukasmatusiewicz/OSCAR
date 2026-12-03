@@ -1,7 +1,4 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { Socket } from 'node:net';
-import http from 'node:http';
-import { Express } from 'express';
 import { createApp, DEFAULT_CORS_ORIGIN } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { PrivacyGuard } from '../../src/privacy/PrivacyGuard.js';
@@ -14,6 +11,7 @@ import {
   TaskEntity,
   MemoEntity,
 } from '@oscar/shared';
+import { inProcessApp } from '../helpers/inProcessApp.js';
 
 // Architectural Named Constants (Eliminating Magic Numbers)
 const KEY_BYTE_LENGTH = 32;
@@ -23,7 +21,6 @@ const HTTP_STATUS_OK = 200;
 const HTTP_STATUS_CREATED = 201;
 const HTTP_STATUS_NOT_FOUND = 404;
 const PII_CATEGORIES_COUNT = 6;
-const PREVIEW_MAX_CHARS = 150;
 const HEADER_KEY_NAME = 'x-oscar-encryption-key';
 const BIT_FLIP_INDEX = 5;
 const BIT_FLIP_XOR = 0x01;
@@ -41,110 +38,6 @@ const RAW_CONFIDENTIAL_MEMO =
   `Urgent memo from ${RAW_PERSON_NAME} (${RAW_EMAIL}, ${RAW_PHONE}): ` +
   `Please approve disbursement of ${RAW_AMOUNT} to IBAN ${RAW_IBAN} ` +
   `using API key ${RAW_SECRET_KEY} for Q4 production deployment before Friday.`;
-
-interface InProcessResponse<T = unknown> {
-  status: number;
-  headers: Record<string, unknown>;
-  body: T;
-}
-
-interface InProcessRequestBuilder<T = unknown> extends PromiseLike<InProcessResponse<T>> {
-  set(headerName: string, headerValue: string): InProcessRequestBuilder<T>;
-  send(payload: unknown): InProcessRequestBuilder<T>;
-}
-
-/**
- * Socket-free in-process HTTP dispatcher for Express applications.
- * Executes the full Express pipeline and middleware lifecycle directly via Node's
- * http.IncomingMessage and http.ServerResponse, eliminating sandbox TCP port binding
- * restrictions (connect EACCES 127.0.0.1) in compliance with Section 7.6.
- */
-function inProcessApp(app: Express) {
-  function createBuilder<T = unknown>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE',
-    url: string,
-  ): InProcessRequestBuilder<T> {
-    const headers: Record<string, string> = {};
-    let requestPayload: unknown = undefined;
-
-    const builder: InProcessRequestBuilder<T> = {
-      set(name: string, value: string) {
-        headers[name.toLowerCase()] = value;
-        return builder;
-      },
-      send(data: unknown) {
-        requestPayload = data;
-        return builder;
-      },
-      then<TResult1 = InProcessResponse<T>, TResult2 = never>(
-        onfulfilled?: ((value: InProcessResponse<T>) => TResult1 | PromiseLike<TResult1>) | null,
-        onrejected?: ((reason: unknown) => TResult2 | PromiseLike<TResult2>) | null,
-      ): Promise<TResult1 | TResult2> {
-        return new Promise<InProcessResponse<T>>((resolve, reject) => {
-          try {
-            const socket = new Socket();
-            const req = new http.IncomingMessage(socket);
-            req.method = method;
-            req.url = url;
-            req.headers = { ...headers };
-
-            const bodyString = requestPayload !== undefined ? JSON.stringify(requestPayload) : '';
-            if (bodyString) {
-              req.headers['content-type'] = 'application/json';
-              req.headers['content-length'] = String(Buffer.byteLength(bodyString));
-            }
-
-            const res = new http.ServerResponse(req);
-            let responseData = '';
-
-            res.write = function (chunk: unknown): boolean {
-              if (chunk) {
-                responseData += chunk.toString();
-              }
-              return true;
-            };
-
-            res.end = function (chunk?: unknown): http.ServerResponse {
-              if (chunk) {
-                responseData += chunk.toString();
-              }
-              let parsedBody: T;
-              try {
-                parsedBody = responseData ? (JSON.parse(responseData) as T) : ({} as T);
-              } catch {
-                parsedBody = responseData as unknown as T;
-              }
-              resolve({
-                status: res.statusCode,
-                headers: res.getHeaders(),
-                body: parsedBody,
-              });
-              return this;
-            };
-
-            app(req, res);
-
-            if (bodyString) {
-              req.push(bodyString);
-            }
-            req.push(null);
-          } catch (err: unknown) {
-            reject(err);
-          }
-        }).then(onfulfilled, onrejected);
-      },
-    };
-
-    return builder;
-  }
-
-  return {
-    get: <T = unknown>(url: string) => createBuilder<T>('GET', url),
-    post: <T = unknown>(url: string) => createBuilder<T>('POST', url),
-    patch: <T = unknown>(url: string) => createBuilder<T>('PATCH', url),
-    delete: <T = unknown>(url: string) => createBuilder<T>('DELETE', url),
-  };
-}
 
 describe('OSCAR End-to-End Confidential Lifecycle Roundtrip UAT Suite', () => {
   let taskStore: TaskStore;

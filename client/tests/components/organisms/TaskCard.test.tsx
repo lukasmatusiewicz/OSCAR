@@ -365,7 +365,7 @@ describe('TaskCard', () => {
     it('renders Fallback Engine provenance badge when provenance is unrecognized', () => {
       const customTask: TaskEntity = {
         ...mockTask,
-        provenance: 'CUSTOM_ENGINE' as any,
+        provenance: 'CUSTOM_ENGINE' as unknown as TaskEntity['provenance'],
       };
 
       render(<TaskCard task={customTask} decryptedPayload={mockDecrypted} />);
@@ -395,7 +395,7 @@ describe('TaskCard', () => {
     it('handles unknown status fallback style smoothly', () => {
       const weirdTask: TaskEntity = {
         ...mockTask,
-        status: 'ARCHIVED' as any,
+        status: 'ARCHIVED' as unknown as TaskEntity['status'],
       };
 
       render(<TaskCard task={weirdTask} decryptedPayload={mockDecrypted} />);

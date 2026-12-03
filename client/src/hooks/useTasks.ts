@@ -159,42 +159,47 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
 
   const addTask = useCallback(
     (task: TaskEntity, decrypted?: DecryptedTaskPayload, meta?: { isLocalOnly?: boolean }) => {
-      logger.info('useTasks', `Added task ${task.id} (status: ${task.status}, priority: ${task.priority})`);
+      logger.info(
+        'useTasks',
+        `Added task ${task.id} (status: ${task.status}, priority: ${task.priority})`,
+      );
       if (meta?.isLocalOnly) {
         localOnlyIdsRef.current = { ...localOnlyIdsRef.current, [task.id]: true };
         setLocalOnlyIds(localOnlyIdsRef.current);
       }
-    if (decrypted) {
-      decryptedPayloadsRef.current = { ...decryptedPayloadsRef.current, [task.id]: decrypted };
-      setDecryptedPayloads(decryptedPayloadsRef.current);
-      setUndecryptableIds((prev) => {
-        if (!prev[task.id]) return prev;
-        const copy = { ...prev };
-        delete copy[task.id];
-        return copy;
-      });
-    } else if (ClientCryptoService.hasSessionKey()) {
-      ClientCryptoService.decrypt<DecryptedTaskPayload>(task.encryptedPayload)
-        .then((res) => {
-          if (isMountedRef.current) {
-            decryptedPayloadsRef.current = { ...decryptedPayloadsRef.current, [task.id]: res };
-            setDecryptedPayloads(decryptedPayloadsRef.current);
-            setUndecryptableIds((prev) => {
-              if (!prev[task.id]) return prev;
-              const copy = { ...prev };
-              delete copy[task.id];
-              return copy;
-            });
-          }
-        })
-        .catch(() => {
-          if (isMountedRef.current && ClientCryptoService.hasSessionKey()) {
-            setUndecryptableIds((prev) => ({ ...prev, [task.id]: true }));
-          }
+      if (decrypted) {
+        decryptedPayloadsRef.current = { ...decryptedPayloadsRef.current, [task.id]: decrypted };
+        setDecryptedPayloads(decryptedPayloadsRef.current);
+        setUndecryptableIds((prev) => {
+          if (!prev[task.id]) return prev;
+          const copy = { ...prev };
+          delete copy[task.id];
+          return copy;
         });
-    }
-    setTasks((prev) => [task, ...prev]);
-  }, []);
+      } else if (ClientCryptoService.hasSessionKey()) {
+        ClientCryptoService.decrypt<DecryptedTaskPayload>(task.encryptedPayload)
+          .then((res) => {
+            if (isMountedRef.current) {
+              decryptedPayloadsRef.current = { ...decryptedPayloadsRef.current, [task.id]: res };
+              setDecryptedPayloads(decryptedPayloadsRef.current);
+              setUndecryptableIds((prev) => {
+                if (!prev[task.id]) return prev;
+                const copy = { ...prev };
+                delete copy[task.id];
+                return copy;
+              });
+            }
+          })
+          .catch(() => {
+            if (isMountedRef.current && ClientCryptoService.hasSessionKey()) {
+              setUndecryptableIds((prev) => ({ ...prev, [task.id]: true }));
+            }
+          });
+      }
+      setTasks((prev) => [task, ...prev]);
+    },
+    [],
+  );
 
   const updateTaskStatus = useCallback(
     (taskId: string, newStatus: TaskStatus) => {

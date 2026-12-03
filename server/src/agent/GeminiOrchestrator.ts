@@ -1,10 +1,5 @@
 import { GoogleGenAI } from '@google/genai';
-import {
-  ExtractedTask,
-  ExtractedTaskSchema,
-  AIProvenance,
-  validateContract,
-} from '@oscar/shared';
+import { ExtractedTask, ExtractedTaskSchema, AIProvenance, validateContract } from '@oscar/shared';
 import { RateLimiter } from '../gateway/RateLimiter.js';
 import {
   DeterministicFallbackExtractor,

@@ -19,8 +19,8 @@ describe('Server Structured Multi-Level Logger Suite', () => {
   const originalEnvNodeEnv = process.env.NODE_ENV;
 
   beforeEach(() => {
-    stdoutSpy = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
-    stderrSpy = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
+    stdoutSpy = createStdoutSpy();
+    stderrSpy = createStderrSpy();
     logger.resetLevel();
     delete process.env.LOG_LEVEL;
     process.env.NODE_ENV = 'test';

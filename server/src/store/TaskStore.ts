@@ -115,5 +115,3 @@ export class TaskStore implements ITaskRepository {
 }
 
 export const taskStore = new TaskStore();
-
-

@@ -56,7 +56,10 @@ export function useMemos(options?: UseMemosOptions) {
     async (rawContent: string, tokens: PIITokenMap[] = []): Promise<MemoEntity> => {
       setIsSubmitting(true);
       setError(null);
-      logger.info('useMemos', `Submitting memo: length=${rawContent.length}, tokensCount=${tokens.length}`);
+      logger.info(
+        'useMemos',
+        `Submitting memo: length=${rawContent.length}, tokensCount=${tokens.length}`,
+      );
 
       try {
         if (!ClientCryptoService.hasSessionKey()) {
@@ -105,7 +108,9 @@ export function useMemos(options?: UseMemosOptions) {
           }
           const title =
             cleanedTitle.length >= 3
-              ? (cleanedTitle.length > 80 ? `${cleanedTitle.substring(0, 77)}...` : cleanedTitle)
+              ? cleanedTitle.length > 80
+                ? `${cleanedTitle.substring(0, 77)}...`
+                : cleanedTitle
               : 'Voice Memo Action Items';
 
           // Smart metadata extraction for offline fallback
@@ -127,7 +132,10 @@ export function useMemos(options?: UseMemosOptions) {
                   break;
                 }
               }
-              if (words.length > 0 && !TEMPORAL_STOP_WORDS.has(words[0].toLowerCase().replace(/[.,]/g, ''))) {
+              if (
+                words.length > 0 &&
+                !TEMPORAL_STOP_WORDS.has(words[0].toLowerCase().replace(/[.,]/g, ''))
+              ) {
                 contactPerson = words.join(' ');
               }
             }
@@ -288,13 +296,19 @@ export function useMemos(options?: UseMemosOptions) {
           setMemos((prev) => [memoEntity, ...prev]);
           options?.onTokensDetected?.(maskResult.detectedTokens);
           options?.onTaskCreated?.(taskEntity, decryptedTaskPayload, { isLocalOnly: true });
-          logger.info('useMemos', `Offline fallback state active: generated local task (task ID: ${taskId})`);
+          logger.info(
+            'useMemos',
+            `Offline fallback state active: generated local task (task ID: ${taskId})`,
+          );
 
           return memoEntity;
         };
 
         if (options?.simulateOffline) {
-          logger.info('useMemos', 'Simulated Offline mode enabled: routing directly to deterministic fallback');
+          logger.info(
+            'useMemos',
+            'Simulated Offline mode enabled: routing directly to deterministic fallback',
+          );
           return await runOfflineFallback(
             'Simulated Offline mode active. Deterministic rule-based fallback was used to generate this task (EU AI Act Article 13 transparency).',
           );
@@ -314,7 +328,10 @@ export function useMemos(options?: UseMemosOptions) {
           setMemos((prev) => [gatewayResponse.memo, ...prev]);
           options?.onTokensDetected?.(gatewayResponse.piiStats.maskedTokens);
           options?.onTaskCreated?.(gatewayResponse.task, decryptedTask, { isLocalOnly: false });
-          logger.info('useMemos', `Memo submitted successfully via gateway (task ID: ${gatewayResponse.task.id})`);
+          logger.info(
+            'useMemos',
+            `Memo submitted successfully via gateway (task ID: ${gatewayResponse.task.id})`,
+          );
 
           return gatewayResponse.memo;
         } catch (err: unknown) {

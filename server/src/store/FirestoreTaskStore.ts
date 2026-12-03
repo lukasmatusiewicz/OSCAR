@@ -148,9 +148,7 @@ export class FirestoreTaskStore implements ITaskRepository {
     snapshot.forEach((doc: QueryDocumentSnapshot<DocumentData>) => {
       tasks.push(doc.data() as TaskEntity);
     });
-    return tasks.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    return tasks.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   /**
@@ -238,9 +236,7 @@ export class FirestoreTaskStore implements ITaskRepository {
     snapshot.forEach((doc: QueryDocumentSnapshot<DocumentData>) => {
       memos.push(doc.data() as MemoEntity);
     });
-    return memos.sort(
-      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
-    );
+    return memos.sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
   }
 
   /**

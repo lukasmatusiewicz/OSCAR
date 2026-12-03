@@ -113,9 +113,7 @@ process.on('uncaughtException', handleUncaughtException);
 if (process.env.NODE_ENV !== 'test') {
   void startServer().catch((err: unknown) => {
     const meta =
-      err instanceof Error
-        ? { name: err.name, message: err.message }
-        : { errorType: typeof err };
+      err instanceof Error ? { name: err.name, message: err.message } : { errorType: typeof err };
     logger.error('Server', 'Fatal startup failure; terminating process', meta);
     process.exit(1);
   });

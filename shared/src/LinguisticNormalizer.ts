@@ -461,7 +461,10 @@ export function normalizeAddressCasing(address: string): string {
   }
 
   // Check standalone city names (with optional leading prepositions e.g. "w warszawie", "in berlin")
-  const strippedCityCandidate = trimmed.replace(LOCATION_PREPOSITIONS_REGEX, '').trim().toLowerCase();
+  const strippedCityCandidate = trimmed
+    .replace(LOCATION_PREPOSITIONS_REGEX, '')
+    .trim()
+    .toLowerCase();
   if (CITY_CANONICAL_MAP[strippedCityCandidate]) {
     return CITY_CANONICAL_MAP[strippedCityCandidate];
   }
@@ -474,7 +477,9 @@ export function normalizeAddressCasing(address: string): string {
     // Preserve lowercase street prefixes at the beginning or after numbers / commas
     if (
       LOWERCASE_PREFIXES.has(lower) &&
-      (index === 0 || /^\d+[a-zA-Z]?[.,;]?$/.test(words[index - 1]) || words[index - 1].endsWith(','))
+      (index === 0 ||
+        /^\d+[a-zA-Z]?[.,;]?$/.test(words[index - 1]) ||
+        words[index - 1].endsWith(','))
     ) {
       return lower;
     }

@@ -11,8 +11,6 @@ import {
   extractScheduledTime,
 } from '@oscar/shared';
 
-export { extractScheduledTime };
-
 export interface DeterministicExtractionResult {
   task: ExtractedTask;
   provenance: 'DETERMINISTIC_FALLBACK';
@@ -87,6 +85,13 @@ export function deduplicateSummaryMetadata(summary: string): string {
   return filtered.join('\n');
 }
 
+const CARD_METADATA_MARKER_REGEX =
+  /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/i;
+
+function stripCardMetadataMarkers(text: string): string {
+  return text.replace(new RegExp(CARD_METADATA_MARKER_REGEX.source, 'gi'), '');
+}
+
 /**
  * DeterministicFallbackExtractor provides rule-based structured extraction
  * for user memos when upstream AI providers fail, timeout, or hit rate limits.
@@ -95,8 +100,6 @@ export function deduplicateSummaryMetadata(summary: string): string {
 export class DeterministicFallbackExtractor {
   public static readonly PROVENANCE = 'DETERMINISTIC_FALLBACK' as const;
   public static readonly MODEL_VERSION = 'rule-based-v1' as const;
-  public static readonly CARD_METADATA_MARKER_REGEX =
-    /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi;
 
   public static extractScheduledTime(text: string): string | null {
     return extractScheduledTime(text);
@@ -117,24 +120,11 @@ export class DeterministicFallbackExtractor {
       .map((c) => c.trim())
       .filter((c) => c.length > 0);
 
-    const nonMetadataClause = rawClauses.find(
-      (c) =>
-        c
-          .replace(
-            /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-            '',
-          )
-          .trim().length > 0,
-    );
-    const firstClause = nonMetadataClause ?? rawClauses[0] ?? (lines[0] ?? 'New Memo Action Item');
+    const nonMetadataClause = rawClauses.find((c) => stripCardMetadataMarkers(c).trim().length > 0);
+    const firstClause = nonMetadataClause ?? rawClauses[0] ?? lines[0] ?? 'New Memo Action Item';
 
     // Title: Synthesized semantic title invariant conforming to contracts.md Section 4.3
-    let cleaned = firstClause
-      .replace(
-        /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-        '',
-      )
-      .trim();
+    let cleaned = stripCardMetadataMarkers(firstClause).trim();
 
     // Strip conversational preambles and directive fillers
     let changed = true;
@@ -151,12 +141,7 @@ export class DeterministicFallbackExtractor {
     }
 
     // Strip card metadata markers again if exposed after preamble/filler removal
-    cleaned = cleaned
-      .replace(
-        /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-        '',
-      )
-      .trim();
+    cleaned = stripCardMetadataMarkers(cleaned).trim();
 
     // Trim trailing punctuation ([.?!,:;])
     cleaned = cleaned.replace(/[.?!,:;\s]+$/, '').trim();
@@ -209,16 +194,7 @@ export class DeterministicFallbackExtractor {
     // Subtasks: Bullet items or line items, guaranteeing min(1) subtask
     const subtaskCandidates: SubtaskItem[] = lines
       .filter((l) => /^[-*•\d.]+\s+/.test(l))
-      .filter(
-        (l) =>
-          l
-            .replace(/^[-*•\d.]+\s+/, '')
-            .replace(
-              /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-              '',
-            )
-            .trim().length > 0,
-      )
+      .filter((l) => stripCardMetadataMarkers(l.replace(/^[-*•\d.]+\s+/, '')).trim().length > 0)
       .map((l) => ({
         title: l
           .replace(/^[-*•\d.]+\s+/, '')
@@ -278,7 +254,10 @@ export class DeterministicFallbackExtractor {
             break;
           }
         }
-        if (words.length > 0 && !TEMPORAL_STOP_WORDS.has(words[0].toLowerCase().replace(/[.,]/g, ''))) {
+        if (
+          words.length > 0 &&
+          !TEMPORAL_STOP_WORDS.has(words[0].toLowerCase().replace(/[.,]/g, ''))
+        ) {
           contactPerson = normalizePersonToNominative(words.join(' '));
         }
       }
@@ -320,11 +299,7 @@ export class DeterministicFallbackExtractor {
     // Google Calendar-Style Structured Summary (RFC 5545 alignment)
     // 1. Core objective / description
     let coreObjective = cleaned;
-    const firstClauseCleaned = firstClause
-      .replace(
-        /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-        '',
-      )
+    const firstClauseCleaned = stripCardMetadataMarkers(firstClause)
       .replace(/[.?!,:;\s]+$/, '')
       .trim();
     if (
@@ -376,14 +351,7 @@ export class DeterministicFallbackExtractor {
       const trimmedClause = clause.replace(/[.?!,:;\s]+$/, '').trim();
       if (!trimmedClause) continue;
       // Skip clauses that are card metadata markers
-      if (
-        trimmedClause
-          .replace(
-            /(?:•\s*)?(?:👤\s*Contact:|📍\s*Location:|💰\s*Amount:|⏰\s*Time:|📝\s*Notes:)[^\r\n]*/gi,
-            '',
-          )
-          .trim().length === 0
-      ) {
+      if (stripCardMetadataMarkers(trimmedClause).trim().length === 0) {
         continue;
       }
       if (noteMatch && trimmedClause.toLowerCase().includes(noteMatch[1].trim().toLowerCase()))

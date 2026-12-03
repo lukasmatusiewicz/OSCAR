@@ -1,20 +1,15 @@
-import { EncryptedPayload, EncryptedPayloadSchema } from '@oscar/shared';
+import {
+  AES_GCM_ALGORITHM,
+  AES_GCM_IV_BYTES,
+  AES_GCM_KEY_BYTES,
+  AES_GCM_TAG_BITS,
+  DecryptionError,
+  EncryptedPayload,
+  EncryptedPayloadSchema,
+  InvalidKeyError,
+} from '@oscar/shared';
 
-export class InvalidKeyError extends Error {
-  constructor(message = 'Invalid AES-256 key: key must be exactly 32 bytes (256 bits)') {
-    super(message);
-    this.name = 'InvalidKeyError';
-  }
-}
-
-export class DecryptionError extends Error {
-  constructor(
-    message = 'Failed to decrypt payload: authentication tag mismatch or corrupted ciphertext',
-  ) {
-    super(message);
-    this.name = 'DecryptionError';
-  }
-}
+export { InvalidKeyError, DecryptionError };
 
 /**
  * Envelope encryption service using WebCrypto AES-256-GCM at rest.
@@ -22,10 +17,10 @@ export class DecryptionError extends Error {
  * validates 128-bit authentication tags, and ensures ephemeral key zeroing.
  */
 export class EncryptionService {
-  private static readonly ALGORITHM = 'AES-GCM';
-  private static readonly KEY_LENGTH_BYTES = 32; // 256 bits
-  private static readonly IV_LENGTH_BYTES = 12; // 96 bits
-  private static readonly TAG_LENGTH_BITS = 128; // 16 bytes
+  private static readonly ALGORITHM = AES_GCM_ALGORITHM;
+  private static readonly KEY_LENGTH_BYTES = AES_GCM_KEY_BYTES; // 256 bits
+  private static readonly IV_LENGTH_BYTES = AES_GCM_IV_BYTES; // 96 bits
+  private static readonly TAG_LENGTH_BITS = AES_GCM_TAG_BITS; // 16 bytes
 
   /**
    * Generates a cryptographically secure random 256-bit (32-byte) key.

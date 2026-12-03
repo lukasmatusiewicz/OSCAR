@@ -3,6 +3,7 @@ import {
   CreateMemoResponseSchema,
   CreateTaskInput,
   CreateTaskInputSchema,
+  HEADER_ENCRYPTION_KEY,
   HealthResponse,
   HealthResponseSchema,
   MemoInput,
@@ -17,7 +18,7 @@ import { logger } from '../utils/logger';
 import { z } from 'zod';
 
 export const DEFAULT_GATEWAY_URL = 'http://localhost:3000';
-export const HEADER_ENCRYPTION_KEY = 'x-oscar-encryption-key';
+export { HEADER_ENCRYPTION_KEY };
 
 export interface GatewayClientOptions {
   baseUrl?: string;
@@ -65,10 +66,7 @@ export class GatewayClient {
     this.baseUrl = rawUrl ? rawUrl.replace(/\/+$/, '') : '';
 
     this.fetchImpl =
-      options.fetchFn ??
-      (isBrowser && window.fetch
-        ? window.fetch.bind(window)
-        : globalThis.fetch);
+      options.fetchFn ?? (isBrowser && window.fetch ? window.fetch.bind(window) : globalThis.fetch);
   }
 
   /**
@@ -390,4 +388,3 @@ export class GatewayClient {
 }
 
 export const gatewayClient = new GatewayClient();
-

@@ -721,7 +721,11 @@ function resolveOverlaps(matches: RawMatch[]): RawMatch[] {
   return accepted.sort((a, b) => a.startIndex - b.startIndex);
 }
 
-export function detectClientTokens(text: string): { tokens: PIITokenMap[]; riskLevel: RiskLevel; sanitizedText: string } {
+export function detectClientTokens(text: string): {
+  tokens: PIITokenMap[];
+  riskLevel: RiskLevel;
+  sanitizedText: string;
+} {
   const rawMatches: RawMatch[] = [];
 
   // 1. SECRET_KEY
@@ -941,7 +945,9 @@ export function detectClientTokens(text: string): { tokens: PIITokenMap[]; riskL
       if (m.index !== undefined && m[1]) {
         const candidateWords = m[1].split(/\s+/);
         while (candidateWords.length > 1) {
-          const lastWord = candidateWords[candidateWords.length - 1].toLowerCase().replace(/[.,]/g, '');
+          const lastWord = candidateWords[candidateWords.length - 1]
+            .toLowerCase()
+            .replace(/[.,]/g, '');
           if (TEMPORAL_STOP_WORDS.has(lastWord) || EXCLUDED_PERSON_WORDS.has(lastWord)) {
             candidateWords.pop();
           } else {
@@ -1031,9 +1037,7 @@ export function detectClientTokens(text: string): { tokens: PIITokenMap[]; riskL
     const tok = tokens.find((t) => t.startIndex === match.startIndex);
     if (tok) {
       sanitizedText =
-        sanitizedText.slice(0, match.startIndex) +
-        tok.token +
-        sanitizedText.slice(match.endIndex);
+        sanitizedText.slice(0, match.startIndex) + tok.token + sanitizedText.slice(match.endIndex);
     }
   }
 

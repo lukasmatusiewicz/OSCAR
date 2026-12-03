@@ -103,18 +103,14 @@ export const Dashboard: React.FC<DashboardProps> = ({
   const handleSubtaskToggle = onSubtaskToggle || fallbackTasks.toggleSubtask;
   const handleTaskUpdate = onTaskUpdate || fallbackTasks.updateTaskPayload;
   const handleDelete = onDelete || fallbackTasks.deleteTask;
-  const draftsCount =
-    propDraftsCount !== undefined ? propDraftsCount : fallbackTasks.draftsCount;
+  const draftsCount = propDraftsCount !== undefined ? propDraftsCount : fallbackTasks.draftsCount;
   const undecryptableIds =
     propUndecryptableIds !== undefined ? propUndecryptableIds : fallbackTasks.undecryptableIds;
-  const unsyncedIds =
-    propUnsyncedIds !== undefined ? propUnsyncedIds : fallbackTasks.unsyncedIds;
+  const unsyncedIds = propUnsyncedIds !== undefined ? propUnsyncedIds : fallbackTasks.unsyncedIds;
   const isLoadingTasks =
     propIsLoadingTasks !== undefined ? propIsLoadingTasks : fallbackTasks.isLoading;
-  const fetchError =
-    propFetchError !== undefined ? propFetchError : fallbackTasks.fetchError;
-  const syncError =
-    propSyncError !== undefined ? propSyncError : fallbackTasks.syncError;
+  const fetchError = propFetchError !== undefined ? propFetchError : fallbackTasks.fetchError;
+  const syncError = propSyncError !== undefined ? propSyncError : fallbackTasks.syncError;
   const handleRetryFetch = onRetryFetch || fallbackTasks.fetchTasks;
   const hasUndecryptableTasks = Object.values(undecryptableIds).some(Boolean);
 
@@ -303,7 +299,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               color: '#92400e',
             }}
           >
-            <strong>Sync warning:</strong> {syncError} Changes are kept locally but not synced with the gateway.
+            <strong>Sync warning:</strong> {syncError} Changes are kept locally but not synced with
+            the gateway.
           </div>
         )}
 
@@ -320,7 +317,8 @@ export const Dashboard: React.FC<DashboardProps> = ({
               color: '#92400e',
             }}
           >
-            Some tasks were encrypted with a previous session key (lost on page reload) and cannot be decrypted. You can delete stale tasks.
+            Some tasks were encrypted with a previous session key (lost on page reload) and cannot
+            be decrypted. You can delete stale tasks.
           </div>
         )}
 

@@ -11,27 +11,13 @@
  * DEBUG: 0, INFO: 1, WARN: 2, ERROR: 3
  */
 
-export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
+import { type LogLevel, LOG_LEVELS, isValidLogLevel } from '@oscar/shared';
 
-export const LOG_LEVELS: Record<LogLevel, number> = {
-  debug: 0,
-  info: 1,
-  warn: 2,
-  error: 3,
-};
+export { LOG_LEVELS, isValidLogLevel };
+export type { LogLevel };
 
 export const DEFAULT_LOG_LEVEL_TEST: LogLevel = 'error';
 export const DEFAULT_LOG_LEVEL_PROD: LogLevel = 'info';
-
-/**
- * Validates whether a candidate string is a recognized LogLevel.
- *
- * @param candidate String value to test.
- * @returns True if candidate is a valid LogLevel.
- */
-export function isValidLogLevel(candidate: string): candidate is LogLevel {
-  return candidate === 'debug' || candidate === 'info' || candidate === 'warn' || candidate === 'error';
-}
 
 /**
  * Enterprise Structured Logger class for Node.js Express runtime.

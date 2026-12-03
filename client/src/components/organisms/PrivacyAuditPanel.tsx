@@ -334,8 +334,8 @@ export const PrivacyAuditPanel: React.FC<PrivacyAuditPanelProps> = ({
                   overflowWrap: 'anywhere',
                 }}
               >
-                Warning: Clearing the session key is irreversible. Current tasks encrypted with
-                this key will become undecryptable.
+                Warning: Clearing the session key is irreversible. Current tasks encrypted with this
+                key will become undecryptable.
               </p>
               <div
                 style={{

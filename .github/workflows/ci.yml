@@ -37,11 +37,19 @@ jobs:
           npm --prefix server run build
           npm --prefix server run lint
 
+      - name: Shared Typecheck & Lint
+        run: |
+          npm --prefix shared run typecheck
+          npm --prefix shared run lint
+
       - name: Client Install, Build & Lint
         run: |
           npm --prefix client ci
           npm --prefix client run build
           npm --prefix client run lint
+
+      - name: Format Check
+        run: npm run format:check
 
   test-server:
     name: Server Vitest Suite
@@ -100,9 +108,10 @@ jobs:
             server/package-lock.json
             client/package-lock.json
 
-      - name: Server Production Build
+      - name: Server & Shared Production Build
         run: |
           npm --prefix server ci
+          npm --prefix shared run typecheck
           npm --prefix server run build
 
       - name: Client Production Build
