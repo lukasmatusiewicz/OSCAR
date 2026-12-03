@@ -160,6 +160,9 @@ To counter test-gaming and shared blind spots between implementation and Maker-a
   * `cryptoAndStorage.holdout.spec.ts`: AES-256-GCM ciphertext, authTag, and IV tampering, wrong-key and invalid-key rejection, ephemeral key zeroing on normal and error paths, and zero-plaintext-at-rest enforcement in `TaskEntitySchema` and `FirestoreTaskStore`.
   * `fallbackAndTemporal.holdout.spec.ts`: Multilingual command-prefix stripping, PII token retention, metadata bullet deduplication, leap-year/year-boundary `resolveRelativeDate()` checks, `extractScheduledTime()` currency/percentage traps, and `TEMPORAL_STOP_WORDS` boundaries.
 * **Execution:** Run the isolated holdout suite from the repository root via `npm run eval:holdout`.
+* **Independent Evaluator & Black-Box Grounding:** `.eval-harness/` tests MUST be authored or updated by an independent `Adversarial Holdout Evaluator` (preferably a separate session or distinct model from the implementation Maker) grounded strictly in `docs/spec/` and exported public APIs—never by the Maker that authored the implementation or unit tests.
+* **Context Blindness (No-Read Rule for Implementation Makers):** The `Master Orchestrator` and implementation Makers (`server/`, `client/`, `shared/`) MUST NOT read `.eval-harness/*.holdout.spec.ts` or pass their contents in task briefs; they interact with `.eval-harness/` solely as a black-box command (`npm run eval:holdout`) and `.eval-harness/README.md`.
+* **Step/Commit Separation:** Authoring or updating `.eval-harness/` tests MUST occur in a separate step/commit (or separate PR) from `server/src/`, `client/src/`, and `shared/src/` edits; if a holdout test fails, a separate Maker remediates the application code without modifying or weakening `.eval-harness/` tests to fit the bug.
 
 ---
 

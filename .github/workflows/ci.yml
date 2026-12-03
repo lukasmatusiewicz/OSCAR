@@ -109,3 +109,23 @@ jobs:
         run: |
           npm --prefix client ci
           npm --prefix client run build
+
+  eval-holdout:
+    name: Adversarial Holdout Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: server/package-lock.json
+
+      - name: Run Isolated Adversarial Holdout Suite
+        run: |
+          npm --prefix server ci
+          npm run eval:holdout
