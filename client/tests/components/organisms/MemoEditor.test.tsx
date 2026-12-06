@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
-import { MemoEditor, detectClientTokens, isGermanSteuerId } from '../../../src/components/organisms/MemoEditor';
+import { MemoEditor } from '../../../src/components/organisms/MemoEditor';
+import { detectClientTokens, isGermanSteuerId } from '@oscar/shared';
 
 describe('MemoEditor & detectClientTokens', () => {
   it('detectClientTokens identifies multiple PII types and assigns correct risk levels', () => {
