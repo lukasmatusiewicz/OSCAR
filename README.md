@@ -4,8 +4,8 @@
 
 [![Release](https://img.shields.io/badge/Release-v1.0.0-blue.svg)](package.json)
 [![Architecture](https://img.shields.io/badge/Architecture-Spec--Driven-0A66C2.svg)](docs/spec/architecture.md)
-[![Testing](https://img.shields.io/badge/Testing-637%2F637%20Passing%20(100%25)-brightgreen.svg)](#verification--metrics)
-[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.21%25%20br.%20%7C%20Client%2091.94%25%20br.-brightgreen.svg)](#verification--metrics)
+[![Testing](https://img.shields.io/badge/Testing-650%2F650%20Passing%20(100%25)-brightgreen.svg)](#verification--metrics)
+[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.16%25%20br.%20%7C%20Client%2092.5%25%20br.-brightgreen.svg)](#verification--metrics)
 [![Regulatory](https://img.shields.io/badge/Regulatory-EU%20AI%20Act%20Art.%2013%20Provenance%20Fields-purple.svg)](docs/spec/multi-agent-system.md)
 [![PWA](https://img.shields.io/badge/PWA-Installable%20Manifest-success.svg)](client/public/manifest.webmanifest)
 [![CI / Vitest Pipeline](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml/badge.svg)](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml)
@@ -40,7 +40,7 @@ flowchart LR
 ### Repository Layers
 1. **Specifications & Contracts (`docs/spec/`):** OpenAPI 3.1, Zod schemas, PII masking rules, and system architecture.
 2. **Application Runtimes (`server/` & `client/`):** Express 5 gateway and React 18 Vite PWA implementing the contracts.
-3. **Automated Verification (`server/tests/`, `client/tests/` & `.eval-harness/`):** 637 standard unit, integration, adversarial, and DOM privacy tests across 48 suites, plus 28 isolated adversarial holdout tests across 3 suites in `.eval-harness/`.
+3. **Automated Verification (`server/tests/`, `client/tests/` & `.eval-harness/`):** 650 standard unit, integration, adversarial, and DOM privacy tests across 50 suites, plus 28 isolated adversarial holdout tests across 3 suites in `.eval-harness/`.
 4. **Agent Governance (`docs/spec/multi-agent-system.md` & `docs/spec/release-audit-checklist.md`):** Maker-Checker-Critic roles, pre-edit auditors, and release audit checklist.
 
 ---
@@ -73,7 +73,7 @@ OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prot
 
 ### What Works Today
 * **Single-User Prototype/Showcase:** Runs locally with the in-memory `TaskStore` or against Google Cloud Firestore.
-* **Automated Test Suite:** 637 passing standard tests across 48 suites (392 `server` tests / 20 suites, 245 `client` tests / 28 suites).
+* **Automated Test Suite:** 650 passing standard tests across 50 suites (405 `server` tests / 22 suites, 245 `client` tests / 28 suites).
 * **Isolated Adversarial Holdout Harness (`.eval-harness/`):** 28 passing holdout tests across 3 suites (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
 * **AES-256-GCM Encryption at Rest:** Per-request 256-bit session key supplied over TLS with 96-bit IVs and 128-bit auth tags.
 * **Deterministic NER & Offline Fallback:** Algorithmic + regex NER heuristics (PL/DE/EN) and `< 5ms` `DeterministicFallbackExtractor` when Gemini is unreachable or omitted.
@@ -157,15 +157,15 @@ sequenceDiagram
 
 ## Verification & Metrics
 
-OSCAR v1.0.0 currently passes **637 automated tests across 48 test suites (100% pass rate)** with measured V8 coverage (`server`: **392 tests / 20 suites** @ `95.21%` branch, `99.04%` lines/statements, `100%` functions; `client`: **245 tests / 28 suites** @ `91.94%` branch, `97.73%` lines/statements, `100%` functions), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). In addition, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **28 / 28 tests across 3 suites (100%)** outside standard unit test counts and coverage graphs.
+OSCAR v1.0.0 currently passes **650 automated tests across 50 test suites (100% pass rate)** with measured V8 coverage (`server`: **405 tests / 22 suites** @ `95.16%` branch, `98.27%` lines/statements, `98.86%` functions; `client`: **245 tests / 28 suites** @ `92.5%` branch, `97.05%` lines/statements, `100%` functions), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). In addition, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **28 / 28 tests across 3 suites (100%)** outside standard unit test counts and coverage graphs.
 
 | Verification Tier | Workspace | Test Suites | Passing Tests | Coverage Gate / Measured | Key Assurance Domains |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Backend Unit, API & Adversarial** | `server` | 20 | 392 | `>= 95%` Gate (`95.21%` br., `99.04%` lines/stmts, `100%` funcs) | Deterministic NER `PrivacyGuard`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService` (AES-256-GCM & best-effort memory zeroing), `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `FirestoreTaskStore` (`GoogleAuth` + `verifyConnection()`), `/api/memos`, `/api/tasks`, `/api/health`, `/api/docs`, chaotic multilingual & E2E suites |
-| **Frontend Atomic UI, Hooks & Security** | `client` | 28 | 245 | `>= 90%` Gate (`91.94%` br., `97.73%` lines/stmts, `100%` funcs) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `ClientCryptoService` (WebCrypto 256-bit session key in tab-scoped `window.sessionStorage` + AES-GCM), `clientPiiMasker.ts`, `GatewayClient`, `PrivacyAuditPanel`, RFC 5545-style `.ics` Calendar Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
+| **Backend Unit, API & Adversarial** | `server` | 22 | 405 | `>= 95%` Gate (`95.16%` br., `98.27%` lines/stmts, `98.86%` funcs) | Deterministic NER `PrivacyGuard`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService` (AES-256-GCM & best-effort memory zeroing), `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `FirestoreTaskStore` (`GoogleAuth` + `verifyConnection()`), `/api/memos`, `/api/tasks`, `/api/health`, `/api/docs`, chaotic multilingual & E2E suites |
+| **Frontend Atomic UI, Hooks & Security** | `client` | 28 | 245 | `>= 90%` Gate (`92.5%` br., `97.05%` lines/stmts, `100%` funcs) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `ClientCryptoService` (WebCrypto 256-bit session key in tab-scoped `window.sessionStorage` + AES-GCM), `clientPiiMasker.ts`, `GatewayClient`, `PrivacyAuditPanel`, RFC 5545-style `.ics` Calendar Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
 | **Isolated Adversarial Holdout** | `.eval-harness/` | 3 | 28 | Isolated (`npm run eval:holdout`; excluded from unit coverage) | `fallbackAndTemporal.holdout.spec.ts` (9), `privacyGuard.holdout.spec.ts` (11), `cryptoAndStorage.holdout.spec.ts` (8) |
 | **Static Analysis & Types** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS** | ESLint (`@typescript-eslint`) + TypeScript 5.7 (`tsc --noEmit` & `vite build`) |
-| **TOTAL VERIFIED (Standard Suites)** | `server` + `client` | **48 Suites** | **637 / 637 (100%)** | **Server 95.21% br. / 99.04% lines \| Client 91.94% br. / 97.73% lines** | **v1.0.0 Baseline** (+ 28/28 isolated holdout tests across 3 suites in `.eval-harness/`) |
+| **TOTAL VERIFIED (Standard Suites)** | `server` + `client` | **50 Suites** | **650 / 650 (100%)** | **Server 95.16% br. / 98.27% lines \| Client 92.5% br. / 97.05% lines** | **v1.0.0 Baseline** (+ 28/28 isolated holdout tests across 3 suites in `.eval-harness/`) |
 
 ---
 
@@ -220,7 +220,7 @@ OSCAR/
 │   ├── tests/                         # Vitest + React Testing Library + Zero-PII DOM Security Suite
 │   ├── package.json
 │   └── package-lock.json
-├── server/                            # Node.js + Express 5 + TypeScript Gateway (20 suites, 392 tests)
+├── server/                            # Node.js + Express 5 + TypeScript Gateway (22 suites, 405 tests)
 │   ├── src/
 │   │   ├── index.ts                   # HTTP server bootstrap, prod key check, shutdown handlers
 │   │   ├── app.ts                     # Express 5 application factory & middleware wiring
@@ -309,7 +309,7 @@ npm run dev
 ### 3. Running Tests, Linting & Production Builds
 
 ```bash
-# Run all 637 standard automated tests across server (392) and client (245)
+# Run all 650 standard automated tests across server (405) and client (245)
 npm test
 
 # Run server or client test suites individually
