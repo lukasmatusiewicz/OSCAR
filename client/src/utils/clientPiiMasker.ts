@@ -1,4 +1,10 @@
-import type { MaskedTokenSummary, PIITokenMap, PIIType } from '@oscar/shared';
+import {
+  maskDeterministicPii,
+  TOKEN_PATTERN,
+  type MaskedTokenSummary,
+  type PIITokenMap,
+  type PIIType,
+} from '@oscar/shared';
 
 /**
  * Result of deterministic client-side PII masking for offline fallback.
@@ -10,63 +16,9 @@ export interface ClientPiiMaskResult {
   detectedTokens: MaskedTokenSummary[];
 }
 
-interface MaskRule {
-  type: PIIType;
-  pattern: RegExp;
-  validate?: (match: string) => boolean;
-}
-
-const MIN_PHONE_DIGITS = 7;
-
-const MASK_RULES: readonly MaskRule[] = [
-  {
-    type: 'SECRET_KEY',
-    pattern:
-      /\b(?:sk-[a-zA-Z0-9_-]{12,}|ghp_[a-zA-Z0-9]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[baprs]-[0-9a-zA-Z-]{10,})\b/g,
-  },
-  {
-    type: 'IBAN',
-    pattern: /\b[A-Z]{2}\d{2}(?:\s?[A-Z0-9]{4}){2,7}(?:\s?[A-Z0-9]{1,4})?\b/g,
-  },
-  {
-    type: 'EMAIL',
-    pattern: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g,
-  },
-  {
-    type: 'NATIONAL_ID',
-    pattern: /\b(?:\d{11}|\d{3}-\d{2}-\d{4})\b/g,
-  },
-  {
-    type: 'PHONE',
-    pattern: /(?:\+\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?){2,4}\d{2,4}\b/g,
-    validate: (match: string) => {
-      const digits = match.replace(/\D/g, '');
-      return digits.length >= MIN_PHONE_DIGITS;
-    },
-  },
-  {
-    type: 'AMOUNT_MONEY',
-    pattern:
-      /(?:\$|€|£|\b(?:PLN|EUR|USD|CHF|zł))\s?\d+(?:[.,\s]\d+)*(?:\s?(?:k|tys\.?|mln|milionów|mld))?|\b\d+(?:[.,\s]\d+)*(?:\s?(?:k|tys\.?|mln|milionów|mld))?\s?(?:€|\$|£|\b(?:PLN|EUR|USD|CHF|zł)\b)/gi,
-  },
-  {
-    type: 'PERSON',
-    pattern:
-      /(?:\b(?:Herr|Frau|Mr\.|Ms\.|Mrs\.|Dr\.|Prof\.|Pan|Pani|dr|mec\.)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)|(?:(?<=\b(?:with|z|ze|mit|avec|do|dla|od|for|to|from)\s+)\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)*)/gu,
-  },
-];
-
-function isInsideSyntheticToken(text: string, index: number): boolean {
-  const openBracket = text.lastIndexOf('[', index);
-  if (openBracket === -1) return false;
-  const closeBracket = text.indexOf(']', openBracket);
-  return closeBracket !== -1 && index > openBracket && index < closeBracket;
-}
-
 /**
- * Applies lightweight deterministic PII masking to raw memo text on the client.
- * Preserves any pre-detected tokens and masks remaining emails, phones, IBANs,
- * national IDs, secret keys, monetary amounts, and names after prepositions.
+ * Applies deterministic PII masking to raw memo text on the client by delegating
+ * to `@oscar/shared` PiiDetector while preserving pre-detected token spans.
  *
  * @param rawContent Raw memo text entered by the user.
  * @param existingTokens Optional pre-detected PII token spans.
@@ -87,38 +39,67 @@ export function maskClientPii(
     return { token, type };
   });
 
-  let sanitizedText = rawContent;
+  let workingText = rawContent;
   const sortedExisting = [...existingTokens].sort((a, b) => b.startIndex - a.startIndex);
   for (const tok of sortedExisting) {
-    sanitizedText =
-      sanitizedText.substring(0, tok.startIndex) +
-      tok.token +
-      sanitizedText.substring(tok.endIndex);
+    workingText =
+      workingText.substring(0, tok.startIndex) + tok.token + workingText.substring(tok.endIndex);
   }
 
-  for (const rule of MASK_RULES) {
-    const regex = new RegExp(rule.pattern.source, rule.pattern.flags);
-    const replacements: { start: number; end: number; token: string }[] = [];
-
-    for (const match of sanitizedText.matchAll(regex)) {
-      const matchedText = match[0];
-      const start = match.index ?? -1;
-      if (start < 0 || !matchedText) continue;
-      if (isInsideSyntheticToken(sanitizedText, start)) continue;
-      if (rule.validate && !rule.validate(matchedText)) continue;
-
-      const nextCount = (typeCounters[rule.type] ?? 0) + 1;
-      typeCounters[rule.type] = nextCount;
-      const token = `[${rule.type}_${nextCount}]`;
-      replacements.push({ start, end: start + matchedText.length, token });
-      detectedTokens.push({ token, type: rule.type });
+  const normalizedWorking = workingText.normalize('NFC');
+  const existingTokenSpans: Array<{ start: number; end: number }> = [];
+  const tokenRegex = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
+  for (const m of normalizedWorking.matchAll(tokenRegex)) {
+    if (m.index !== undefined) {
+      existingTokenSpans.push({ start: m.index, end: m.index + m[0].length });
     }
+  }
 
-    for (let i = replacements.length - 1; i >= 0; i--) {
-      const rep = replacements[i];
-      sanitizedText =
-        sanitizedText.substring(0, rep.start) + rep.token + sanitizedText.substring(rep.end);
+  const sharedResult = maskDeterministicPii(normalizedWorking);
+  const remainingMatches = sharedResult.tokens.filter(
+    (tok) =>
+      !existingTokenSpans.some((span) => tok.startIndex < span.end && tok.endIndex > span.start),
+  );
+
+  const entityToToken = new Map<string, string>();
+  const replacements: Array<{ start: number; end: number; token: string }> = [];
+
+  for (const match of remainingMatches) {
+    const key = `${match.type}:${match.originalValue.trim().toLowerCase()}`;
+    let token = entityToToken.get(key);
+    if (!token) {
+      const nextCount = (typeCounters[match.type] ?? 0) + 1;
+      typeCounters[match.type] = nextCount;
+      token = `[${match.type}_${nextCount}]`;
+      entityToToken.set(key, token);
     }
+    replacements.push({ start: match.startIndex, end: match.endIndex, token });
+    detectedTokens.push({ token, type: match.type });
+  }
+
+  let sanitizedText = normalizedWorking;
+  const rtlReplacements = [...replacements].sort((a, b) => b.start - a.start);
+  for (const rep of rtlReplacements) {
+    sanitizedText =
+      sanitizedText.substring(0, rep.start) + rep.token + sanitizedText.substring(rep.end);
+  }
+
+  // Client preview defense-in-depth: mask unvalidated 11-digit numbers explicitly labeled PESEL
+  const peselLabelRegex = /(?<=\bpesel\s*[:#-]?\s*)\d{11}\b/gi;
+  const peselReplacements: Array<{ start: number; end: number; token: string }> = [];
+  for (const m of sanitizedText.matchAll(peselLabelRegex)) {
+    if (m.index !== undefined) {
+      const nextCount = (typeCounters.NATIONAL_ID ?? 0) + 1;
+      typeCounters.NATIONAL_ID = nextCount;
+      const token = `[NATIONAL_ID_${nextCount}]`;
+      peselReplacements.push({ start: m.index, end: m.index + m[0].length, token });
+      detectedTokens.push({ token, type: 'NATIONAL_ID' });
+    }
+  }
+  for (let i = peselReplacements.length - 1; i >= 0; i--) {
+    const rep = peselReplacements[i];
+    sanitizedText =
+      sanitizedText.substring(0, rep.start) + rep.token + sanitizedText.substring(rep.end);
   }
 
   return {
