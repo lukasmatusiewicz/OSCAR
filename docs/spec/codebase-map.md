@@ -2,9 +2,9 @@
 
 ## 1. Header & Scope Note
 
-- **Last Verified:** `2026-12-03`
-- **Branch / Baseline:** `refactor/deduplicate-pii-and-fallback` (branched from `2192cd6`)
-- **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
+- **Last Verified:** `2026-12-14`
+- **Branch / Baseline:** `feat/playwright-e2e` (branched from `55beaa4`)
+- **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
 ---
@@ -19,12 +19,15 @@ OSCAR/
 ├── .gitignore                                    # Secret, credential, dependency, and build exclusions
 ├── firebase.json                                 # Firebase Hosting config (client/dist SPA rewrites)
 ├── LICENSE                                       # MIT license notice
-├── package.json                                  # Root script orchestrator (dev, build, test, lint, format:check, eval:holdout)
+├── package.json                                  # Root script orchestrator (dev, build, test, test:e2e:browser, lint, format:check, eval:holdout)
 ├── package-lock.json                             # Root workspace dependency lockfile
+├── playwright.config.ts                          # Playwright Chromium E2E configuration and local webServer launchers
 ├── README.md                                     # Project overview, metrics, and quickstart guide
 ├── .github/                                      # GitHub configuration and automation
 │   └── workflows/
-│       └── ci.yml                                # CI pipeline: lint/typecheck/format, server & client Vitest, build, eval-holdout
+│       └── ci.yml                                # CI pipeline: lint/typecheck/format, server & client Vitest, build, eval-holdout, e2e-playwright
+├── e2e/                                          # Playwright Chromium browser E2E suite
+│   └── oscar.e2e.spec.ts                         # Real browser E2E specs (PII shield intake, session reload, offline fallback)
 ├── .eval-harness/                                # Isolated adversarial holdout suite (outside app/build graphs)
 │   ├── README.md                                 # Holdout isolation rules and execution instructions
 │   ├── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts
@@ -157,8 +160,8 @@ OSCAR/
 | Modify `AES-256-GCM` encryption, key handling, or `FirestoreTaskStore` / `TaskStore` | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts` |
 | Modify shared Zod/TypeScript contracts or shared engines (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/PiiDetector.ts`, `shared/src/DeterministicFallbackExtractor.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/` |
 | Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Gateway services | `client/src/components/atoms/`, `client/src/components/molecules/`, `client/src/components/organisms/`, `client/src/views/Dashboard.tsx`, `client/src/views/TaskBoard.tsx`, `client/src/hooks/`, `client/src/services/ClientCryptoService.ts`, `client/src/services/GatewayClient.ts` |
-| Run or add unit, E2E, or isolated holdout tests | `package.json`, `server/vitest.config.ts`, `server/tests/`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
-| Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `package.json`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
+| Run or add unit, E2E, or isolated holdout tests | `package.json`, `playwright.config.ts`, `e2e/oscar.e2e.spec.ts`, `server/vitest.config.ts`, `server/tests/`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
+| Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `package.json`, `playwright.config.ts`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
 | Update specifications or OpenAPI contract | `docs/spec/architecture.md`, `docs/spec/contracts.md`, `docs/spec/privacy-guard-spec.md`, `docs/spec/openapi.yaml`, `docs/spec/multi-agent-system.md`, `docs/spec/release-audit-checklist.md`, `docs/spec/codebase-map.md` |
 
 ---
@@ -171,7 +174,7 @@ OSCAR/
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts`, `DeterministicFallbackExtractor` (`@oscar/shared`), and `ClientCryptoService` WebCrypto encryption.
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()` (backed by `PiiDetector` in `@oscar/shared`), sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
 - **Shared Contracts & Engines Wiring:** Authoritative Zod schemas and shared deterministic modules live in `shared/src/` (`contracts.ts`, `PiiDetector.ts`, `DeterministicFallbackExtractor.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
-- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), and `eval-holdout` on Node 22.
+- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `playwright.config.ts` runs `e2e/oscar.e2e.spec.ts` in Chromium against local `server/` and `client/` via `npm run test:e2e:browser`; `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), `eval-holdout`, and `e2e-playwright` (Playwright Chromium browser E2E gate) on Node 22.
 
 ---
 

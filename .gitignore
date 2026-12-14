@@ -40,6 +40,8 @@ out/
 coverage/
 .vitest/
 .nyc_output/
+playwright-report/
+test-results/
 
 # Runtime logs & memory dumps
 *.log
