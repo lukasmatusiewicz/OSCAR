@@ -203,7 +203,7 @@ OSCAR uses **Spec-Driven Development (SDD)**, **Contract-First Runtime Validatio
 
 | Control Domain | Engineering Standard | OSCAR Operational Implementation |
 | :--- | :--- | :--- |
-| **Runtime & Static Verification** | System behavior is bounded and validated through structural schemas, static analysis, and automated coverage gates. | • **Contract-First Schemas:** Domain entities and API boundaries are defined in `shared/src/contracts.ts` (`docs/spec/contracts.md`) and `docs/spec/openapi.yaml`.<br/>• **Dual-Layer Schema Validation:** Gemini outputs are constrained via `responseSchema` and re-validated at runtime on the gateway with Zod.<br/>• **Automated Coverage & Holdout Gates:** Vitest enforces `>= 95%` thresholds on `server` (measured: **405 tests / 22 suites** — `95.16%` branch, `98.27%` lines/statements, `98.86%` functions) and `>= 90%` thresholds on `client` (measured: **245 tests / 28 suites** — `92.5%` branch, `97.05%` lines/statements, `100%` functions), complemented by the isolated `.eval-harness/` holdout suite (**28 / 28 tests across 3 suites** via `npm run eval:holdout`). |
+| **Runtime & Static Verification** | System behavior is bounded and validated through structural schemas, static analysis, and automated coverage gates. | • **Contract-First Schemas:** Domain entities and API boundaries are defined in `shared/src/contracts.ts` (`docs/spec/contracts.md`) and `docs/spec/openapi.yaml`.<br/>• **Dual-Layer Schema Validation:** Gemini outputs are constrained via `responseSchema` and re-validated at runtime on the gateway with Zod.<br/>• **Automated Coverage, Holdout & Browser E2E Gates:** Vitest enforces `>= 95%` thresholds on `server` (measured: **405 tests / 22 suites** — `95.16%` branch, `98.27%` lines/statements, `98.86%` functions) and `>= 90%` thresholds on `client` (measured: **245 tests / 28 suites** — `92.5%` branch, `97.05%` lines/statements, `100%` functions), totaling **650 standard Vitest tests across 50 suites**. Separately from standard Vitest counts, the isolated `.eval-harness/` holdout suite runs **28 holdout tests across 3 suites** (`npm run eval:holdout`) and the Playwright Chromium browser E2E suite runs **3 deterministic browser E2E tests across 1 suite** (`e2e/oscar.e2e.spec.ts` via `npm run test:e2e:browser`). |
 | **Governance & Review Workflow** | Separation between implementation changes, verification runs, and merge approval. | • **Maker-Checker Topology:** Scoped Maker subagents work within PoLP boundaries while independent Auditors/Critics verify tests and specifications.<br/>• **Constitutional Guardrails:** Agents must refuse directives that skip test gates, lower coverage thresholds, or bypass protected-branch governance.<br/>• **Bounded Critique Loops:** Review loops are capped at 2 iterations before human Supervisor escalation. |
 
 ### 6.2 Contract-First Runtime Assurance & Deterministic Traceability
@@ -237,8 +237,25 @@ OSCAR incorporates technical safeguards aligned with trustworthy AI design princ
 #### B. Known Gaps & v2.0 Roadmap Boundaries
 * **In-Memory Audit Omission:** When running without `FIREBASE_PROJECT_ID`, the in-memory `TaskStore.commitBatch()` fallback stores memos and tasks in memory but does not persist `PrivacyAuditLog` records (unlike `FirestoreTaskStore.commitBatch()`).
 * **Authentication & Cross-Device Key Lifecycle:** Single-user prototype architecture with a tab-scoped `window.sessionStorage` key; multi-tenant authentication, per-user authorization, and passphrase-derived cross-device E2EE keys remain v2.0 roadmap items.
-* **No Formal Legal Certification:** References to the EU AI Act, GDPR Art. 25, and the Revised EU Product Liability Directive describe architectural design alignment, specification traceability (`docs/spec/`), and automated coverage/holdout gates (`>= 95%` server, `>= 90%` client, `.eval-harness/`), not certified legal compliance.
+* **No Formal Legal Certification:** References to the EU AI Act, GDPR Art. 25, and the Revised EU Product Liability Directive describe architectural design alignment, specification traceability (`docs/spec/`), and automated verification gates (`650` standard Vitest tests across `50` suites with `>= 95%` server / `>= 90%` client thresholds, `28` isolated `.eval-harness/` holdout tests across `3` suites, and `3` Playwright browser E2E tests across `1` suite), not certified legal compliance.
 
 #### C. EU Product Liability Directive (Revised PLD) Design Alignment
 * **Specification-Backed Defect Containment:** Agents implement code against explicit Zod and OpenAPI contracts in `docs/spec/` and run within PoLP directory boundaries.
-* **Verifiable Engineering Evidence Trail:** Git commit history, `>= 95%` server / `>= 90%` client test coverage gates, isolated `.eval-harness/` holdout checks, and human PR approvals document verification prior to merge.
+* **Verifiable Engineering Evidence Trail:** Git commit history, `>= 95%` server / `>= 90%` client Vitest coverage gates (`650` standard tests / `50` suites), isolated `.eval-harness/` holdout checks (`28` tests / `3` suites), Playwright Chromium browser E2E checks (`3` tests / `1` suite), and human PR approvals document verification prior to merge.
+
+---
+
+### 6.4 Planned FinOps & Cost-Control Safeguards (Roadmap — Not Yet Implemented in v1.0)
+
+> [!NOTE]
+> The safeguards in this subsection describe **planned pre-production and v2.0 roadmap targets**. They are **not yet implemented** in the current `v1.0` codebase.
+
+To bound cloud LLM token spend and serverless compute costs before moving beyond local/prototype execution:
+
+1. **Planned LLM Output Cap (`GeminiOrchestrator`):**
+   - Add an explicit `maxOutputTokens` cap to the `GeminiOrchestrator` `generateContent` configuration (`server/src/agent/GeminiOrchestrator.ts`) so malformed or verbose model responses cannot incur unbounded output token consumption. *(Not yet implemented in v1.0.)*
+2. **Planned Single-Project Firebase/GCP Production Posture:**
+   - **Frontend & Persistence:** `Firebase Hosting` (serving `client/dist`) + `Firestore` within a single Firebase/GCP project.
+   - **Lightweight API Gateway Service:** Deploy the Express gateway as a lightweight `Cloud Run` service configured with `min-instances: 0` and a strict `max-instances: 1` or `2` ceiling for single-user workloads.
+   - **Dedicated v2.0 Async Ingest Worker:** Isolate future v2.0 async PDF parsing / ONNX NER ingestion into a separate scale-to-zero `2 GiB RAM` `Cloud Run` Job/worker so memory-heavy document processing does not inflate the lightweight API service footprint or idle cost.
+   - **Mandatory GCP Billing Budget Alerts:** Configure GCP Billing Budget Alerts (threshold notifications and automated anomaly awareness) before enabling non-zero-cost production workloads.
