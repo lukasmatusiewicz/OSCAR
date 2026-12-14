@@ -18,7 +18,7 @@
 
 OSCAR is currently an initial **v1.0 MVP prototype**.
 
-* **What works today:** single-user task extraction from memos, local PII masking before LLM calls, Gemini structured outputs with a deterministic offline fallback, `AES-256-GCM` encryption at rest in Firestore, an installable PWA manifest, and an isolated adversarial holdout harness (`.eval-harness/` via `npm run eval:holdout`).
+* **What works today:** single-user task extraction from memos, local PII masking before LLM calls, Gemini structured outputs with a deterministic offline fallback, `AES-256-GCM` encryption at rest in Firestore, an installable PWA manifest, an isolated adversarial holdout harness (`.eval-harness/` via `npm run eval:holdout`), `3` deterministic Playwright Chromium browser E2E tests (`e2e/oscar.e2e.spec.ts` via `npm run test:e2e:browser`), and GitHub Actions CI + CodeQL SAST gates (`.github/workflows/ci.yml`, `.github/workflows/codeql.yml`).
 * **Long-term goal:** evolving OSCAR into a privacy-first personal assistant capable of safely handling sensitive personal documents—including a **confidential personal knowledge base (Confidential RAG)** where users can ingest sensitive documents (e.g., medical results, contracts) and query them via Gemini without exposing PII (storing encrypted originals at rest while sending only masked context chunks to the LLM, alongside future multi-tenant auth, passphrase-derived cross-device E2EE keys, and Service Worker asset caching).
 
 ---
@@ -39,8 +39,8 @@ flowchart LR
 
 ### Repository Layers
 1. **Specifications & Contracts (`docs/spec/`):** OpenAPI 3.1, Zod schemas, PII masking rules, and system architecture.
-2. **Application Runtimes (`server/` & `client/`):** Express 5 gateway and React 18 Vite PWA implementing the contracts.
-3. **Automated Verification (`server/tests/`, `client/tests/` & `.eval-harness/`):** 650 standard unit, integration, adversarial, and DOM privacy tests across 50 suites, plus 28 isolated adversarial holdout tests across 3 suites in `.eval-harness/`.
+2. **Application Runtimes (`shared/`, `server/`, & `client/`):** Shared Zod schemas and deterministic PII/temporal utilities (`@oscar/shared`), Express 5 gateway, and React 18 Vite PWA implementing the contracts.
+3. **Automated Verification (`server/tests/`, `client/tests/`, `.eval-harness/`, `e2e/`, & `.github/workflows/`):** `650` standard Vitest unit, integration, adversarial, and DOM privacy tests across `50` suites (`405` server / `22` suites; `245` client / `28` suites), `28` isolated adversarial holdout tests across `3` suites in `.eval-harness/`, `3` deterministic Playwright Chromium browser E2E tests across `1` suite in `e2e/oscar.e2e.spec.ts`, and GitHub Actions CI + CodeQL SAST (`javascript-typescript`) workflows.
 4. **Agent Governance (`docs/spec/multi-agent-system.md` & `docs/spec/release-audit-checklist.md`):** Maker-Checker-Critic roles, pre-edit auditors, and release audit checklist.
 
 ---
@@ -73,8 +73,10 @@ OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prot
 
 ### What Works Today
 * **Single-User Prototype/Showcase:** Runs locally with the in-memory `TaskStore` or against Google Cloud Firestore.
-* **Automated Test Suite:** 650 passing standard tests across 50 suites (405 `server` tests / 22 suites, 245 `client` tests / 28 suites).
-* **Isolated Adversarial Holdout Harness (`.eval-harness/`):** 28 passing holdout tests across 3 suites (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
+* **Automated Test Suite:** `650` passing standard Vitest tests across `50` suites (`405` `server` tests / `22` suites, `245` `client` tests / `28` suites).
+* **Isolated Adversarial Holdout Harness (`.eval-harness/`):** `28` passing holdout tests across `3` suites (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
+* **Playwright Chromium Browser E2E (`e2e/oscar.e2e.spec.ts`):** `3` deterministic browser E2E tests across `1` suite (`playwright.config.ts`, `npm run test:e2e:browser`) against local Express + Vite without `GEMINI_API_KEY`, exercising `DeterministicFallbackExtractor`, `PrivacyGuard`, `AES-256-GCM`, and `TaskStore`.
+* **CI & SAST Automation (`.github/workflows/`):** `.github/workflows/ci.yml` runs lint/typecheck/format, server/client Vitest with coverage, build verification, `eval-holdout`, and the `e2e-playwright` gate (with a doc-only PR skip optimization); `.github/workflows/codeql.yml` runs CodeQL SAST for `javascript-typescript`.
 * **AES-256-GCM Encryption at Rest:** Per-request 256-bit session key supplied over TLS with 96-bit IVs and 128-bit auth tags.
 * **Deterministic NER & Offline Fallback:** Algorithmic + regex NER heuristics (PL/DE/EN) and `< 5ms` `DeterministicFallbackExtractor` when Gemini is unreachable or omitted.
 * **Demo Controls & PWA Manifest:** `Simulate Offline` demo switch in `PrivacyAuditPanel` and an installable `manifest.webmanifest`.
@@ -157,15 +159,16 @@ sequenceDiagram
 
 ## Verification & Metrics
 
-OSCAR v1.0.0 currently passes **650 automated tests across 50 test suites (100% pass rate)** with measured V8 coverage (`server`: **405 tests / 22 suites** @ `95.16%` branch, `98.27%` lines/statements, `98.86%` functions; `client`: **245 tests / 28 suites** @ `92.5%` branch, `97.05%` lines/statements, `100%` functions), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). In addition, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **28 / 28 tests across 3 suites (100%)** outside standard unit test counts and coverage graphs.
+OSCAR v1.0.0 currently passes **650 standard Vitest tests across 50 test suites (100% pass rate)** with measured V8 coverage (`server`: **405 tests / 22 suites** @ `95.16%` branch, `98.27%` lines/statements, `98.86%` functions; `client`: **245 tests / 28 suites** @ `92.5%` branch, `97.05%` lines/statements, `100%` functions), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). Separately from those standard Vitest counts, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **28 / 28 tests across 3 suites**, and the Playwright Chromium browser E2E suite (`e2e/oscar.e2e.spec.ts`, `playwright.config.ts`, `npm run test:e2e:browser`) runs **3 deterministic browser E2E tests across 1 suite** against local Express + Vite without `GEMINI_API_KEY` (relying on `DeterministicFallbackExtractor`, `PrivacyGuard`, `AES-256-GCM`, and `TaskStore`). In CI, `.github/workflows/ci.yml` includes the `e2e-playwright` gate (skipping Chromium install and Playwright execution on `pull_request` runs touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore`), and `.github/workflows/codeql.yml` runs CodeQL SAST analysis for `javascript-typescript`.
 
 | Verification Tier | Workspace | Test Suites | Passing Tests | Coverage Gate / Measured | Key Assurance Domains |
 | :--- | :--- | :---: | :---: | :---: | :--- |
 | **Backend Unit, API & Adversarial** | `server` | 22 | 405 | `>= 95%` Gate (`95.16%` br., `98.27%` lines/stmts, `98.86%` funcs) | Deterministic NER `PrivacyGuard`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService` (AES-256-GCM & best-effort memory zeroing), `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `FirestoreTaskStore` (`GoogleAuth` + `verifyConnection()`), `/api/memos`, `/api/tasks`, `/api/health`, `/api/docs`, chaotic multilingual & E2E suites |
 | **Frontend Atomic UI, Hooks & Security** | `client` | 28 | 245 | `>= 90%` Gate (`92.5%` br., `97.05%` lines/stmts, `100%` funcs) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `ClientCryptoService` (WebCrypto 256-bit session key in tab-scoped `window.sessionStorage` + AES-GCM), `clientPiiMasker.ts`, `GatewayClient`, `PrivacyAuditPanel`, RFC 5545-style `.ics` Calendar Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
 | **Isolated Adversarial Holdout** | `.eval-harness/` | 3 | 28 | Isolated (`npm run eval:holdout`; excluded from unit coverage) | `fallbackAndTemporal.holdout.spec.ts` (9), `privacyGuard.holdout.spec.ts` (11), `cryptoAndStorage.holdout.spec.ts` (8) |
-| **Static Analysis & Types** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS** | ESLint (`@typescript-eslint`) + TypeScript 5.7 (`tsc --noEmit` & `vite build`) |
-| **TOTAL VERIFIED (Standard Suites)** | `server` + `client` | **50 Suites** | **650 / 650 (100%)** | **Server 95.16% br. / 98.27% lines \| Client 92.5% br. / 97.05% lines** | **v1.0.0 Baseline** (+ 28/28 isolated holdout tests across 3 suites in `.eval-harness/`) |
+| **Playwright Browser E2E** | `e2e/` | 1 | 3 | Browser E2E (`npm run test:e2e:browser`; local Express + Vite, no `GEMINI_API_KEY`) | `e2e/oscar.e2e.spec.ts` (`playwright.config.ts`): Local PII Shield Preview & Real Confidential Intake, Tab-Scoped Session Key Persistence Across F5 Reload, Simulate Offline Toggle & Local Fallback Flow (`DeterministicFallbackExtractor`, `PrivacyGuard`, `AES-256-GCM`, `TaskStore`) |
+| **Static Analysis, Types & SAST** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS + CodeQL** | ESLint (`@typescript-eslint`), Prettier (`npm run format:check`), TypeScript 5.7 (`tsc --noEmit` & `vite build`), and `.github/workflows/codeql.yml` (CodeQL SAST for `javascript-typescript`) |
+| **TOTAL VERIFIED (Standard Suites)** | `server` + `client` | **50 Suites** | **650 / 650 (100%)** | **Server 95.16% br. / 98.27% lines \| Client 92.5% br. / 97.05% lines** | **v1.0.0 Baseline** (+ `28` isolated holdout tests across `3` suites in `.eval-harness/`, and `3` Playwright Chromium browser E2E tests across `1` suite in `e2e/`) |
 
 ---
 
@@ -175,7 +178,10 @@ OSCAR v1.0.0 currently passes **650 automated tests across 50 test suites (100% 
 OSCAR/
 ├── .github/
 │   └── workflows/
-│       └── ci.yml                     # CI pipeline: lint/typecheck, server & client Vitest, build
+│       ├── ci.yml                     # CI pipeline: lint/typecheck/format, Vitest, build, eval-holdout, e2e-playwright (skips E2E on doc-only PRs)
+│       └── codeql.yml                 # CodeQL SAST workflow (javascript-typescript)
+├── e2e/                               # Playwright Chromium browser E2E suite (1 suite, 3 tests)
+│   └── oscar.e2e.spec.ts              # Browser E2E tests (PII shield intake, session reload, offline fallback)
 ├── .eval-harness/                     # Isolated adversarial holdout suite (3 suites, 28 tests)
 │   ├── README.md                      # Holdout isolation rules & execution instructions
 │   ├── vitest.config.ts               # Holdout Vitest config targeting *.holdout.spec.ts
@@ -192,12 +198,14 @@ OSCAR/
 │       ├── privacy-guard-spec.md      # PII detection rules, RTL substitution & atomic re-hydration
 │       └── release-audit-checklist.md # 7-Area Release Audit Checklist
 ├── shared/                            # Shared workspace (@oscar/shared) consumed by server & client
-│   ├── package.json                   # Subpath exports for contracts, normalizer, temporal resolver
+│   ├── package.json                   # Subpath exports for shared contracts, normalizer, detector, fallback & temporal modules
 │   ├── tsconfig.json                  # Strict TypeScript config for shared utilities
 │   └── src/
 │       ├── index.ts                   # Barrel re-export of shared modules
 │       ├── contracts.ts               # Authoritative Zod schemas & inferred TypeScript types
+│       ├── DeterministicFallbackExtractor.ts # Shared offline rule-based extractor & command/bullet cleaners
 │       ├── LinguisticNormalizer.ts    # Deterministic PL/DE/EN name & address lemmatization
+│       ├── PiiDetector.ts             # Shared deterministic 3-tier PII detection, validators & rehydration
 │       └── TemporalResolver.ts        # Relative date/time parsing & TEMPORAL_STOP_WORDS set
 ├── client/                            # React 18 + TypeScript + Vite PWA (28 suites, 245 tests)
 │   ├── public/
@@ -240,6 +248,7 @@ OSCAR/
 ├── LICENSE                            # MIT license notice
 ├── package.json                       # Workspace root orchestrator (v1.0.0)
 ├── package-lock.json                  # Root workspace dependency lockfile
+├── playwright.config.ts               # Playwright Chromium E2E configuration and local Express/Vite webServer setup
 └── README.md                          # Project overview, architecture, and quickstart
 ```
 
@@ -319,8 +328,12 @@ npm --prefix client test
 # Run full test coverage reports (V8 coverage provider)
 npm run test:coverage
 
-# Run full-stack End-to-End (E2E) test suites
+# Run full-stack server Vitest E2E test suite (server/tests/e2e/)
 npm run test:e2e
+
+# Run the 3 deterministic Playwright Chromium browser E2E tests (e2e/oscar.e2e.spec.ts via playwright.config.ts)
+# Starts local Express + Vite without GEMINI_API_KEY, exercising DeterministicFallbackExtractor, PrivacyGuard, AES-256-GCM, and TaskStore
+npm run test:e2e:browser
 
 # Run the isolated adversarial holdout harness (28 tests across 3 suites in .eval-harness/)
 npm run eval:holdout
