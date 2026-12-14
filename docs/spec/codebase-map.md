@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-14`
-- **Branch / Baseline:** `ci/security-quality-gates` (branched from `1a0997c`)
+- **Branch / Baseline:** `chore/remediate-npm-audit` (branched from `fc4658b`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -25,7 +25,7 @@ OSCAR/
 ├── README.md                                     # Project overview, metrics, and quickstart guide
 ├── .github/                                      # GitHub configuration and automation
 │   └── workflows/
-│       ├── ci.yml                                # CI pipeline: lint/typecheck/format, Vitest, build, eval-holdout, e2e-playwright (skips E2E on doc-only PRs)
+│       ├── ci.yml                                # CI pipeline: lint/typecheck/format, Vitest, build, eval-holdout, security-audit, e2e-playwright (skips E2E on doc-only PRs)
 │       └── codeql.yml                            # CodeQL SAST workflow (javascript-typescript, build-mode: none)
 ├── e2e/                                          # Playwright Chromium browser E2E suite
 │   └── oscar.e2e.spec.ts                         # Real browser E2E specs (PII shield intake, session reload, offline fallback)
@@ -104,7 +104,7 @@ OSCAR/
 │       │   └── PiiDetector.spec.ts               # Direct @oscar/shared PII detector & validator specs
 │       ├── store/                                # FirestoreTaskStore batch and PII-omission specs
 │       └── utils/                                # Server logger specs
-└── client/                                       # React 18 + Vite + TypeScript PWA frontend
+└── client/                                       # React 18 + Vite 6.4 + TypeScript PWA frontend
     ├── .prettierrc                               # Client Prettier formatting rules (endOfLine: auto)
     ├── eslint.config.mjs                         # Client ESLint flat config covering src/ and tests/ (React hooks, no-console, strict TS)
     ├── index.html                                # Vite HTML shell mounting #root
@@ -138,6 +138,7 @@ OSCAR/
     │       └── TaskBoard.tsx                     # Kanban/status board view across task lifecycle states
     └── tests/                                    # Client Vitest + React Testing Library suite
         ├── setup.ts                              # jsdom & testing-library setup
+        ├── vitest-jest-dom.d.ts                  # Vitest v5 Matchers<R, T> type augmentation for jest-dom matchers
         ├── App.test.tsx                          # Root shell and navigation tests
         ├── main.test.ts                          # Entry bootstrap and unhandledrejection tests
         ├── components/                           # Unit tests for atoms/, molecules/, and organisms/
@@ -145,7 +146,7 @@ OSCAR/
         ├── hooks/                                # hooks.test.tsx covering useMemos, useTasks, usePrivacyShield
         ├── security/                             # zeroPiiLeakage.test.tsx DOM & network leakage verification
         ├── services/                             # ClientCryptoService and GatewayClient tests
-        ├── utils/                                # calendarExport, linguisticNormalizer, logger, temporalResolver tests
+        ├── utils/                                # calendarExport, clientPiiMasker, linguisticNormalizer, logger, temporalResolver tests
         └── views/                                # Dashboard and TaskBoard view tests
 ```
 
@@ -175,7 +176,7 @@ OSCAR/
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts`, `DeterministicFallbackExtractor` (`@oscar/shared`), and `ClientCryptoService` WebCrypto encryption.
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()` (backed by `PiiDetector` in `@oscar/shared`), sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
 - **Shared Contracts & Engines Wiring:** Authoritative Zod schemas and shared deterministic modules live in `shared/src/` (`contracts.ts`, `PiiDetector.ts`, `DeterministicFallbackExtractor.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
-- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `playwright.config.ts` runs `e2e/oscar.e2e.spec.ts` in Chromium against local `server/` and `client/` via `npm run test:e2e:browser`; `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), `eval-holdout`, and `e2e-playwright` (Playwright Chromium browser E2E gate with a doc-only PR skip optimization: `pull_request` events touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore` skip Chromium installation and Playwright execution, while `push` to `main` and all other changes run the full E2E suite) on Node 22; `.github/workflows/codeql.yml` runs CodeQL SAST analysis (`javascript-typescript`, `build-mode: none`) on `push` and `pull_request` to `main` plus a weekly Monday `03:00 UTC` schedule.
+- **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `playwright.config.ts` runs `e2e/oscar.e2e.spec.ts` in Chromium against local `server/` and `client/` via `npm run test:e2e:browser`; `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), `eval-holdout`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and `e2e-playwright` (Playwright Chromium browser E2E gate with a doc-only PR skip optimization: `pull_request` events touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore` skip Chromium installation and Playwright execution, while `push` to `main` and all other changes run the full E2E suite) on Node 22; `.github/workflows/codeql.yml` runs CodeQL SAST analysis (`javascript-typescript`, `build-mode: none`) on `push` and `pull_request` to `main` plus a weekly Monday `03:00 UTC` schedule.
 
 ---
 

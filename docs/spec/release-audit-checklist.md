@@ -50,12 +50,12 @@ Run cross-model or independent Checker subagents against this checklist **before
 - [ ] **Workflow Hardening**: Confirm `.github/workflows/ci.yml` enforces least-privilege `permissions: { contents: read }`, `concurrency` cancellation, explicit `timeout-minutes` on every job, and zero `continue-on-error: true`.
 - [ ] **CodeQL SAST Gate**: Confirm `.github/workflows/codeql.yml` runs CodeQL SAST for `javascript-typescript` (`build-mode: none`) with least-privilege `permissions` (`actions: read`, `contents: read`, `security-events: write`), `concurrency` cancellation, `timeout-minutes: 15`, and zero `continue-on-error: true`.
 - [ ] **Playwright Browser E2E Gate**: Confirm `e2e-playwright` in `.github/workflows/ci.yml` enforces `needs: [lint-and-typecheck, build-verification]`, `timeout-minutes: 10`, zero `continue-on-error: true`, and the doc-only PR skip optimization (`pull_request` touching only `docs/`, `README.md`, `LICENSE`, `.gitignore` skips Chromium install and Playwright execution; `push` to `main` and all other changes run full E2E).
+- [ ] **Dependency Security Audit Gate**: Confirm `security-audit` in `.github/workflows/ci.yml` enforces `timeout-minutes: 10`, zero `continue-on-error: true`, and blocking `npm audit --audit-level=high` checks across root, `server/`, and `client/`.
 - [ ] **Coverage Gates & Engines**: Verify Vitest coverage thresholds and consistent `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json` files.
 - [ ] **Lockfiles & No Duplicate Specs**: Confirm `package-lock.json` files are up to date and no duplicate test suites (e.g., root `tests/e2e/`) or redundant manifests (`manifest.json`) exist.
 - [ ] **Atomic Commits & Zero-File-Touch Governance**: Verify all PR commits are atomic Conventional Commits (`feat(...)`, `docs(...)`, `chore(...)`, etc.) and that the Master Orchestrator maintained Zero-File-Touch boundaries (delegating code/doc edits to PoLP-scoped subagents).
 
 #### Planned Follow-Up & Pre-Production Roadmap Items (Not Yet Active in v1.0)
-- **Planned Follow-Up — Blocking `npm audit --audit-level=high` CI Gate**: Not yet active in `.github/workflows/ci.yml`; deferred pending a dedicated dependency-upgrade PR (`cross-spawn`, `ws`, `websocket-driver`, `zod` v4, `vitest` v5).
 - **Planned FinOps & Cost-Control Safeguards (Pre-Production / v2.0 Roadmap)**:
   - Explicit `maxOutputTokens` cap on `GeminiOrchestrator` `generateContent` configuration (not yet implemented in v1.0).
   - Single-project `Firebase Hosting` + `Firestore` + lightweight `Cloud Run` API service (`min-instances: 0`, `max-instances: 1` or `2` for single-user workloads).
