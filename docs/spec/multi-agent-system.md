@@ -216,8 +216,9 @@ Execution begins only after the Supervisor responds with explicit confirmation (
 
 ### 7.2 Strict Branch Protection & Merge Authority
 * **Branch Policy:** The `main` branch is protected and immutable to agent automation. All agentic development occurs on explicit task branches (e.g., `docs/spec-initial-architecture`).
+* **`--no-track` When Branching from `origin/main`:** Whenever creating a task branch from remote `origin/main`, agents must pass `--no-track` (`git checkout -b <branch-name> --no-track origin/main`) or immediately run `git branch --unset-upstream`, so a plain `git push` never targets `origin/main`.
 * **Zero Autonomous Merges:** No agent has permissions to execute `git merge main`, `git checkout main`, or push to `main`.
-* **Human Handover & Mandatory PR Summary:** When a feature branch passes all Auditor and Critic checks, the Master Orchestrator pushes the branch and outputs a structured **English Pull Request summary in Markdown** to the Supervisor. The Supervisor alone reviews, approves, and merges the PR on GitHub.
+* **Human Handover & Mandatory PR Summary:** When a feature branch passes all Auditor and Critic checks, the Master Orchestrator pushes the branch and outputs a structured **English Pull Request summary in Markdown** to the Supervisor. The PR summary's **Next action** section must state the explicit push command `git push -u origin <branch-name>`. The Supervisor alone reviews, approves, and merges the PR on GitHub.
 
 ### 7.3 8-Pillar Engineering Craftsmanship & Code Hygiene Gate (Mandatory QA Sign-Off Matrix)
 
