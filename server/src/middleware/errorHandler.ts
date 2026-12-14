@@ -92,8 +92,8 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
   // 1. Zod schema validation errors -> 400 Bad Request with field issues
   if (err instanceof ZodError) {
     logSafeRequestError(err, 400, req.method, req.path);
-    const issues: StructuredIssue[] = err.errors.map((e) => ({
-      path: e.path.join('.'),
+    const issues: StructuredIssue[] = err.issues.map((e) => ({
+      path: e.path.map(String).join('.'),
       message: e.message,
       code: e.code,
     }));

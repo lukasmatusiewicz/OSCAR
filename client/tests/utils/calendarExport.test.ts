@@ -250,7 +250,9 @@ describe('calendarExport utility suite', () => {
 
       // Description escaping and subtask checklist
       expect(ics).toContain('DESCRIPTION:');
-      expect(ics).toContain('Executive sync on ISO compliance and security controls\\nAdditional agenda items.');
+      expect(ics).toContain(
+        'Executive sync on ISO compliance and security controls\\nAdditional agenda items.',
+      );
       expect(ics).toContain('Checklist:');
       expect(ics).toContain('- [ ] Prepare access control logs\\, certificates\\; verify');
       expect(ics).toContain('- [x] Sign off NDA\\\\Audit document');
@@ -274,16 +276,18 @@ describe('calendarExport utility suite', () => {
   describe('downloadICalendarFile', () => {
     let originalCreateObjectURL: typeof window.URL.createObjectURL;
     let originalRevokeObjectURL: typeof window.URL.revokeObjectURL;
-    let createObjectURLMock: ReturnType<typeof vi.fn>;
-    let revokeObjectURLMock: ReturnType<typeof vi.fn>;
+    let createObjectURLMock: ReturnType<typeof vi.fn<(obj: Blob | MediaSource) => string>>;
+    let revokeObjectURLMock: ReturnType<typeof vi.fn<(url: string) => void>>;
     let clickSpy: ReturnType<typeof vi.spyOn>;
 
     beforeEach(() => {
       originalCreateObjectURL = window.URL.createObjectURL;
       originalRevokeObjectURL = window.URL.revokeObjectURL;
 
-      createObjectURLMock = vi.fn().mockReturnValue('blob:http://localhost:3000/mock-uuid');
-      revokeObjectURLMock = vi.fn();
+      createObjectURLMock = vi
+        .fn<(obj: Blob | MediaSource) => string>()
+        .mockReturnValue('blob:http://localhost:3000/mock-uuid');
+      revokeObjectURLMock = vi.fn<(url: string) => void>();
 
       window.URL.createObjectURL = createObjectURLMock;
       window.URL.revokeObjectURL = revokeObjectURLMock;

@@ -136,5 +136,22 @@ describe('requestKey security helper', () => {
     expect(() => parseMasterKey(undefined)).toThrow(InvalidKeyError);
     expect(() => parseMasterKey('')).toThrow(InvalidKeyError);
     expect(() => parseMasterKey('not-valid-key')).toThrow(InvalidKeyError);
+    expect(() => parseMasterKey(Buffer.alloc(16).toString('base64'))).toThrow(InvalidKeyError);
+  });
+
+  it('throws InvalidKeyError when header key is an array or valid base64 with wrong byte length', () => {
+    const arrayHeaderReq = {
+      headers: {
+        [HEADER_ENCRYPTION_KEY]: ['key1', 'key2'],
+      },
+    } as unknown as Request;
+    expect(() => getEncryptionKeyFromRequest(arrayHeaderReq)).toThrow(InvalidKeyError);
+
+    const shortBytesReq = {
+      headers: {
+        [HEADER_ENCRYPTION_KEY]: Buffer.alloc(16).toString('base64'),
+      },
+    } as unknown as Request;
+    expect(() => getEncryptionKeyFromRequest(shortBytesReq)).toThrow(InvalidKeyError);
   });
 });

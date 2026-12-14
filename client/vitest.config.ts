@@ -6,8 +6,8 @@ export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@oscar/shared': path.resolve(__dirname, '../shared/src'),
-      zod: path.resolve(__dirname, './node_modules/zod'),
+      '@oscar/shared': path.resolve(import.meta.dirname, '../shared/src'),
+      zod: path.resolve(import.meta.dirname, './node_modules/zod'),
     },
   },
   test: {
@@ -18,17 +18,13 @@ export default defineConfig({
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
       include: ['src/**/*.{ts,tsx}'],
-      exclude: [
-        'src/main.tsx',
-        'src/vite-env.d.ts',
-        'src/types/**'
-      ],
+      exclude: ['src/main.tsx', 'src/vite-env.d.ts', 'src/types/**'],
       thresholds: {
         lines: 90,
         functions: 90,
         branches: 90,
-        statements: 90
-      }
-    }
-  }
+        statements: 90,
+      },
+    },
+  },
 });

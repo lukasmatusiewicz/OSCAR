@@ -213,4 +213,19 @@ describe('errorHandler Middleware', () => {
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('user@secret.com');
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('Sensitive PII');
   });
+
+  it('handles non-object errors, statusCode property, and empty error code cleanly', () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const req = createMockReq('POST', '/api/memos');
+    const next = vi.fn() as NextFunction;
+
+    const mockPrimitive = createMockRes();
+    errorHandler('string failure', req, mockPrimitive.res, next);
+    expect(mockPrimitive.statusCode).toBe(500);
+
+    const mockStatusCode = createMockRes();
+    errorHandler({ statusCode: 413, code: '' }, req, mockStatusCode.res, next);
+    expect(mockStatusCode.statusCode).toBe(413);
+    expect(errorSpy).toHaveBeenCalledTimes(2);
+  });
 });
