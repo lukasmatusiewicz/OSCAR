@@ -33,10 +33,7 @@ describe('Reactive State Hooks', () => {
       expect(result.current.sessionRiskLevel).toBe('NONE');
 
       act(() => {
-        result.current.recordMaskedTokens([
-          { type: 'EMAIL' },
-          { type: 'PHONE' }
-        ]);
+        result.current.recordMaskedTokens([{ type: 'EMAIL' }, { type: 'PHONE' }]);
       });
 
       expect(result.current.totalTokensMasked).toBe(2);
@@ -70,14 +67,25 @@ describe('Reactive State Hooks', () => {
       const { result } = renderHook(() => usePrivacyShield());
 
       act(() => {
-        result.current.recordMaskedTokens([
-          { type: 'IBAN' },
-          { type: 'AMOUNT_MONEY' }
-        ]);
+        result.current.recordMaskedTokens([{ type: 'IBAN' }, { type: 'AMOUNT_MONEY' }]);
       });
 
       expect(result.current.sessionRiskLevel).toBe('MEDIUM');
       expect(result.current.totalTokensMasked).toBe(2);
+    });
+
+    it('tracks CUSTOMER_ID in tokensByType and escalates single CUSTOMER_ID to MEDIUM risk', () => {
+      const { result } = renderHook(() => usePrivacyShield());
+
+      expect(result.current.tokensByType.CUSTOMER_ID).toBe(0);
+
+      act(() => {
+        result.current.recordMaskedTokens([{ type: 'CUSTOMER_ID' }]);
+      });
+
+      expect(result.current.tokensByType.CUSTOMER_ID).toBe(1);
+      expect(result.current.totalTokensMasked).toBe(1);
+      expect(result.current.sessionRiskLevel).toBe('MEDIUM');
     });
   });
 
@@ -93,7 +101,7 @@ describe('Reactive State Hooks', () => {
           ciphertext: 'AAAA',
           iv: 'AAAAAAAAAAAAAAAA',
           authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
-          keyId: 'v1'
+          keyId: 'v1',
         },
         category: 'WORK',
         priority: 'MEDIUM',
@@ -103,19 +111,21 @@ describe('Reactive State Hooks', () => {
         provenance: 'GEMINI_FLASH',
         modelVersion: 'gemini-2.5',
         createdAt: '2026-11-08T00:00:00.000Z',
-        updatedAt: '2026-11-08T00:00:00.000Z'
+        updatedAt: '2026-11-08T00:00:00.000Z',
       };
 
       act(() => {
         result.current.addTask(sampleTask, {
           title: 'Decrypted Title',
           summary: 'Decrypted Summary',
-          subtasks: [{ title: 'Subtask 1', completed: false }]
+          subtasks: [{ title: 'Subtask 1', completed: false }],
         });
       });
 
       expect(result.current.tasks.length).toBe(1);
-      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].title).toBe('Decrypted Title');
+      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].title).toBe(
+        'Decrypted Title',
+      );
       expect(result.current.draftsCount).toBe(1);
 
       act(() => {
@@ -136,19 +146,21 @@ describe('Reactive State Hooks', () => {
         result.current.updateTaskStatus('non_existent_task', 'COMPLETED');
         result.current.updateTaskPriority('non_existent_task', 'URGENT');
       });
-      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].subtasks[0].completed).toBe(true);
+      expect(
+        result.current.decryptedPayloads['task_001_mock_id_1234567'].subtasks[0].completed,
+      ).toBe(true);
 
       // Add task with encrypted payload directly and auto-decrypt
       const autoEncrypted = await ClientCryptoService.encrypt({
         title: 'Auto Decrypted Task',
         summary: 'Decrypted automatically on arrival',
-        subtasks: [{ title: 'Verify auto decryption', completed: false }]
+        subtasks: [{ title: 'Verify auto decryption', completed: false }],
       });
 
       const autoTask: TaskEntity = {
         ...sampleTask,
         id: 'task_002_auto_decrypt',
-        encryptedPayload: autoEncrypted
+        encryptedPayload: autoEncrypted,
       };
 
       await act(async () => {
@@ -169,12 +181,16 @@ describe('Reactive State Hooks', () => {
           scheduledTime: '2026-11-20',
         });
       });
-      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].title).toBe('Modified Title');
-      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].location).toBe('Office 301');
-      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].contactPerson).toBe('Jane Doe');
-      const updatedTask1 = result.current.tasks.find(
-        (t) => t.id === 'task_001_mock_id_1234567',
+      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].title).toBe(
+        'Modified Title',
       );
+      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].location).toBe(
+        'Office 301',
+      );
+      expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].contactPerson).toBe(
+        'Jane Doe',
+      );
+      const updatedTask1 = result.current.tasks.find((t) => t.id === 'task_001_mock_id_1234567');
       expect(updatedTask1).not.toHaveProperty('location');
       expect(updatedTask1).not.toHaveProperty('contactPerson');
 
@@ -202,8 +218,8 @@ describe('Reactive State Hooks', () => {
         useMemos({
           onTaskCreated: (task) => {
             createdTask = task;
-          }
-        })
+          },
+        }),
       );
 
       const rawMemo = 'Send payment to client@partner.com before tomorrow morning';
@@ -213,8 +229,8 @@ describe('Reactive State Hooks', () => {
           type: 'EMAIL' as const,
           originalValue: 'client@partner.com',
           startIndex: 16,
-          endIndex: 34
-        }
+          endIndex: 34,
+        },
       ];
 
       let memoEntity;
@@ -254,7 +270,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecryptedPayload = decrypted;
           },
-        })
+        }),
       );
 
       const rawMemo =
@@ -271,7 +287,7 @@ describe('Reactive State Hooks', () => {
         expect.any(String),
         '[useMemos]',
         'Gateway submission error:',
-        expect.anything()
+        expect.anything(),
       );
 
       consoleErrorSpy.mockRestore();
@@ -286,7 +302,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecryptedPayload = decrypted;
           },
-        })
+        }),
       );
 
       const rawMemo =
@@ -335,7 +351,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecryptedPayload = decrypted;
           },
-        })
+        }),
       );
 
       // 1. "Spotkanie z Marcinem Jutro o 12"
@@ -381,7 +397,7 @@ describe('Reactive State Hooks', () => {
             createdTask = task;
             createdDecrypted = decrypted;
           },
-        })
+        }),
       );
 
       const rawMemo =
@@ -445,7 +461,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecrypted = decrypted;
           },
-        })
+        }),
       );
 
       const rawMemo = 'Call Mr. Smith in Paris about 500 EUR today at 10:00. note: follow up';
@@ -475,7 +491,7 @@ describe('Reactive State Hooks', () => {
           onTokensDetected: (tokens) => {
             detectedTokensCount = tokens.length;
           },
-        })
+        }),
       );
 
       const encPayload = await ClientCryptoService.encrypt({
@@ -543,7 +559,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecrypted = decrypted;
           },
-        })
+        }),
       );
 
       // Card markers for contact, location, amount, time, and street regex
@@ -570,7 +586,7 @@ describe('Reactive State Hooks', () => {
           onTaskCreated: (_task, decrypted) => {
             createdDecrypted = decrypted;
           },
-        })
+        }),
       );
 
       // 1. Short title fallback (< 3 chars)
@@ -614,7 +630,9 @@ describe('Reactive State Hooks', () => {
 
     it('handles submission errors and sets error state in useMemos', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      const encryptSpy = vi.spyOn(ClientCryptoService, 'encrypt').mockRejectedValueOnce(new Error('Fatal crypto failure'));
+      const encryptSpy = vi
+        .spyOn(ClientCryptoService, 'encrypt')
+        .mockRejectedValueOnce(new Error('Fatal crypto failure'));
 
       const { result } = renderHook(() => useMemos());
 
@@ -666,7 +684,9 @@ describe('Reactive State Hooks', () => {
 
       await waitFor(() => {
         expect(result.current.decryptedPayloads['task_auto_dec_123']).toBeDefined();
-        expect(result.current.decryptedPayloads['task_auto_dec_123']?.title).toBe('Auto Decrypted Task');
+        expect(result.current.decryptedPayloads['task_auto_dec_123']?.title).toBe(
+          'Auto Decrypted Task',
+        );
       });
     });
 
@@ -697,7 +717,11 @@ describe('Reactive State Hooks', () => {
       };
 
       act(() => {
-        result.current.addTask(task, { title: 'Task To Delete', summary: 'To be removed', subtasks: [] });
+        result.current.addTask(task, {
+          title: 'Task To Delete',
+          summary: 'To be removed',
+          subtasks: [],
+        });
       });
 
       expect(result.current.tasks.some((t) => t.id === 'task_delete_target_123')).toBe(true);

@@ -4,7 +4,7 @@ import {
   GenAiClientLike,
   sanitizeForPrompt,
   GEMINI_TASK_SCHEMA,
-  SYSTEM_INSTRUCTION
+  SYSTEM_INSTRUCTION,
 } from '../../src/agent/GeminiOrchestrator.js';
 import { RateLimiter } from '../../src/gateway/RateLimiter.js';
 import { ExtractedTaskSchema } from '@oscar/shared';
@@ -38,22 +38,22 @@ describe('GeminiOrchestrator', () => {
     tags: ['budget', 'finance'],
     subtasks: [
       { title: 'Send invoice preview to [EMAIL_1]', completed: false },
-      { title: 'Confirm wire transfer to [IBAN_1]', completed: false }
-    ]
+      { title: 'Confirm wire transfer to [IBAN_1]', completed: false },
+    ],
   };
 
   beforeEach(() => {
     mockGenerateContent = vi.fn();
     mockGenAiClient = {
       models: {
-        generateContent: mockGenerateContent
-      }
+        generateContent: mockGenerateContent,
+      },
     };
     rateLimiter = new RateLimiter({
       rpm: 12,
       capacity: 12,
       baseDelayMs: 10,
-      jitter: 0
+      jitter: 0,
     });
   });
 
@@ -85,26 +85,33 @@ describe('GeminiOrchestrator', () => {
         'FINANCE',
         'PERSONAL',
         'HEALTH',
-        'OTHER'
+        'OTHER',
       ]);
       expect(GEMINI_TASK_SCHEMA.properties.priority.enum).toEqual([
         'LOW',
         'MEDIUM',
         'HIGH',
-        'URGENT'
+        'URGENT',
       ]);
 
       // Smart metadata schema verification conforming to contracts.md Section 4.2
       expect(GEMINI_TASK_SCHEMA.properties.location).toEqual({ type: 'STRING', nullable: true });
-      expect(GEMINI_TASK_SCHEMA.properties.contactPerson).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.contactPerson).toEqual({
+        type: 'STRING',
+        nullable: true,
+      });
       expect(GEMINI_TASK_SCHEMA.properties.amount).toEqual({ type: 'STRING', nullable: true });
-      expect(GEMINI_TASK_SCHEMA.properties.scheduledTime).toEqual({ type: 'STRING', nullable: true });
+      expect(GEMINI_TASK_SCHEMA.properties.scheduledTime).toEqual({
+        type: 'STRING',
+        nullable: true,
+      });
     });
 
     it('should include explicit PII token preservation directives in SYSTEM_INSTRUCTION', () => {
       expect(SYSTEM_INSTRUCTION).toContain('preserve all synthetic PII tokens');
       expect(SYSTEM_INSTRUCTION).toContain('[NATIONAL_ID_1]');
       expect(SYSTEM_INSTRUCTION).toContain('[HEALTH_DATA_1]');
+      expect(SYSTEM_INSTRUCTION).toContain('[CUSTOMER_ID_1]');
       expect(SYSTEM_INSTRUCTION).toContain('<user_memo>');
     });
   });
@@ -112,12 +119,12 @@ describe('GeminiOrchestrator', () => {
   describe('Inference & Provenance Tagging', () => {
     it('should successfully orchestrate via Gemini 2.5 Flash and tag provenance as GEMINI_FLASH', async () => {
       mockGenerateContent.mockResolvedValueOnce({
-        text: JSON.stringify(validGeminiTask)
+        text: JSON.stringify(validGeminiTask),
       });
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter
+        rateLimiter,
       });
 
       const memo = 'Meeting with [PERSON_1] regarding budget [AMOUNT_MONEY_1]';
@@ -146,10 +153,11 @@ describe('GeminiOrchestrator', () => {
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter: new RateLimiter({ maxRetries: 0 })
+        rateLimiter: new RateLimiter({ maxRetries: 0 }),
       });
 
-      const memo = 'Urgent emergency bug fix for Jira project\n- Patch security vulnerability\n- Deploy fix';
+      const memo =
+        'Urgent emergency bug fix for Jira project\n- Patch security vulnerability\n- Deploy fix';
       const result = await orchestrator.extractTask(memo);
 
       expect(result.provenance).toBe('DETERMINISTIC_FALLBACK');
@@ -174,7 +182,7 @@ describe('GeminiOrchestrator', () => {
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter: new RateLimiter({ timeoutMs: 30, maxRetries: 0 })
+        rateLimiter: new RateLimiter({ timeoutMs: 30, maxRetries: 0 }),
       });
 
       const memo = 'Task during timeout';
@@ -187,12 +195,12 @@ describe('GeminiOrchestrator', () => {
 
     it('should fall back to DeterministicFallbackExtractor when Gemini returns invalid JSON or schema violation', async () => {
       mockGenerateContent.mockResolvedValueOnce({
-        text: '{"title": "Missing required fields"}'
+        text: '{"title": "Missing required fields"}',
       });
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter
+        rateLimiter,
       });
 
       const memo = 'Review finances and transfer salary';
@@ -206,12 +214,12 @@ describe('GeminiOrchestrator', () => {
 
     it('should fall back to DeterministicFallbackExtractor when Gemini returns empty text payload', async () => {
       mockGenerateContent.mockResolvedValueOnce({
-        text: ''
+        text: '',
       });
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter
+        rateLimiter,
       });
 
       const memo = 'Schedule team sprint meeting';
@@ -224,12 +232,12 @@ describe('GeminiOrchestrator', () => {
 
     it('should accept and forward custom AbortSignal to rateLimiter and SDK', async () => {
       mockGenerateContent.mockResolvedValueOnce({
-        text: JSON.stringify(validGeminiTask)
+        text: JSON.stringify(validGeminiTask),
       });
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter
+        rateLimiter,
       });
 
       const customController = new AbortController();
@@ -247,7 +255,7 @@ describe('GeminiOrchestrator', () => {
 
       const orchestrator = new GeminiOrchestrator({
         genAiClient: mockGenAiClient,
-        rateLimiter: new RateLimiter({ maxRetries: 0 })
+        rateLimiter: new RateLimiter({ maxRetries: 0 }),
       });
 
       const memo = 'Doctor appointment tomorrow';
@@ -261,7 +269,7 @@ describe('GeminiOrchestrator', () => {
 
     it('should instantiate GoogleGenAI with API key when genAiClient is not injected', () => {
       const orchestrator = new GeminiOrchestrator({
-        apiKey: 'test-api-key'
+        apiKey: 'test-api-key',
       });
       expect(orchestrator).toBeDefined();
     });
