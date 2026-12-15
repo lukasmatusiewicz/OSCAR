@@ -15,30 +15,32 @@ The Privacy Guard is a **deterministic algorithmic + regex NER engine** with mul
 flowchart TD
     Input["Confidential Text Input"] --> Split{"Deterministic 3-Tier Detection Pipeline"}
     
-    subgraph Tier1["Tier 1: High-Entropy Deterministic & Checksum Regexes"]
-        TK["SECRET_KEY (Weight: 60)<br/>API Keys, JWTs, Bearer, Cloud PATs"]
-        TI["IBAN (Weight: 50)<br/>SEPA Bank Accounts (24-34 chars, Mod-97)"]
-        TN["NATIONAL_ID (Weight: 45)<br/>PESEL (Checksum), Steuer-ID, US SSN"]
-        TH["HEALTH_DATA (Weight: 40)<br/>German KVNR ([A-Z]\\d{9}), GDPR Art. 9"]
-        TE["EMAIL (Weight: 35)<br/>RFC 5322 Standard Mailboxes"]
-        TP["PHONE (Weight: 30)<br/>E.164 & National Phone Numbers"]
+    subgraph Tier1["Tier 1: High-Entropy, Checksum & Structured Patterns"]
+        TK["SECRET_KEY (Rank: 1)<br/>API Keys, JWTs, Bearer, Cloud PATs"]
+        TI["IBAN (Rank: 2)<br/>SEPA Bank Accounts (24-34 chars, Mod-97)"]
+        TN["NATIONAL_ID (Rank: 3)<br/>PESEL (Checksum), Steuer-ID, US SSN"]
+        TH["HEALTH_DATA (Rank: 4)<br/>KVNR, ICD-10, Clinical Morphology, Labs & Rx"]
+        TCID["CUSTOMER_ID (Rank: 5)<br/>Customer, Contract, Case & Account IDs"]
+        TE["EMAIL (Rank: 6)<br/>RFC 5322 Standard Mailboxes"]
+        TP["PHONE (Rank: 7)<br/>E.164 & National Phone Numbers"]
     end
 
     subgraph Tier2["Tier 2: Deterministic Linguistic & Morphological NER (PL/DE/EN)"]
-        TR["PERSON (Weight: 20)<br/>Multilingual Names (Morphological Lemmatization across EN, PL, DE, FR)"]
-        TA["ADDRESS (Weight: 15)<br/>Street Prefixes (ul., al., pl., rue, St., Straße) & International Cities"]
+        TM["AMOUNT_MONEY (Rank: 8)<br/>Currencies & Multipliers (50k zł, 1.5 mln EUR)"]
+        TR["PERSON (Rank: 9)<br/>Multilingual Names (Morphological Lemmatization across EN, PL, DE, FR)"]
+        TA["ADDRESS (Rank: 10)<br/>Street Prefixes (ul., al., pl., rue, St., Straße) & International Cities"]
         Ext["Optional Tier-2 ML Extension Point (maskAsync)<br/>(Currently unused in production routes; falls back to deterministic engine)"]
     end
 
     subgraph Tier3["Tier 3: Context-Aware Generic Matcher"]
-        TC["Contextual Card & Policy Scanner<br/>(6-16 alphanumeric chars near trigger words: karta, numer, polisa, ubezpieczenie, versichert, card, policy)"]
+        TC["Contextual Card, Policy & Customer Scanner<br/>(6-16 alphanumeric chars near triggers -> HEALTH_DATA [4], NATIONAL_ID [3], or CUSTOMER_ID [5])"]
     end
 
     Split --> Tier1
     Split --> Tier2
     Split --> Tier3
     
-    Tier1 --> Overlap["Priority Overlap Resolver<br/>(Descending Weight: 60 > 50 > 45 > 40 > 35 > 30 > 25 > 20 > 15)"]
+    Tier1 --> Overlap["Priority Overlap Resolver<br/>(Ascending Rank: 1 < 2 < 3 < 4 < 5 < 6 < 7 < 8 < 9 < 10)"]
     Tier2 --> Overlap
     Tier3 --> Overlap
     Overlap --> Dedupe["Cross-Entity Deduplication Map"]
@@ -48,10 +50,10 @@ flowchart TD
 
 ### 2.1 Architectural Tiers
 
-#### Tier 1: High-Entropy Deterministic & Checksum Patterns
-Before any Tier 1–3 pattern runs, `normalizeForMatching(text)` applies Unicode `NFKC` normalization, strips invisible formatting characters (`\p{Cf}`, e.g. zero-width joiners/spaces), and folds Unicode decimal digits (`\p{Nd}`) to ASCII `0–9` while maintaining exact offset alignment for Right-to-Left substitution.
+#### Tier 1: High-Entropy, Checksum & Structured Patterns
+Before any Tier 1–3 pattern runs, `normalizeForMatching(text)` applies Unicode `NFKC` normalization, strips invisible formatting characters (`\p{Cf}`, e.g. zero-width joiners/spaces), and folds Unicode decimal digits (`\p{Nd}`) to ASCII `0–9` while maintaining exact offset alignment for Right-to-Left substitution. All ECMAScript regular expressions execute in linear time (`< 5ms`, zero nested quantifiers / zero ReDoS) with explicit `gu` or `giu` flags (never inline `(?i)`).
 
-Tier 1 matches structured credentials and government-issued or banking identifiers where pattern entropy is high and false-positive rates are eliminated through algorithmic checksum verification:
+Tier 1 matches structured credentials, government-issued/banking identifiers, and clinical/customer identifiers:
 - **Secret & API Keys (`SECRET_KEY`, Priority Rank: 1):** Identifies AWS access keys (`AKIA`/`ASIA`), Slack tokens (`xox[baprs]-`), JWTs (`eyJ...`), OAuth Bearer tokens, GitHub personal access tokens (`ghp_`/`github_pat_`), Google API keys (`AIza...`), OpenAI/Anthropic keys (`sk-...`), and structured `key=value` / `secret: value` credential assignments.
 - **Bank Account Numbers (`IBAN`, Priority Rank: 2):** Detects alphanumeric ISO 13616 International Bank Account Numbers across SEPA and international jurisdictions (e.g., `DE`, `PL`, `FR`, `GB`, `CH`, `NL`), verifying structure and optional grouping spaces with alphanumeric MOD-97 checksum validation.
 - **National Identification Numbers (`NATIONAL_ID`, Priority Rank: 3):**
@@ -60,57 +62,70 @@ Tier 1 matches structured credentials and government-issued or banking identifie
     using weight matrix $w = [1, 3, 7, 9, 1, 3, 7, 9, 1, 3]$. Strings passing formatting but failing the checksum are discarded to prevent false positives.
   - *German Steuer-ID / IdNr (11 digits):* Matches 11-digit fiscal identifiers with structural validation ensuring digit non-random distribution (one digit repeated 2 or 3 times, remainder unique).
   - *US Social Security Numbers (SSN):* Matches standard `\b\d{3}-\d{2}-\d{4}\b` with non-zero group/serial validations.
-- **Health Identifiers (`HEALTH_DATA`, Priority Rank: 4):**
-  - *German Krankenversichertennummer (KVNR):* Matches 10-character health card identifiers `\b[A-Z]\d{9}\b` (1 uppercase letter followed by 9 digits).
-  - Governed under **GDPR Article 9 ("Processing of special categories of personal data")**: zero transmission to third-party LLMs.
-- **Email Addresses (`EMAIL`, Priority Rank: 5):** Comprehensive RFC 5322 standard matching for personal and enterprise mailboxes.
-- **Phone Numbers (`PHONE`, Priority Rank: 6):** International E.164 formats (`+49...`, `0048...`) and national telephone variants with area code parentheses, hyphens, and whitespace separators.
+- **Health Identifiers & Prefix-Free Clinical Data (`HEALTH_DATA`, Priority Rank: 4):**
+  Governed under **GDPR Article 9 ("Processing of special categories of personal data")**: zero transmission to third-party LLMs. Detection operates **without requiring trigger prefixes (`diagnoza:` / `diagnosis:`)** across five complementary sub-detectors:
+  1. *German Krankenversichertennummer (KVNR):* Pattern match `\b[A-Z]\d{9}\b` (1 uppercase letter followed by 9 digits; pattern match only, no checksum validation claimed).
+  2. *Validated `ICD-10` Diagnosis Codes:* Matches decimal diagnosis codes (`\b[A-TV-Z]\d{2}\.\d{1,2}[A-Z]?\b`, e.g., `E11.9`, `I10.0`, `C50.9`) standalone, and 3-character codes (`\b[A-TV-Z]\d{2}\b`) only when anchored in a clinical/ICD context (e.g., `ICD-10`, `diagnosis`, `diagnoza`, `rozpoznanie`, `Befund`, `Diagnose`). Rejects non-medical codes such as `Room B12`, `Autobahn A10`, `DIN A4`, and `v10.2`.
+  3. *Multilingual (PL/DE/EN) Medical Morphology & Root Families (Prefix-Free):*
+     - **Clinical specialties & practitioners:** Stem/suffix families including `-olog*`, `-iatr*`, `-path*`, `-chirurg*`, `-therapeut*`, `-oncolog*`, etc. across inflected PL/DE/EN forms (e.g., `onkolog*`, `kardiolog*`, `pediatr*`, `neurolog*`, `dermatolog*`, `psychiatr*`, `radiolog*`, `ginekolog*`, `urolog*`, `endokrynolog*`, `oncologist`, `cardiologist`, `pediatrician`, `Kardiologe`, `Onkologin`, `Neurologe`).
+     - **Diagnostics, imaging & procedures:** Clinical modalities and procedure stems (`USG`, `RTG`, `EKG`, `EEG`, `EMG`, `MRI`, `CT`, `PET`, `biops*`, `endoskop*`, `kolonoskop*`, `mammograf*`, `tomograf*`, `radioterap*`, `chemioterap*`, `hospitaliz*`, and `operac*` when in medical context).
+     - **Clinical pathologies & conditions:** Broad PL/DE/EN pathology stems and terms (`cukrzyc*`, `nadciśnien*`, `nowotw*`, `zapalen*`, `depresj*`, `zawał*`, `udar*`, `astm*`, `alergi*`, `anemi*`, `Hashimoto`, `endometrioz*`, `osteoporoz*`, `schizofreni*`, `migren*`, `arthritis`, `pneumonia`, `diabetes`, `hypertension`, `carcinoma`, `leukemia`, `Entzündung`, `Krebs`, `Diabetes`, `Bluthochdruck`, `Lungenentzündung`).
+  4. *Quantitative Lab/Biomarker & Vital-Sign Patterns:* Biomarker tokens (`HbA1c`, `TSH`, `CRP`, `PSA`, `INR`, `eGFR`, `LDL`, `HDL`) paired with measurements or clinical units (`mg/dL`, `mmol/L`, `mIU/L`, `U/L`), and blood-pressure readings (`BP`, `RR`, `ciśnienie`, `Blutdruck` with `\d{2,3}/\d{2,3}(?:\s*mmHg)?`).
+  5. *Clinical Pharmacology Dosage Patterns:* `<medication> <dose> (?:mg|mcg|µg|IU|ml)` guarded against food, culinary, and household nouns (`sugar`, `salt`, `caffeine`, `protein`, `water`, `milk`, `cukier`, `sól`, `kofeina`, `woda`, `mleko`, `Zucker`, `Salz`, `Koffein`, `Wasser`, `Milch`).
+  6. *False-Positive Guardrails on Non-Medical Idioms:* Explicitly rejects everyday idioms and homographs in non-medical contexts, including `Cancer zodiac sign`, `znak zodiaku rak`, `zupa z raków`, `economic depression`, `depresja gospodarcza`, `zawał pracy`, `computer virus`, `software bug`, `operacja bankowa`, `healthy margin`, and `zdrowy rozsądek`.
+- **Customer, Contract, Case & Account Identifiers (`CUSTOMER_ID`, Priority Rank: 5):**
+  - *Label-Anchored Multilingual Identifiers:* Captures alphanumeric/digit IDs following customer, client, contract, policy, case, member, order, invoice, and account labels across DE/PL/EN: `Kundennummer`, `Kd-Nr.`, `KdNr`, `Nr klienta`, `Numer klienta`, `Vertragsnummer`, `Vertrags-Nr.`, `Numer umowy`, `Nr umowy`, `Policennummer`, `Policen-Nr.`, `Versicherungsscheinnummer`, `Aktenzeichen`, `Vorgangsnummer`, `Geschäftszeichen`, `Nr sprawy`, `Sygnatura akt`, `Mitgliedsnummer`, `Auftragsnummer`, `Rechnungsnummer`, `Customer ID`, `Customer No`, `Client ID`, `Contract Number`, `Case ID`, `Account Number`, `Member ID`, `Subscriber ID`.
+  - *Structured Prefixed Codes:* Captures structured codes prefixed with `KD-`, `CUST-`, `VN-`, `AZ-`, `CTR-`, `ACC-` followed by digits (e.g., `KD-482910`, `CUST-90312`, `VN-2026-4412`).
+  - *Exclusions & Priority Non-Shadowing:* Rejects ISO dates (`YYYY-MM-DD`), clock times (`HH:MM`), and currency amounts. At Rank `5`, `CUSTOMER_ID` NEVER shadows `SECRET_KEY` (`1`), `IBAN` (`2`), `NATIONAL_ID` (`3`), or `HEALTH_DATA` (`4`), and preserves Tier 3 health-insurance classification (`HEALTH_DATA`) for health-policy contexts.
+- **Email Addresses (`EMAIL`, Priority Rank: 6):** Comprehensive RFC 5322 standard matching for personal and enterprise mailboxes.
+- **Phone Numbers (`PHONE`, Priority Rank: 7):** International E.164 formats (`+49...`, `0048...`) and national telephone variants with area code parentheses, hyphens, and whitespace separators.
 
 #### Tier 2: Deterministic Linguistic & Morphological NER (with Optional `maskAsync` ML Extension Point)
 Tier 2 runs synchronously and deterministically in-memory within the Node.js process using **algorithmic + regex NER** and **multilingual (PL/DE/EN) morphological lemmatization** (`LinguisticNormalizer`), with **zero network calls**. An optional Tier-2 ML extension point (`maskAsync`) is exposed for future local NER model integration (currently unused in production routes):
-- **Multilingual Person Names (`PERSON`, Priority Weight: 20):**
+- **Colloquial Monetary Amounts (`AMOUNT_MONEY`, Priority Rank: 8):**
+  - *Multipliers & Magnitudes:* Captures shorthand numeric multipliers: `k`, `tys`, `tys.`, `mln`, `milionów`, `mld` (e.g., `50k`, `100 tys.`, `2.5 mln`, `10 milionów`).
+  - *Currencies & Symbols:* Covers international currency ISO codes and symbols: `EUR`, `PLN`, `USD`, `CHF`, `zł`, `€`, `$`, `£`.
+  - *Typo & Format Resilience:* Supports variations in whitespace, alternate thousand separators (dots, commas, non-breaking spaces), and flexible ordering (`50k zł`, `zł 50 000`, `1.5 mln EUR`, `100k USD`, `$450.00`).
+- **Multilingual Person Names (`PERSON`, Priority Rank: 9):**
   - *Grammatical Inflection & Declined Cases:* Recognizes both nominative and inflected/declined case forms in inflected languages (e.g., Polish genitive/accusative/instrumental: *Jana Kowalskiego*, *Annie Nowak*, *Piotrem Wiśniewskim*; German dative/genitive; French accented names).
   - *Contextual Action Anchors:* Identifies names following relational prepositions and action verbs across English (`with`, `meeting`, `call`, `for`, `from`, `by`, `to`, `contact`, `assigned to`), Polish (`z`, `ze`, `spotkanie z`, `dla`, `od`), German (`mit`, `treffen mit`, `für`, `von`), and French (`avec`, `réunion avec`, `pour`, `de`).
   - *Honorific Titles:* Captures honorific prefixes: `Mr.`, `Ms.`, `Mrs.`, `Dr.`, `Prof.`, `Herr`, `Frau`, `Pan`, `Pani`, `M.`, `Mme.`
   - *Unicode Letter Properties:* Uses ECMAScript `\p{Lu}\p{Ll}+` with the `u` flag to preserve diacritics, accents, and umlauts across all European alphabets.
-- **Address & Location Detection (`ADDRESS`, Priority Weight: 15):**
+- **Address & Location Detection (`ADDRESS`, Priority Rank: 10):**
   - *International Cities & Urban Centers:* Deterministic city lexicon covering major business capitals and regional hubs (e.g., `New York`, `Kassel`, `Berlin`, `Paris`, `Warsaw`, `London`, `Zurich`, `Tokyo`, `Frankfurt`, `Munich`, `Vienna`, `Geneva`, `Brussels`, `Amsterdam`, `Krakow`, `Wrocław`, `Poznań`, `Gdańsk`).
   - *Street & Thoroughfare Prefixes:* Multi-language thoroughfare indicators (PL: `ul.`, `al.`, `pl.`; FR: `rue`, `avenue`, `bd`; EN: `St.`, `Street`, `Ave`, `Blvd`; DE: `Straße`, `Strasse`, `Str.`, `Weg`, `Platz`, `Gasse`).
-- **Colloquial Monetary Amounts (`AMOUNT_MONEY`, Priority Weight: 25):**
-  - *Multipliers & Magnitudes:* Captures shorthand numeric multipliers: `k`, `tys`, `tys.`, `mln`, `milionów`, `mld` (e.g., `50k`, `100 tys.`, `2.5 mln`, `10 milionów`).
-  - *Currencies & Symbols:* Covers international currency ISO codes and symbols: `EUR`, `PLN`, `USD`, `CHF`, `zł`, `€`, `$`, `£`.
-  - *Typo & Format Resilience:* Supports variations in whitespace, alternate thousand separators (dots, commas, non-breaking spaces), and flexible ordering (`50k zł`, `zł 50 000`, `1.5 mln EUR`, `100k USD`, `$450.00`).
 - **Optional Tier-2 ML Extension Point (`maskAsync`):**
   - If an optional external/local ML NER provider is registered via `maskAsync` and fails to initialize, encounters a memory constraint, or exceeds its timeout budget, the system seamlessly falls back to the deterministic algorithmic + regex NER engine. Zero cleartext data is leaked.
 
 #### Tier 3: Context-Aware Generic Matcher
-Tier 3 serves as an adaptive safety net for unstandardized identifiers, policy numbers, and member IDs:
+Tier 3 serves as an adaptive safety net for unstandardized identifiers, policy numbers, customer/contract numbers, and member IDs:
 - **Proximity Window Evaluation:** Identifies 6–16 alphanumeric characters occurring within a window of $\pm 30$ characters of designated trigger keywords.
-- **Multilingual Trigger Lexicon:**
-  - Polish: *karta*, *numer*, *polisa*, *ubezpieczenie*, *dowód*, *recepta*
-  - German: *versichert*, *karte*, *nummer*, *polizze*, *versicherung*, *krankenkasse*, *ausweis*
-  - English: *card*, *policy*, *number*, *insurance*, *member*, *coverage*, *contract*, *id*
-- **Categorization:** Candidate strings in insurance or medical contexts are classified as `HEALTH_DATA` (Weight: 40); strings in citizen, identity, or account contexts are classified as `NATIONAL_ID` (Weight: 45).
+- **Multilingual Trigger Lexicon & Routing:**
+  - *Health & Insurance Triggers (`HEALTH_DATA`, Rank: 4):* Polish (*polisa*, *ubezpieczenie*, *recepta*, *pacjent*), German (*versicherung*, *polizze*, *krankenkasse*, *versichert*), English (*insurance*, *policy*, *health card*). Health-insurance contexts explicitly preserve `HEALTH_DATA` classification even when generic policy/card words appear nearby.
+  - *Citizen & Identity Card Triggers (`NATIONAL_ID`, Rank: 3):* Polish (*dowód*), German (*ausweis*), English (*passport*, *national id*).
+  - *Customer, Contract & Case Triggers (`CUSTOMER_ID`, Rank: 5):* Multilingual customer, client, contract, case, member, order, and account triggers (`kundennummer`, `kd-nr`, `vertragsnummer`, `aktenzeichen`, `nr klienta`, `numer umowy`, `nr sprawy`, `customer id`, `client id`, `contract`, `account`, `member id`, `case id`).
+  - *Generic Neutral Triggers (`karta`, `numer`, `karte`, `nummer`, `card`, `number`, `id`):* Routed to `HEALTH_DATA` (4) if accompanied by medical/health-insurance context, `CUSTOMER_ID` (5) if accompanied by customer/contract/account context, or `NATIONAL_ID` (3) for identity/citizen context.
 
-### 2.2 Priority Hierarchy & Ranking System (`CATEGORY_PRIORITY` 1..9 Ascending)
+### 2.2 Priority Hierarchy & Ranking System (`CATEGORY_PRIORITY` 1..10 Ascending)
 
-When candidate spans overlap, Privacy Guard resolves conflicts deterministically using the ascending priority rank (`1` = highest priority, `9` = lowest priority):
+When candidate spans overlap, Privacy Guard resolves conflicts deterministically using the ascending priority rank (`1` = highest priority, `10` = lowest priority):
 
-$$\text{Rank}(\text{SECRET\_KEY}: 1) < \text{Rank}(\text{IBAN}: 2) < \text{Rank}(\text{NATIONAL\_ID}: 3) < \text{Rank}(\text{HEALTH\_DATA}: 4) < \text{Rank}(\text{EMAIL}: 5) < \text{Rank}(\text{PHONE}: 6) < \text{Rank}(\text{AMOUNT\_MONEY}: 7) < \text{Rank}(\text{PERSON}: 8) < \text{Rank}(\text{ADDRESS}: 9)$$
+$$\text{Rank}(\text{SECRET\_KEY}: 1) < \text{Rank}(\text{IBAN}: 2) < \text{Rank}(\text{NATIONAL\_ID}: 3) < \text{Rank}(\text{HEALTH\_DATA}: 4) < \text{Rank}(\text{CUSTOMER\_ID}: 5) < \text{Rank}(\text{EMAIL}: 6) < \text{Rank}(\text{PHONE}: 7) < \text{Rank}(\text{AMOUNT\_MONEY}: 8) < \text{Rank}(\text{PERSON}: 9) < \text{Rank}(\text{ADDRESS}: 10)$$
 
-All regular expressions adhere strictly to ECMAScript standard syntax. Explicit flags (`giu` or `gu`) are compiled programmatically—inline `(?i)` flag syntax is strictly forbidden to prevent fatal `SyntaxError` exceptions at runtime.
+All regular expressions adhere strictly to ECMAScript standard syntax and execute in bounded linear time (`< 5ms`, zero nested quantifiers). Explicit flags (`giu` or `gu`) are compiled programmatically—inline `(?i)` flag syntax is strictly forbidden to prevent fatal `SyntaxError` exceptions at runtime.
 
 | Rank | PII Category | Token Identifier | RegExp / Detection Scope (ECMAScript Subset) | Flags | Example Matches |
 | :---: | :--- | :--- | :--- | :--- | :--- |
 | **1** | **SECRET_KEY** | `[SECRET_KEY_N]` | AWS (`AKIA`/`ASIA`), Slack (`xox[baprs]-`), JWT (`eyJ...`), Bearer, GitHub PAT (`ghp_`/`github_pat_`), Google (`AIza`), OpenAI/Anthropic (`sk-`), and `key=value` assignments | `giu` | `Bearer eyJhbGciOi...`, `api_key=demo_secret_1234567890` |
 | **2** | **IBAN** | `[IBAN_N]` | `\b[A-Z]{2}\d{2}(?:[ ]?[A-Z0-9]{4}){2,7}(?:[ ]?[A-Z0-9]{1,4})?\b` (alphanumeric MOD-97 check) | `giu` | `DE89 3704 0044 0532 0130 00`, `GB29 NWBK 6016 1331 9268 19` |
 | **3** | **NATIONAL_ID** | `[NATIONAL_ID_N]` | `\b\d{11}\b\|\b\d{3}-\d{2}-\d{4}\b` (with PESEL checksum / Steuer-ID / SSN validation) | `gu` | `90010112345` (valid PESEL), `03245678912` (Steuer-ID), `123-45-6789` (SSN) |
-| **4** | **HEALTH_DATA** | `[HEALTH_DATA_N]` | `\b[A-Z]\d{9}\b` (German KVNR) \| Context card ID proximity | `gu` | `A123456789` (German KVNR), `polisa 83726194` |
-| **5** | **EMAIL** | `[EMAIL_N]` | `\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b` | `giu` | `contact@example.com`, `user@domain.co.uk` |
-| **6** | **PHONE** | `[PHONE_N]` | `(?:(?:\+|00)\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{3,4}\b` | `gu` | `+49 170 1234567`, `(030) 9876-5432`, `+1-800-555-0199` |
-| **7** | **AMOUNT_MONEY** | `[AMOUNT_MONEY_N]` | `(?:\$\|€\|£\|\b(?:PLN\|EUR\|USD\|CHF\|zł))\s?\d+(?:[.,\s]\d+)*(?:\s?(?:k\|tys\.?\|mln\|milionów\|mld))?\|\b\d+(?:[.,\s]\d+)*(?:\s?(?:k\|tys\.?\|mln\|milionów\|mld))?\s?(?:€\|\$\|£\|\b(?:PLN\|EUR\|USD\|CHF\|zł)\b)` | `giu` | `15000 EUR`, `$450.00`, `50k zł`, `1.5 mln EUR`, `25 tys. PLN` |
-| **8** | **PERSON** | `[PERSON_N]` | `(?:\b(?:Herr\|Frau\|Mr\.\|Ms\.\|Mrs\.\|Dr\.\|Prof\.\|Pan\|Pani\|M\.\|Mme\.)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)\|(?:(?<=\b(?:with\|meeting\|call\|for\|from\|by\|to\|contact\|assigned to\|z\|ze\|spotkanie z\|dla\|od\|mit\|treffen mit\|für\|von\|avec\|pour\|de)\s+)\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)+)` | `gu` | `Mr. John Doe`, `meeting Alice Newman`, `call Jürgen Müller`, `z Janem Kowalskim`, `mit Hans Schmidt` |
-| **9** | **ADDRESS** | `[ADDRESS_N]` | `(?:\b(?:ul\.\|ulica\|al\.\|aleja\|pl\.\|plac\|rue\|avenue\|bd\|boulevard\|chemin\|St\.\|Street\|Ave\|Avenue\|Rd\|Road\|Blvd\|Straße\|Strasse\|Str\.\|Weg\|Platz\|Gasse)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}?\p{Ll}+)*(?:\s+\d+[a-zA-Z]?(?:[/-]\d+)?)?)\|\b(?:New York\|Kassel\|Berlin\|Paris\|Warsaw\|London\|Zurich\|Tokyo\|Frankfurt\|Munich\|Vienna\|Geneva\|Brussels\|Amsterdam\|Krakow\|Wrocław\|Poznań\|Gdańsk)\b` | `giu` | `ul. Marszałkowska 126`, `Friedrichstraße 43`, `rue de Rivoli 14`, `New York`, `Kassel`, `Berlin` |
+| **4** | **HEALTH_DATA** | `[HEALTH_DATA_N]` | `\b[A-Z]\d{9}\b` (KVNR pattern match) \| Validated `ICD-10` (`[A-TV-Z]\d{2}\.\d{1,2}[A-Z]?` or contextual `[A-TV-Z]\d{2}`) \| Prefix-free PL/DE/EN medical morphology (`-olog*`, `-iatr*`, diagnostics, pathologies) \| Lab biomarkers/vitals & guarded Rx dosages \| Tier 3 health-insurance proximity | `giu` / `gu` | `A123456789`, `E11.9`, `pediatra`, `USG`, `HbA1c 7.4%`, `RR 140/90 mmHg`, `Metformin 500 mg`, `polisa 83726194` |
+| **5** | **CUSTOMER_ID** | `[CUSTOMER_ID_N]` | Label-anchored customer/contract/policy/case/member/account IDs (`Kundennummer`, `Nr klienta`, `Vertragsnummer`, `Aktenzeichen`, `Customer ID`, `Contract Number`, `Case ID`, `Account Number`, etc.) \| Prefixed codes `(?:KD\|CUST\|VN\|AZ\|CTR\|ACC)-\d[\w-]*` (rejecting ISO dates, times, currency amounts) | `giu` | `Kundennummer 482910`, `Nr umowy 2026/08/19`, `CUST-90312`, `AZ-44190` |
+| **6** | **EMAIL** | `[EMAIL_N]` | `\b[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}\b` | `giu` | `contact@example.com`, `user@domain.co.uk` |
+| **7** | **PHONE** | `[PHONE_N]` | `(?:(?:\+|00)\d{1,3}[\s.-]?)?(?:\(?\d{2,4}\)?[\s.-]?)?\d{3,4}[\s.-]?\d{3,4}\b` | `gu` | `+49 170 1234567`, `(030) 9876-5432`, `+1-800-555-0199` |
+| **8** | **AMOUNT_MONEY** | `[AMOUNT_MONEY_N]` | `(?:\$\|€\|£\|\b(?:PLN\|EUR\|USD\|CHF\|zł))\s?\d+(?:[.,\s]\d+)*(?:\s?(?:k\|tys\.?\|mln\|milionów\|mld))?\|\b\d+(?:[.,\s]\d+)*(?:\s?(?:k\|tys\.?\|mln\|milionów\|mld))?\s?(?:€\|\$\|£\|\b(?:PLN\|EUR\|USD\|CHF\|zł)\b)` | `giu` | `15000 EUR`, `$450.00`, `50k zł`, `1.5 mln EUR`, `25 tys. PLN` |
+| **9** | **PERSON** | `[PERSON_N]` | `(?:\b(?:Herr\|Frau\|Mr\.\|Ms\.\|Mrs\.\|Dr\.\|Prof\.\|Pan\|Pani\|M\.\|Mme\.)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)?)\|(?:(?<=\b(?:with\|meeting\|call\|for\|from\|by\|to\|contact\|assigned to\|z\|ze\|spotkanie z\|dla\|od\|mit\|treffen mit\|für\|von\|avec\|pour\|de)\s+)\p{Lu}\p{Ll}+(?:\s+\p{Lu}\p{Ll}+)+)` | `gu` | `Mr. John Doe`, `meeting Alice Newman`, `call Jürgen Müller`, `z Janem Kowalskim`, `mit Hans Schmidt` |
+| **10** | **ADDRESS** | `[ADDRESS_N]` | `(?:\b(?:ul\.\|ulica\|al\.\|aleja\|pl\.\|plac\|rue\|avenue\|bd\|boulevard\|chemin\|St\.\|Street\|Ave\|Avenue\|Rd\|Road\|Blvd\|Straße\|Strasse\|Str\.\|Weg\|Platz\|Gasse)\s+\p{Lu}\p{Ll}+(?:\s+\p{Lu}?\p{Ll}+)*(?:\s+\d+[a-zA-Z]?(?:[/-]\d+)?)?)\|\b(?:New York\|Kassel\|Berlin\|Paris\|Warsaw\|London\|Zurich\|Tokyo\|Frankfurt\|Munich\|Vienna\|Geneva\|Brussels\|Amsterdam\|Krakow\|Wrocław\|Poznań\|Gdańsk)\b` | `giu` | `ul. Marszałkowska 126`, `Friedrichstraße 43`, `rue de Rivoli 14`, `New York`, `Kassel`, `Berlin` |
 
 > [!NOTE]
 > **Markdown Table Syntax Note:** Alternation pipes within the regex table are escaped with a backslash (`\|`) to prevent breaking Markdown table delimiters. In TypeScript code, use unescaped standard alternation pipes (`|`).
@@ -123,7 +138,7 @@ When replacing multiple substrings within a single text, replacing from left to 
 
 To preserve absolute index validity without costly string rebuilds, the Privacy Guard:
 1. Scans all candidate matches across Tier 1, Tier 2, and Tier 3.
-2. Resolves overlapping candidate spans using the **Priority Hierarchy** (higher weight wins: $60 \to 15$).
+2. Resolves overlapping candidate spans using the **Priority Hierarchy** (ascending rank wins: $1 \to 10$).
 3. Deduplicates identical entity occurrences using a normalized entity-to-token map (`entityToToken: Map<string, string>`) so repeated entities receive identical tokens (`[PERSON_1]`, `[ADDRESS_1]`, `[NATIONAL_ID_1]`).
 4. Sorts all resolved match instances in **descending order by `startIndex`** (Right-to-Left).
 5. Slices and substitutes each token from back to front.
@@ -132,7 +147,7 @@ To preserve absolute index validity without costly string rebuilds, the Privacy 
 flowchart TD
     Raw["Raw Text Input"] --> Scan["Execute 3-Tier Multi-Category Matchers"]
     Scan --> Collect["Collect All Raw Matches (startIndex, endIndex, value, type)"]
-    Collect --> Overlap["Priority-Weighted Overlap Resolution (60: SECRET_KEY -> 15: ADDRESS)"]
+    Collect --> Overlap["Priority-Ranked Overlap Resolution (1: SECRET_KEY -> 10: ADDRESS)"]
     Overlap --> Dedupe["Entity Deduplication (Normalize & Map repeated entities to same token)"]
     Dedupe --> Sort["Sort Descending by startIndex (Right-to-Left)"]
     Sort --> Splice["Splice Substrings from End to Beginning"]
@@ -142,7 +157,7 @@ flowchart TD
 ### TypeScript Implementation Blueprint:
 
 ```typescript
-import { PIITokenMap, PIIType, SanitizationResult, RiskLevel } from '../types/contracts';
+import { PIITokenMap, PIIType, SanitizationResult, RiskLevel } from '@oscar/shared';
 
 interface RawMatch {
   type: PIIType;
@@ -156,11 +171,12 @@ export const CATEGORY_PRIORITY: Record<PIIType, number> = {
   IBAN: 2,
   NATIONAL_ID: 3,
   HEALTH_DATA: 4,
-  EMAIL: 5,
-  PHONE: 6,
-  AMOUNT_MONEY: 7,
-  PERSON: 8,
-  ADDRESS: 9,
+  CUSTOMER_ID: 5,
+  EMAIL: 6,
+  PHONE: 7,
+  AMOUNT_MONEY: 8,
+  PERSON: 9,
+  ADDRESS: 10,
 };
 
 export class PrivacyGuard {
@@ -219,8 +235,8 @@ export class PrivacyGuard {
   }
 
   /**
-   * Priority-weighted overlap resolution:
-   * Sorts matches primarily by priority rank ascending (1: SECRET_KEY down to 9: ADDRESS),
+   * Priority-ranked overlap resolution:
+   * Sorts matches primarily by priority rank ascending (1: SECRET_KEY down to 10: ADDRESS),
    * secondarily by startIndex ascending, tertiarily by span length descending.
    * Iterates through candidates and greedily accepts candidate spans that do not
    * intersect any already-accepted span (candidate.startIndex < accepted.endIndex && candidate.endIndex > accepted.startIndex).
@@ -229,7 +245,7 @@ export class PrivacyGuard {
   public static resolveOverlaps(matches: RawMatch[]): RawMatch[] {
     if (matches.length <= 1) return matches;
 
-    // Sort: 1) Priority rank ascending (1 to 9), 2) startIndex ascending, 3) span length descending
+    // Sort: 1) Priority rank ascending (1 to 10), 2) startIndex ascending, 3) span length descending
     const candidates = [...matches].sort((a, b) => {
       const prioDiff = CATEGORY_PRIORITY[a.type] - CATEGORY_PRIORITY[b.type];
       if (prioDiff !== 0) return prioDiff;
@@ -265,6 +281,7 @@ export class PrivacyGuard {
     if (count >= 3) return 'HIGH';
     if (
       count === 2 ||
+      types.includes('CUSTOMER_ID') ||
       types.includes('AMOUNT_MONEY') ||
       types.includes('ADDRESS')
     ) return 'MEDIUM';
@@ -272,7 +289,7 @@ export class PrivacyGuard {
   }
 
   private static collectAllMatches(text: string): RawMatch[] {
-    // Deterministic match collection across all 9 compiled RegExp patterns and Tier 2/3 detectors
+    // Deterministic match collection across all 10 categories and Tier 1/2/3 detectors
     // ...
     return [];
   }
@@ -299,9 +316,9 @@ The re-hydration process guarantees mathematical and structural roundtrip invari
    - **Cascaded Token Injection Immunity:** If an entity's `originalValue` contains literal text mimicking a synthetic token (e.g., notes mentioning `[EMAIL_1]`), it cannot trigger a secondary substitution because replacement is strictly single-pass.
 
 ```typescript
-// Authoritative Token Pattern covering all 9 categories
+// Authoritative Token Pattern covering all 10 categories
 export const TOKEN_PATTERN =
-  /\[(?:SECRET_KEY|IBAN|NATIONAL_ID|HEALTH_DATA|EMAIL|PHONE|AMOUNT_MONEY|PERSON|ADDRESS)_\d+\]/g;
+  /\[(?:SECRET_KEY|IBAN|NATIONAL_ID|HEALTH_DATA|CUSTOMER_ID|EMAIL|PHONE|AMOUNT_MONEY|PERSON|ADDRESS)_\d+\]/g;
 
 /**
  * Recursively re-hydrates tokens in a parsed JSON structure using atomic single-pass regex replacement.
@@ -391,23 +408,32 @@ The test suite located at `server/tests/privacy/PrivacyGuard.spec.ts` must execu
    Physical locations with street prefixes (`ul. Marszałkowska 126`, `Friedrichstraße 43`, `rue de Rivoli 14`) and major international urban hubs (`New York`, `Kassel`, `Berlin`, `Warsaw`, `London`) must be identified and masked as `[ADDRESS_N]`.
 7. **Algorithmic PESEL & National ID Checksum Tests:**
    Valid 11-digit PESEL strings must be masked as `[NATIONAL_ID_N]`; random 11-digit numbers with invalid checksums must be rejected. Valid German Steuer-ID and US SSN (`\d{3}-\d{2}-\d{4}`) must be masked as `[NATIONAL_ID_N]`.
-8. **German KVNR & Health Data Masking:**
-   German health insurance numbers matching `\b[A-Z]\d{9}\b` must be classified and masked under `[HEALTH_DATA_N]` with high-risk designation.
-9. **Tier 3 Context-Aware Generic Matcher:**
-   Alphanumeric card or policy IDs of 6–16 characters within proximity (±30 characters) of keywords (*polisa*, *karta*, *ubezpieczenie*, *versichert*, *insurance*, *card*) must be masked under `[HEALTH_DATA_N]` or `[NATIONAL_ID_N]`.
-10. **Optional Tier-2 ML Extension (`maskAsync`) Fallback:**
-    When an optional Tier-2 ML provider registered via `maskAsync` is unavailable or times out, Privacy Guard falls back to the deterministic algorithmic + regex NER engine with 0% data leakage.
-11. **Smart Task Metadata Re-hydration:**
-    Synthetic tokens placed within `location`, `contactPerson`, `amount`, and `scheduledTime` must be cleanly and atomically re-hydrated to their original cleartext values.
-12. **Entity Deduplication Invariance:**
-    When an address, name, or ID appears multiple times in a single text, all occurrences must map to the same token index while preserving start/end coordinates.
-13. **Priority Overlap Resolution Hierarchy:**
-    In compound strings with intersecting candidates, the hierarchy strictly enforces:
-    `SECRET_KEY (60) > IBAN (50) > NATIONAL_ID (45) > HEALTH_DATA (40) > EMAIL (35) > PHONE (30) > AMOUNT_MONEY (25) > PERSON (20) > ADDRESS (15)`.
-14. **Punctuation Boundaries & Formatting:**
-    Trailing periods, commas, and parentheses must not be swallowed into tokens.
-15. **Coverage Guarantee:**
-    Statements, branches, functions, and lines in `server/src/privacy/` must meet or exceed **95% coverage** as reported by `@vitest/coverage-v8`.
+8. **German KVNR & Generalized Prefix-Free `HEALTH_DATA` Masking:**
+   - German health insurance numbers matching `\b[A-Z]\d{9}\b` must be classified and masked under `[HEALTH_DATA_N]` with `HIGH` risk designation (pattern match, no checksum claim).
+   - Validated `ICD-10` decimal codes (`[A-TV-Z]\d{2}\.\d{1,2}[A-Z]?`) standalone and 3-character codes (`[A-TV-Z]\d{2}`) in clinical context must be masked as `[HEALTH_DATA_N]`, while non-medical codes (`Room B12`, `Autobahn A10`, `DIN A4`, `v10.2`) must NOT trigger.
+   - Prefix-free multilingual (PL/DE/EN) medical specialties/practitioners, diagnostics/imaging/procedures, pathologies/conditions, lab/biomarker/vital-sign values, and guarded medication dosages must be detected without requiring trigger prefixes (`diagnoza:` / `diagnosis:`).
+   - False-positive guardrails MUST reject everyday idioms and non-medical contexts (`Cancer zodiac sign`, `znak zodiaku rak`, `zupa z raków`, `economic depression`, `depresja gospodarcza`, `zawał pracy`, `computer virus`, `software bug`, `operacja bankowa`, `healthy margin`, `zdrowy rozsądek`, food/household nouns with `mg`/`ml`).
+9. **`CUSTOMER_ID` Detection & Priority Non-Shadowing:**
+   - Multilingual customer, client, contract, policy, case, member, order, invoice, and account identifiers (`Kundennummer`, `Nr klienta`, `Vertragsnummer`, `Aktenzeichen`, `Customer ID`, `Contract Number`, `Case ID`, `Account Number`, etc.) and prefixed codes (`KD-`, `CUST-`, `VN-`, `AZ-`, `CTR-`, `ACC-` with digits) must be masked as `[CUSTOMER_ID_N]` with `MEDIUM` single-token risk.
+   - ISO dates (`YYYY-MM-DD`), times (`HH:MM`), and currency amounts must NOT be falsely matched as `CUSTOMER_ID`.
+   - `CUSTOMER_ID` (Rank `5`) MUST NEVER shadow `SECRET_KEY` (`1`), `IBAN` (`2`), `NATIONAL_ID` (`3`), or `HEALTH_DATA` (`4`), and Tier 3 health-insurance triggers (*polisa*, *ubezpieczenie*, *versicherung*, *polizze*, *krankenkasse*, *insurance*, *policy*, *health card*, *recepta*) MUST continue to classify as `[HEALTH_DATA_N]`.
+10. **Unseen-Domain Generalization & Linear-Time Execution:**
+    - Verify generalization on unseen PL/DE/EN clinical specialties, pathologies, and customer/contract formats not explicitly enumerated in prompt examples, with bounded linear-time execution (`< 5ms`, zero ReDoS).
+11. **Tier 3 Context-Aware Generic Matcher:**
+    - Alphanumeric card or policy IDs of 6–16 characters within proximity (±30 characters) of keywords (*polisa*, *karta*, *ubezpieczenie*, *versichert*, *insurance*, *card*) must be masked under `[HEALTH_DATA_N]`, `[NATIONAL_ID_N]`, or `[CUSTOMER_ID_N]` according to context.
+12. **Optional Tier-2 ML Extension (`maskAsync`) Fallback:**
+    - When an optional Tier-2 ML provider registered via `maskAsync` is unavailable or times out, Privacy Guard falls back to the deterministic algorithmic + regex NER engine with 0% data leakage.
+13. **Smart Task Metadata Re-hydration:**
+    - Synthetic tokens placed within `location`, `contactPerson`, `amount`, and `scheduledTime` must be cleanly and atomically re-hydrated to their original cleartext values.
+14. **Entity Deduplication Invariance:**
+    - When an address, name, or ID appears multiple times in a single text, all occurrences must map to the same token index while preserving start/end coordinates.
+15. **Priority Overlap Resolution Hierarchy:**
+    - In compound strings with intersecting candidates, the hierarchy strictly enforces ascending rank `1..10`:
+      `SECRET_KEY (1) < IBAN (2) < NATIONAL_ID (3) < HEALTH_DATA (4) < CUSTOMER_ID (5) < EMAIL (6) < PHONE (7) < AMOUNT_MONEY (8) < PERSON (9) < ADDRESS (10)`.
+16. **Punctuation Boundaries & Formatting:**
+    - Trailing periods, commas, and parentheses must not be swallowed into tokens.
+17. **Coverage Guarantee:**
+    - Statements, branches, functions, and lines in `server/src/privacy/` must meet or exceed **95% coverage** as reported by `@vitest/coverage-v8`.
 
 ### Test Hygiene & GitHub Push Protection Rule:
 

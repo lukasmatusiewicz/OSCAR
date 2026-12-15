@@ -3,7 +3,7 @@
 ## 1. Overview & Mandate
 This document defines the authoritative, runtime-enforced data contracts for **OSCAR**. All internal components, AI payloads, and storage entities must conform to these schemas.
 
-Validation is strictly performed using **Zod** (`zod` v3+). These schemas serve a dual role:
+Validation is strictly performed using **Zod** (`zod` v4+). These schemas serve a dual role:
 1. **Application-level runtime type safety:** Validating HTTP payloads, internal messages, and database documents.
 2. **AI Provider Guardrails:** Compiled directly into JSON Schemas and passed to Google Gemini's `generationConfig.responseSchema` to guarantee 100% deterministic structured outputs.
 
@@ -27,7 +27,7 @@ export type EntityId = z.infer<typeof EntityIdSchema>;
 Accommodates ISO 8601 strings, native JavaScript `Date` instances, and Cloud Firestore SDK `Timestamp` objects (`{ seconds: number, nanoseconds: number }`), normalizing them deterministically to standard ISO 8601 strings:
 ```typescript
 export const FirestoreTimestampSchema = z.union([
-  z.string().datetime(),
+  z.iso.datetime(),
   z.date().transform(d => d.toISOString()),
   z.object({
     seconds: z.number().int().nonnegative(),
@@ -68,30 +68,32 @@ export const PIITypeSchema = z.enum([
   'ADDRESS',
   'HEALTH_DATA',
   'NATIONAL_ID',
+  'CUSTOMER_ID',
 ]);
 
 export type PIIType = z.infer<typeof PIITypeSchema>;
 ```
 
-#### Category Taxonomy & Sensitivity Matrix (9 GDPR Categories)
+#### Category Taxonomy & Sensitivity Matrix (10 PII & Confidentiality Categories)
 
-| PII Category | Synthetic Token Format | Description & Sensitivity Classification | Overlap Weight |
-| :--- | :--- | :--- | :--- |
-| `SECRET_KEY` | `[SECRET_KEY_N]` | API credentials, private keys, bearer/PAT tokens. Highest criticality: immediate risk of unauthorized infrastructure access. | 60 |
-| `IBAN` | `[IBAN_N]` | International Bank Account Numbers. Critical financial identifier subject to international banking confidentiality regulations. | 50 |
-| `NATIONAL_ID` | `[NATIONAL_ID_N]` | National citizen identification numbers: Polish PESEL (11 digits with checksum algorithm), German Steuer-ID / IdNr (11 digits), and US SSN (`\d{3}-\d{2}-\d{4}`). Critical government-issued identifier subject to strict statutory privacy protections. | 45 |
-| `HEALTH_DATA` | `[HEALTH_DATA_N]` | Special category personal data under GDPR Art. 9: German health insurance numbers (KVNR `[A-Z]\d{9}`), medical diagnoses, physician/clinic references, treatment protocols, and context card identifiers. | 40 |
-| `EMAIL` | `[EMAIL_N]` | Personal and corporate email addresses. Direct personal identifier subject to GDPR Art. 4(1). | 35 |
-| `PHONE` | `[PHONE_N]` | International and national telephone numbers. Direct telecommunications contact identifier. | 30 |
-| `AMOUNT_MONEY` | `[AMOUNT_MONEY_N]` | Transaction values, salaries, budgets, colloquial numbers (`10k zł`, `1.5 mln EUR`). Sensitive financial intelligence. | 25 |
-| `PERSON` | `[PERSON_N]` | Multilingual natural person names (nominative and inflected/declined forms across EN, PL, DE, FR). Core personal identity marker. | 20 |
-| `ADDRESS` | `[ADDRESS_N]` | Physical geographic locations, street addresses, avenues, and international cities/urban centers. Location data under GDPR Art. 4(1) and Recital 26/30. | 15 |
+| PII Category | Synthetic Token Format | Description & Sensitivity Classification | Priority Rank (1 = Highest) |
+| :--- | :--- | :--- | :---: |
+| `SECRET_KEY` | `[SECRET_KEY_N]` | API credentials, private keys, bearer/PAT tokens. Highest criticality: immediate risk of unauthorized infrastructure access. | 1 |
+| `IBAN` | `[IBAN_N]` | International Bank Account Numbers. Critical financial identifier subject to international banking confidentiality regulations. | 2 |
+| `NATIONAL_ID` | `[NATIONAL_ID_N]` | National citizen identification numbers: Polish PESEL (11 digits with checksum algorithm), German Steuer-ID / IdNr (11 digits), and US SSN (`\d{3}-\d{2}-\d{4}`). Critical government-issued identifier subject to strict statutory privacy protections. | 3 |
+| `HEALTH_DATA` | `[HEALTH_DATA_N]` | Special category personal data under GDPR Art. 9: German health insurance numbers (KVNR `[A-Z]\d{9}` pattern match), validated ICD-10 codes, prefix-free PL/DE/EN clinical specialties, diagnostics, pathologies, lab biomarkers/vitals, guarded medication dosages, and health-insurance card/policy triggers. | 4 |
+| `CUSTOMER_ID` | `[CUSTOMER_ID_N]` | Multilingual customer, client, contract, policy, case, member, order, invoice, and account identifiers (`Kundennummer`, `Nr klienta`, `Vertragsnummer`, `Aktenzeichen`, `Customer ID`, `Contract Number`, `Case ID`, `Account Number`, plus prefixed codes like `KD-`/`CUST-`/`VN-`/`AZ-`/`CTR-`/`ACC-`). | 5 |
+| `EMAIL` | `[EMAIL_N]` | Personal and corporate email addresses. Direct personal identifier subject to GDPR Art. 4(1). | 6 |
+| `PHONE` | `[PHONE_N]` | International and national telephone numbers. Direct telecommunications contact identifier. | 7 |
+| `AMOUNT_MONEY` | `[AMOUNT_MONEY_N]` | Transaction values, salaries, budgets, colloquial numbers (`10k zł`, `1.5 mln EUR`). Sensitive financial intelligence. | 8 |
+| `PERSON` | `[PERSON_N]` | Multilingual natural person names (nominative and inflected/declined forms across EN, PL, DE, FR). Core personal identity marker. | 9 |
+| `ADDRESS` | `[ADDRESS_N]` | Physical geographic locations, street addresses, avenues, and international cities/urban centers. Location data under GDPR Art. 4(1) and Recital 26/30. | 10 |
 
 #### 3.1.1 Deterministic 3-Tier Architecture Overview
 Privacy Guard executes a deterministic algorithmic + regex NER pipeline before any text leaves the local machine:
-- **Tier 1: High-Entropy Mathematical & Checksum Regexes:** Deterministic matching for structured tokens (`SECRET_KEY`, `IBAN` with mod-97 verification, `NATIONAL_ID` with PESEL checksum $\sum w_i d_i \pmod{10}$, German Steuer-ID, US SSN, `HEALTH_DATA` German KVNR `[A-Z]\d{9}`, `EMAIL` RFC 5322, `PHONE` E.164).
+- **Tier 1: High-Entropy, Checksum & Structured Patterns:** Deterministic linear-time matching (`< 5ms`, zero ReDoS) for structured tokens (`SECRET_KEY`, `IBAN` with mod-97 verification, `NATIONAL_ID` with PESEL checksum $\sum w_i d_i \pmod{10}$, German Steuer-ID, US SSN, `HEALTH_DATA` including German KVNR `[A-Z]\d{9}`, validated `ICD-10`, prefix-free clinical morphology/labs/vitals/dosages, `CUSTOMER_ID` label-anchored/prefixed customer & contract IDs, `EMAIL` RFC 5322, `PHONE` E.164).
 - **Tier 2: Deterministic Linguistic & Morphological NER:** Algorithmic + regex NER with multilingual (PL/DE/EN) morphological lemmatization (`LinguisticNormalizer`), contextual action anchors, honorifics, and address/city lexicons for `PERSON`, `ADDRESS`, and `AMOUNT_MONEY`. An optional Tier-2 ML extension point (`maskAsync`, currently unused in production routes) falls back gracefully to the deterministic engine if unavailable.
-- **Tier 3: Context-Aware Generic Matcher:** Scans for 6–16 alphanumeric candidate characters in proximity ($\pm 30$ characters) to multilingual trigger words (*karta*, *numer*, *polisa*, *ubezpieczenie*, *versichert*, *card*, *policy*) to mask unformatted insurance and policy IDs under `HEALTH_DATA` or `NATIONAL_ID`.
+- **Tier 3: Context-Aware Generic Matcher:** Scans for 6–16 alphanumeric candidate characters in proximity ($\pm 30$ characters) to multilingual trigger words (*karta*, *numer*, *polisa*, *ubezpieczenie*, *versichert*, *card*, *policy*, *kundennummer*, *vertragsnummer*, *contract*, *account*) to mask unformatted identifiers under `HEALTH_DATA` (health/insurance contexts), `NATIONAL_ID` (citizen/identity contexts), or `CUSTOMER_ID` (customer/contract/case contexts).
 
 #### 3.1.2 NATIONAL_ID Category Specification
 - **Synthetic Token Identifier:** `[NATIONAL_ID_INDEX]` where `INDEX` is 1-based sequential integer.
@@ -105,10 +107,18 @@ Privacy Guard executes a deterministic algorithmic + regex NER pipeline before a
 - **Synthetic Token Identifier:** `[HEALTH_DATA_INDEX]` where `INDEX` is 1-based sequential integer.
 - **Scope & Compliance:**
   - Governed under **GDPR Article 9 ("Processing of special categories of personal data")** which strictly prohibits unauthorized processing and third-party transmission.
-  - German Krankenversichertennummer (KVNR): Format `[A-Z]\d{9}` (1 uppercase letter followed by 9 digits with checksum validation).
-  - Medical diagnoses, treatments, therapy protocols, and clinician references identified via Tier 2 deterministic linguistic NER or Tier 3 contextual trigger matching.
+  - German Krankenversichertennummer (KVNR): Format `[A-Z]\d{9}` (1 uppercase letter followed by 9 digits; pattern match without checksum validation).
+  - Validated `ICD-10` diagnosis codes (`[A-TV-Z]\d{2}\.\d{1,2}[A-Z]?` standalone; `[A-TV-Z]\d{2}` in clinical context; rejecting non-medical codes like `Room B12`, `Autobahn A10`, `DIN A4`, `v10.2`).
+  - Prefix-free PL/DE/EN medical morphology (clinical specialties/practitioners, diagnostics/imaging/procedures, pathologies/conditions), quantitative lab biomarkers/vital signs (`HbA1c`, `TSH`, `CRP`, `PSA`, `INR`, `eGFR`, `LDL`, `HDL`, blood pressure `mmHg`), guarded medication dosages, and Tier 3 health-insurance triggers (*polisa*, *ubezpieczenie*, *versicherung*, *polizze*, *krankenkasse*, *insurance*, *policy*, *health card*, *recepta*), paired with false-positive guardrails on everyday non-medical idioms.
 
-#### 3.1.4 ADDRESS Category Specification & Synthetic Token Format
+#### 3.1.4 CUSTOMER_ID Category Specification
+- **Synthetic Token Identifier:** `[CUSTOMER_ID_INDEX]` where `INDEX` is 1-based sequential integer.
+- **Scope & Priority Non-Shadowing:**
+  - Multilingual customer, client, contract, policy, case, member, order, invoice, and account identifiers (`Kundennummer`, `Kd-Nr.`, `KdNr`, `Nr klienta`, `Numer klienta`, `Vertragsnummer`, `Vertrags-Nr.`, `Numer umowy`, `Nr umowy`, `Policennummer`, `Policen-Nr.`, `Versicherungsscheinnummer`, `Aktenzeichen`, `Vorgangsnummer`, `Geschäftszeichen`, `Nr sprawy`, `Sygnatura akt`, `Mitgliedsnummer`, `Auftragsnummer`, `Rechnungsnummer`, `Customer ID`, `Customer No`, `Client ID`, `Contract Number`, `Case ID`, `Account Number`, `Member ID`, `Subscriber ID`) plus structured prefixed codes (`KD-`, `CUST-`, `VN-`, `AZ-`, `CTR-`, `ACC-` with digits).
+  - Rejects ISO dates (`YYYY-MM-DD`), clock times (`HH:MM`), and currency amounts.
+  - Ranked at Priority `5` so it never shadows `SECRET_KEY` (`1`), `IBAN` (`2`), `NATIONAL_ID` (`3`), or `HEALTH_DATA` (`4`).
+
+#### 3.1.5 ADDRESS Category Specification & Synthetic Token Format
 - **Synthetic Token Identifier:** `[ADDRESS_INDEX]` where `INDEX` is a 1-based sequential integer (e.g., `[ADDRESS_1]`, `[ADDRESS_2]`), conforming strictly to the bracketed token regular expression `^\[[A-Z_]+_\d+\]$`.
 - **Sensitivity Characteristics:** Physical location identifiers pose severe privacy risks:
   1. *Deanonymization Vector:* When combined with role or timing cues, residential or corporate physical addresses frequently facilitate re-identification of anonymous individuals.
@@ -142,7 +152,7 @@ export const SanitizationResultSchema = z.object({
   sanitizedText: z.string().describe('Text with all detected PII replaced with synthetic tokens'),
   tokenCount: z.number().int().nonnegative().describe('Total number of replaced PII occurrences'),
   tokens: z.array(PIITokenMapSchema).describe('Ephemeral mapping dictionary for re-hydration'),
-  timestamp: z.string().datetime().describe('ISO 8601 timestamp of masking operation'),
+  timestamp: z.iso.datetime().describe('ISO 8601 timestamp of masking operation'),
   riskLevel: RiskLevelSchema.describe('Calculated privacy risk score based on token density and sensitivity')
 });
 
@@ -452,38 +462,54 @@ export type CreateMemoResponse = z.infer<typeof CreateMemoResponseSchema>;
 export const CreateTaskInputSchema = z.object({
   title: z.string().min(3).max(250),
   summary: z.string().min(5).max(1000).optional(),
-  category: TaskCategorySchema.default('OTHER'),
-  priority: TaskPrioritySchema.default('MEDIUM'),
-  status: TaskStatusSchema.default('DRAFT'),
-  scheduledDate: z.string().nullable().default(null),
-  tags: z.array(z.string().min(1).max(30)).max(8).default([]),
-  subtasks: z.array(DecryptedSubtaskItemSchema).max(10).optional(),
+  category: TaskCategorySchema.optional().default('OTHER'),
+  priority: TaskPrioritySchema.optional().default('MEDIUM'),
+  status: TaskStatusSchema.optional().default('DRAFT'),
+  scheduledDate: z.string().nullable().optional().default(null),
+  tags: z.array(z.string().min(1).max(30)).max(8).optional().default([]),
+  subtasks: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(400),
+        completed: z.boolean().optional().default(false),
+      }),
+    )
+    .max(10)
+    .optional(),
   location: z.string().nullable().optional(),
   contactPerson: z.string().nullable().optional(),
   amount: z.string().nullable().optional(),
   scheduledTime: z.string().nullable().optional()
 });
-export type CreateTaskInput = z.infer<typeof CreateTaskInputSchema>;
+export type CreateTaskInput = z.input<typeof CreateTaskInputSchema>;
 
 export const UpdateTaskInputSchema = z.object({
-  title: z.string().min(3).max(250).optional(),
-  summary: z.string().min(5).max(1000).optional(),
   status: TaskStatusSchema.optional(),
   priority: TaskPrioritySchema.optional(),
   category: TaskCategorySchema.optional(),
   scheduledDate: z.string().nullable().optional(),
   tags: z.array(z.string().min(1).max(30)).max(8).optional(),
-  subtasks: z.array(DecryptedSubtaskItemSchema).max(10).optional(),
+  title: z.string().min(3).max(250).optional(),
+  summary: z.string().min(5).max(1000).optional(),
+  subtasks: z
+    .array(
+      z.object({
+        title: z.string().min(1).max(400),
+        completed: z.boolean().default(false),
+      }),
+    )
+    .max(10)
+    .optional(),
   location: z.string().nullable().optional(),
   contactPerson: z.string().nullable().optional(),
   amount: z.string().nullable().optional(),
   scheduledTime: z.string().nullable().optional()
 });
-export type UpdateTaskInput = z.infer<typeof UpdateTaskInputSchema>;
+export type UpdateTaskInput = z.input<typeof UpdateTaskInputSchema>;
 
 export const HealthResponseSchema = z.object({
   status: z.literal('ok'),
-  timestamp: z.string().datetime()
+  timestamp: z.string()
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 ```
@@ -495,10 +521,10 @@ export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 To ensure robust error handling without throwing uncaught runtime exceptions, domain services invoke standard safe-parsing wrappers:
 
 ```typescript
-export function validateContract<T>(
-  schema: z.ZodSchema<T>,
-  data: unknown
-): { success: true; data: T } | { success: false; errors: z.ZodError } {
+export function validateContract<Output, Input = unknown>(
+  schema: z.ZodType<Output, Input>,
+  data: unknown,
+): { success: true; data: Output } | { success: false; errors: z.ZodError } {
   const result = schema.safeParse(data);
   if (result.success) {
     return { success: true, data: result.data };
