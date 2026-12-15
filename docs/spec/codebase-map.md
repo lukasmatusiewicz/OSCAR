@@ -2,8 +2,8 @@
 
 ## 1. Header & Scope Note
 
-- **Last Verified:** `2026-12-14`
-- **Branch / Baseline:** `chore/remediate-npm-audit` (branched from `fc4658b`)
+- **Last Verified:** `2026-12-15`
+- **Branch / Baseline:** `feat/privacy-generalization-and-doc-roadmap` (branched from `8dc245a`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -52,7 +52,7 @@ OSCAR/
 │       ├── contracts.ts                          # Authoritative Zod schemas, shared constants/errors, and TypeScript types
 │       ├── DeterministicFallbackExtractor.ts     # Shared offline rule-based extractor and command/bullet cleaners
 │       ├── LinguisticNormalizer.ts               # Deterministic PL/DE/EN name & address lemmatization
-│       ├── PiiDetector.ts                        # Shared deterministic 3-tier PII detection, validators, and rehydration
+│       ├── PiiDetector.ts                        # Shared deterministic 3-tier, 10-category PII detection (incl. HEALTH_DATA & CUSTOMER_ID), validators, and rehydration
 │       └── TemporalResolver.ts                   # Relative date/time parsing and TEMPORAL_STOP_WORDS set
 ├── server/                                       # Node.js + Express 5 + TypeScript backend gateway
 │   ├── .prettierrc                               # Server Prettier formatting rules (endOfLine: auto)
@@ -72,7 +72,7 @@ OSCAR/
 │   │   ├── middleware/                           # Express middleware
 │   │   │   └── errorHandler.ts                   # Maps Zod, key, decryption, and HTTP errors without PII/stacks
 │   │   ├── privacy/                              # Server PII sanitization boundary
-│   │   │   └── PrivacyGuard.ts                   # Server wrapper delegating deterministic PII engine to @oscar/shared + Tier-2 NER hook
+│   │   │   └── PrivacyGuard.ts                   # Server wrapper delegating deterministic 10-category PII engine to @oscar/shared + Tier-2 NER hook
 │   │   ├── routes/                               # REST API route factories under /api
 │   │   │   ├── docs.ts                           # Scalar API viewer and raw openapi.yaml endpoint
 │   │   │   ├── health.ts                         # GET /api/health readiness probe

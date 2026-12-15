@@ -171,6 +171,12 @@ When an agent is blocked or uncertain on version-specific best practices, it may
 3. **No Blind Copy-Paste:** Never copy-paste external snippets blindly; adapt only verified patterns that satisfy OSCAR's TypeScript, security, and PoLP constraints.
 4. **Local Verification Proof:** Prove every adopted solution locally with repository verification commands (`npm test`, `npm run lint`, `npm run build`, etc.) before reporting completion.
 
+### 4.9 Production-Grade Generalization Standard (Anti-Demo Coding & Anti-Example-Overfitting)
+To prevent brittle, example-overfitted implementations from passing review:
+1. **Production-Grade Default:** By default, all implementation Makers MUST design thorough, generalized, production-grade solutions (e.g., morphological/stem-based rules, structural validators, and general abstractions) unless the Supervisor explicitly scopes a task as a demo or prototype.
+2. **Anti-Example-Overfitting Rule:** Makers MUST NOT overfit rules, parsers, regexes, lexicons, or validators to only the sample words or test cases cited in a prompt (for example, matching only `onkolog`/`kardiolog` while missing `pediatra`/`neurolog`/`dermatolog`).
+3. **Generalization Verification:** Makers MUST verify generalization using **unseen domain examples** and both **false-positive** and **false-negative** edge cases before submitting work for QA review.
+
 ---
 
 ## 5. Constitutional Guardrails & Autonomous Rule Enforcement (Anti-Sycophancy)
@@ -227,8 +233,9 @@ For all code PRs (modifying `server/`, `client/`, or `shared/`), the `Code Hygie
 1. **Git & History Hygiene (Atomic Commits & PoLP Scope Check):**
    - Strictly granular, bisectable commits following Conventional Commits (`feat(...)`, `test(...)`, `refactor(...)`, `docs(...)`, `chore(...)`). Monolithic single-commit phase squashes are strictly rejected.
    - **Pre-Commit PoLP Scope Check:** Before staging or committing changes, every agent MUST run `git diff --name-only` (and `git status --short` for untracked files) to verify that 100% of modified/added paths fall strictly within the agent's authorized PoLP file boundaries. Any out-of-scope file modification must be reverted or escalated immediately.
-2. **Modularity & Single Responsibility (Architectural Purity):**
+2. **Modularity & Single Responsibility (Architectural Purity & Generalization):**
    - Strict Atomic Design in frontend: `atoms/` and `molecules/` must remain pure presentational components without embedded side-effects or network calls. Business and state logic must reside strictly in custom hooks (`hooks/`).
+   - Domain rules, parsers, regexes, and validators must satisfy §4.9 Production-Grade Generalization (no example-overfitted logic; verified against unseen domain examples and false-positive/false-negative cases).
 3. **Type Strictness & Hygiene (Zero Dead Code, Formatting & Test Preservation):**
    - Zero commented-out code, zero unused imports/exports/variables, removal of obvious in-scope duplication, strict `tsc --noEmit` exit code 0, ESLint/Prettier formatting hygiene, and absolute zero tolerance for `any` or `@ts-ignore` (enforced pre-QA on code PRs by `Code Hygiene & Cleanup Specialist` and verified post-cleanup by `QA & Security Auditor Agent`).
    - **Test Preservation During Cleanup & Refactoring:** Deleting, skipping, or weakening existing test assertions or lowering coverage thresholds (`>= 95%` server, `>= 90%` client) during cleanup or refactoring is strictly prohibited. Whenever code is extracted to shared modules (e.g., `shared/`), test imports MUST be updated or tests relocated with 100% assertion preservation.

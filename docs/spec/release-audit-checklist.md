@@ -22,6 +22,7 @@ Run cross-model or independent Checker subagents against this checklist **before
 - [ ] **Secrets Scan & GitHub Push Protection**: Confirm zero API keys, service account credentials, or `.env` secrets are committed to Git history or bundled into client build artifacts. Synthetic secret tokens in tests (e.g., AWS/Slack/JWT fixtures) MUST be constructed via runtime string concatenation (e.g., `'AKIA' + '...'` or `'xoxb-' + '...'`) so GitHub Push Protection secret scanning never blocks legitimate test suites.
 
 ### 2. Adversarial Privacy Probes
+- [ ] **10-Category Taxonomy & Generalization**: Verify coverage across all 10 PII & confidentiality categories (`SECRET_KEY`, `IBAN`, `NATIONAL_ID`, `HEALTH_DATA`, `CUSTOMER_ID`, `EMAIL`, `PHONE`, `AMOUNT_MONEY`, `PERSON`, `ADDRESS`), including prefix-free `HEALTH_DATA` and `CUSTOMER_ID` priority non-shadowing (`1..10` ascending), using unseen domain examples and false-positive/false-negative edge cases.
 - [ ] **Multilingual & Unicode Normalization**: Test `PrivacyGuard` against NFKC-normalized homoglyphs, diacritics, zero-width joiners, and non-ASCII separators across supported jurisdictions (EN, DE, PL).
 - [ ] **ReDoS Resilience**: Verify all regex patterns in `PrivacyGuard` and `LinguisticNormalizer` execute in bounded linear time on adversarial/long inputs without catastrophic backtracking.
 - [ ] **Gemini & Log Trace Audit**: Confirm outbound Gemini prompts contain only synthetic tokens (`[PERSON_1]`, `[EMAIL_1]`, etc.) wrapped in `<user_memo>` delimiters, and that structured server logs contain zero raw PII or cleartext memo content.
@@ -55,9 +56,13 @@ Run cross-model or independent Checker subagents against this checklist **before
 - [ ] **Lockfiles & No Duplicate Specs**: Confirm `package-lock.json` files are up to date and no duplicate test suites (e.g., root `tests/e2e/`) or redundant manifests (`manifest.json`) exist.
 - [ ] **Atomic Commits & Zero-File-Touch Governance**: Verify all PR commits are atomic Conventional Commits (`feat(...)`, `docs(...)`, `chore(...)`, etc.) and that the Master Orchestrator maintained Zero-File-Touch boundaries (delegating code/doc edits to PoLP-scoped subagents).
 
-#### Planned Follow-Up & Pre-Production Roadmap Items (Not Yet Active in v1.0)
-- **Planned FinOps & Cost-Control Safeguards (Pre-Production / v2.0 Roadmap)**:
-  - Explicit `maxOutputTokens` cap on `GeminiOrchestrator` `generateContent` configuration (not yet implemented in v1.0).
-  - Single-project `Firebase Hosting` + `Firestore` + lightweight `Cloud Run` API service (`min-instances: 0`, `max-instances: 1` or `2` for single-user workloads).
+#### Planned Follow-Up & v1.5 / v2.0 Roadmap Items (Not Yet Active in v1.0)
+- **Planned Firebase Blaze + Pay-as-you-go Gemini API FinOps Verification (v1.5 / v2.0 Roadmap)**:
+  - Explicit `maxOutputTokens` cap on `GeminiOrchestrator` `generateContent` configuration (`server/src/agent/GeminiOrchestrator.ts`) — not yet implemented in `v1.0`.
+  - Single-project **Firebase Blaze** (`Firebase Hosting` + `Firestore` + `Firebase Cloud Storage` for v1.5/v2.0 encrypted PDFs) + **Pay-as-you-go Gemini API** + lightweight `Cloud Run` API service (`min-instances: 0`, `max-instances: 1` or `2` for single-user workloads).
   - Separate scale-to-zero `2 GiB RAM` `Cloud Run` Job/worker for future v2.0 async PDF/ONNX NER ingest.
   - Mandatory GCP Billing Budget Alerts configured prior to non-zero-cost production deployment.
+- **Planned v1.5 `firestore.rules` Verification (Not Yet Active in v1.0)**:
+  - Mandatory verification of `firestore.rules` against the official **Firebase Emulator** using `@firebase/rules-unit-testing` in CI (not mocked unit tests alone).
+- **Planned v1.5 / v2.0 Confidential Document Vault & Strict Grounded RAG Gate (Not Yet Active in v1.0)**:
+  - Verify client-side `AES-256-GCM` encryption of whole PDFs stored in Firebase Cloud Storage and decryption solely in browser RAM (zero cleartext PDFs at rest), plus strict grounded RAG citations (`{ documentTitle, chapterTitle, pageNumber / paragraph }`) and explicit refusal on missing evidence.
