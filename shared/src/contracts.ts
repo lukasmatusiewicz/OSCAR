@@ -106,6 +106,7 @@ export const PIITypeSchema = z.enum([
   'ADDRESS',
   'HEALTH_DATA',
   'NATIONAL_ID',
+  'CUSTOMER_ID',
 ]);
 
 export type PIIType = z.infer<typeof PIITypeSchema>;

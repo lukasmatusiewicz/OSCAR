@@ -17,6 +17,7 @@ export function usePrivacyShield() {
   const [tokensByType, setTokensByType] = useState<Partial<Record<PIIType, number>>>({
     SECRET_KEY: 0,
     IBAN: 0,
+    CUSTOMER_ID: 0,
     EMAIL: 0,
     PHONE: 0,
     AMOUNT_MONEY: 0,
@@ -52,6 +53,7 @@ export function usePrivacyShield() {
     // Recalculate session risk
     setTokensByType((currentMap) => {
       const hasSecret = (currentMap.SECRET_KEY || 0) > 0;
+      const hasCustomerId = (currentMap.CUSTOMER_ID || 0) > 0;
       const financialCount = (currentMap.IBAN || 0) + (currentMap.AMOUNT_MONEY || 0);
       const totalCount = Object.values(currentMap).reduce(
         (acc: number, val) => acc + (val || 0),
@@ -60,7 +62,7 @@ export function usePrivacyShield() {
 
       if (hasSecret || totalCount >= 8) {
         setSessionRiskLevel('HIGH');
-      } else if (financialCount > 0 || totalCount >= 3) {
+      } else if (financialCount > 0 || hasCustomerId || totalCount >= 3) {
         setSessionRiskLevel('MEDIUM');
       } else if (totalCount > 0) {
         setSessionRiskLevel('LOW');
