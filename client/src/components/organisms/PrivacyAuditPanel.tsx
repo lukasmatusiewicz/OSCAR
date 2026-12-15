@@ -28,7 +28,15 @@ export const PrivacyAuditPanel: React.FC<PrivacyAuditPanelProps> = ({
   onToggleSimulateOffline,
   className = '',
 }) => {
-  const piiTypes: PIIType[] = ['SECRET_KEY', 'IBAN', 'EMAIL', 'PHONE', 'AMOUNT_MONEY', 'PERSON'];
+  const piiTypes: PIIType[] = [
+    'SECRET_KEY',
+    'IBAN',
+    'CUSTOMER_ID',
+    'EMAIL',
+    'PHONE',
+    'AMOUNT_MONEY',
+    'PERSON',
+  ];
   const [isConfirmingLogout, setIsConfirmingLogout] = useState(false);
   const warningId = useId();
   const controlsRef = useRef<HTMLDivElement>(null);

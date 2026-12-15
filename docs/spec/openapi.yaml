@@ -338,7 +338,8 @@ components:
         - ADDRESS
         - HEALTH_DATA
         - NATIONAL_ID
-      description: Categories of sensitive personally identifiable information detected by Privacy Guard
+        - CUSTOMER_ID
+      description: Categories of sensitive personally identifiable and confidential information detected by Privacy Guard (10 categories)
 
     RiskLevel:
       type: string

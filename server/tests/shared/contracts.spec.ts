@@ -14,6 +14,9 @@ import {
   AUDIT_ID_PREFIX,
   ENTITY_ID_RANDOM_LENGTH,
   generateEntityId,
+  PIITypeSchema,
+  PIITokenMapSchema,
+  MemoPIIStatsSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -128,6 +131,46 @@ describe('Shared Domain Contracts Suite', () => {
         expect(id.length).toBe(expectedLength);
         expect(EntityIdSchema.parse(id)).toBe(id);
       }
+    });
+  });
+
+  describe('PIITypeSchema (10 Categories)', () => {
+    it('accepts all 10 PII categories including CUSTOMER_ID and rejects unknown categories', () => {
+      const expectedTypes = [
+        'SECRET_KEY',
+        'IBAN',
+        'EMAIL',
+        'PHONE',
+        'AMOUNT_MONEY',
+        'PERSON',
+        'ADDRESS',
+        'HEALTH_DATA',
+        'NATIONAL_ID',
+        'CUSTOMER_ID',
+      ];
+      expect(PIITypeSchema.options).toEqual(expectedTypes);
+
+      for (const piiType of expectedTypes) {
+        expect(PIITypeSchema.safeParse(piiType).success).toBe(true);
+        expect(
+          PIITokenMapSchema.safeParse({
+            token: `[${piiType}_1]`,
+            type: piiType,
+            originalValue: 'synthetic-value',
+            startIndex: 0,
+            endIndex: 15,
+          }).success,
+        ).toBe(true);
+      }
+
+      expect(PIITypeSchema.safeParse('UNKNOWN_PII').success).toBe(false);
+      expect(
+        MemoPIIStatsSchema.safeParse({
+          detectedEntityCount: 1,
+          maskedTokens: [{ token: '[CUSTOMER_ID_1]', type: 'CUSTOMER_ID' }],
+          riskLevel: 'MEDIUM',
+        }).success,
+      ).toBe(true);
     });
   });
 });

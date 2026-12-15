@@ -20,18 +20,19 @@ export const CATEGORY_PRIORITY: Record<PIIType, number> = {
   IBAN: 2,
   NATIONAL_ID: 3,
   HEALTH_DATA: 4,
-  EMAIL: 5,
-  PHONE: 6,
-  AMOUNT_MONEY: 7,
-  PERSON: 8,
-  ADDRESS: 9,
+  CUSTOMER_ID: 5,
+  EMAIL: 6,
+  PHONE: 7,
+  AMOUNT_MONEY: 8,
+  PERSON: 9,
+  ADDRESS: 10,
 };
 
 /**
- * Authoritative Token Pattern covering all 9 GDPR categories
+ * Authoritative Token Pattern covering all 10 GDPR categories
  */
 export const TOKEN_PATTERN =
-  /\[(?:SECRET_KEY|IBAN|EMAIL|PHONE|AMOUNT_MONEY|PERSON|ADDRESS|HEALTH_DATA|NATIONAL_ID)_\d+\]/g;
+  /\[(?:SECRET_KEY|IBAN|EMAIL|PHONE|AMOUNT_MONEY|PERSON|ADDRESS|HEALTH_DATA|NATIONAL_ID|CUSTOMER_ID)_\d+\]/g;
 
 export const INTERNATIONAL_CITIES = [
   'New York',
@@ -196,6 +197,87 @@ const EXCLUDED_NAME_WORDS = new Set([
   'delete',
   'check',
   'follow',
+  'customer',
+  'client',
+  'contract',
+  'account',
+  'member',
+  'subscriber',
+  'order',
+  'invoice',
+  'case',
+  'policy',
+  'reference',
+  'sygnatura',
+  'akt',
+  'umowy',
+  'umowa',
+  'klienta',
+  'klient',
+  'sprawy',
+  'sprawa',
+  'zamówienia',
+  'faktury',
+  'rachunku',
+  'kundennummer',
+  'vertragsnummer',
+  'policennummer',
+  'versicherungsscheinnummer',
+  'aktenzeichen',
+  'vorgangsnummer',
+  'geschäftszeichen',
+  'mitgliedsnummer',
+  'auftragsnummer',
+  'rechnungsnummer',
+  'kontonummer',
+  'bestellnummer',
+  'fallnummer',
+  'mandantennummer',
+  'referenznummer',
+  'diagnose',
+  'diagnoza',
+  'rozpoznanie',
+  'recepta',
+  'rezept',
+  'befund',
+  'überweisung',
+  'skierowanie',
+  'medikament',
+  'medication',
+  'diagnosis',
+  'prescription',
+  'referral',
+  'patient',
+  'pacjent',
+  'doctor',
+  'arzt',
+  'klinik',
+  'hospital',
+  'szpital',
+  'krankenhaus',
+  'krankenkasse',
+  'versicherung',
+  'room',
+  'sala',
+  'pokój',
+  'zimmer',
+  'gate',
+  'autobahn',
+  'din',
+  'cancer',
+  'zodiac',
+  'sign',
+  'depression',
+  'depresja',
+  'diabetes',
+  'cukrzyca',
+  'hypertension',
+  'nadciśnienie',
+  'operation',
+  'operacja',
+  'surgery',
+  'therapie',
+  'terapia',
   'spotkanie',
   'rozmowa',
   'zadanie',
@@ -605,6 +687,13 @@ export const KNOWN_SINGLE_NAMES = new Set([
   'aleksandra',
 ]);
 
+const MEDICAL_SPECIALTY_ROOTS =
+  'kardi|cardi|onk|onc|neur|dermat|endokryn|endokrin|endocrin|ginek|gynäk|gynec|ur|hemat|hämat|haemat|pulmon|pulm|pneum|reumat|rheumat|nefr|nephr|gastroenter|gastr|hepat|oftalm|ophthalm|otolaryng|laryng|alerg|allerg|diabet|geront|neonat|andr|prokt|proct|fleb|phleb|anestezj|anästhesi|anesthesi|radi|pat|path|histopat|histopath|immun|wirus|vir|bakteri|bacteri|mikrobi|microbi|toksyk|toxik|toxic|seksu|sex|epidemi|farmak|pharmak|pharmac|embri|embry|angi|audi|traumat|balne|wener|vener|trych|trich|transplant|stomat|periodont|parodont|sen|somn|psych|alg';
+
+const MEDICAL_SPECIALTY_CORE = `(?:(?:${MEDICAL_SPECIALTY_ROOTS})olog\\p{L}*|(?:ped|pädi|paedi|psych|ger|bar|pod|fon|phon|phys|fysj)iatr\\p{L}*|(?:neuro|kardio|cardio|orto|ortho|onk|onc|plastyczn|plastic|naczyniow|vascular|dziecięc|pediatric|paediatric|szczękow|maxillofacial|viszeral|gefäß|unfall|kinder|herz|thorax)?chirurg\\p{L}*|surgeon\\p{L}*|surger(?:y|ies)|surgical\\p{L}*|(?:fizjo|physio|psycho|ergo|radio|chemo|chemio|immuno|hormono|kinezy|hipo|neuro|strahlen)?(?:therap(?:eut|ist|y|ie|ies)|terap(?:eut|i[aąęię]|ii|yj))\\p{L}*|ortoped\\p{L}*|orthop(?:ae|ä|e)d\\p{L}*|ortodont\\p{L}*|orthodont\\p{L}*|kieferorthopäd\\p{L}*|okulist\\p{L}*|augenärzt\\p{L}*|augenarzt\\p{L}*|optometr\\p{L}*|dentyst\\p{L}*|zahnärzt\\p{L}*|zahnarzt\\p{L}*|dentist\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)ärzt\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)arzt\\p{L}*|lekarz\\p{L}*|lekark\\p{L}*|lekarsk\\p{L}*|internist\\p{L}*|physician\\p{L}*|allergist\\p{L}*|anästhesist\\p{L}*|anesthetist\\p{L}*|anaesthetist\\p{L}*|położn\\p{L}*|hebamme\\p{L}*|midwi(?:fe|ves)|pielęgniar\\p{L}*|krankenschwester\\p{L}*|krankenpfleg\\p{L}*|neuropat\\p{L}*|neuropath\\p{L}*|kardiopat\\p{L}*|cardiopath\\p{L}*|kardiomiopat\\p{L}*|cardiomyopath\\p{L}*|retinopat\\p{L}*|retinopath\\p{L}*|nefropat\\p{L}*|nephropath\\p{L}*|osteopat\\p{L}*|osteopath\\p{L}*|homeopat\\p{L}*|homeopath\\p{L}*|miopat\\p{L}*|myopath\\p{L}*|patomorfolog\\p{L}*)`;
+
+const MEDICAL_SPECIALTY_REGEX = new RegExp(`^${MEDICAL_SPECIALTY_CORE}$`, 'iu');
+
 /**
  * Validates whether a single captured word after a preposition qualifies as a legitimate person name.
  * Prevents non-name common nouns (e.g. "mlekiem", "chlebem", "sobą") from being masked as PERSON.
@@ -614,6 +703,7 @@ export function isValidSingleName(word: string): boolean {
   if (lower.length < 2) return false;
   if (EXCLUDED_NAME_WORDS.has(lower)) return false;
   if (TEMPORAL_STOP_WORDS.has(lower)) return false;
+  if (MEDICAL_SPECIALTY_REGEX.test(lower)) return false;
   if (INTERNATIONAL_CITIES.some((c) => c.toLowerCase() === lower)) return false;
 
   // 1. In known name inflection dictionaries (keys or values)
@@ -942,10 +1032,343 @@ export function calculateRisk(count: number, types: PIIType[]): RiskLevel {
   ) {
     return 'HIGH';
   }
-  if (count === 2 || types.includes('AMOUNT_MONEY') || types.includes('ADDRESS')) {
+  if (
+    count === 2 ||
+    types.includes('CUSTOMER_ID') ||
+    types.includes('AMOUNT_MONEY') ||
+    types.includes('ADDRESS')
+  ) {
     return 'MEDIUM';
   }
   return 'LOW';
+}
+
+const NON_PHARMA_DOSAGE_WORDS = new Set([
+  // English food, drink, household, container, preposition, verb
+  'sugar',
+  'salt',
+  'caffeine',
+  'protein',
+  'water',
+  'milk',
+  'coffee',
+  'tea',
+  'juice',
+  'oil',
+  'butter',
+  'cream',
+  'flour',
+  'honey',
+  'vinegar',
+  'wine',
+  'beer',
+  'alcohol',
+  'ethanol',
+  'soda',
+  'cola',
+  'lemonade',
+  'broth',
+  'soup',
+  'sauce',
+  'yogurt',
+  'kefir',
+  'syrup',
+  'sodium',
+  'potassium',
+  'fiber',
+  'fat',
+  'carbs',
+  'carbohydrates',
+  'calories',
+  'glucose',
+  'fructose',
+  'sucrose',
+  'lactose',
+  'dose',
+  'dosage',
+  'serving',
+  'cup',
+  'bottle',
+  'glass',
+  'jar',
+  'can',
+  'pack',
+  'packet',
+  'bag',
+  'box',
+  'drop',
+  'drops',
+  'spoon',
+  'teaspoon',
+  'tablespoon',
+  'add',
+  'pour',
+  'drink',
+  'take',
+  'give',
+  'use',
+  'contains',
+  'about',
+  'around',
+  'over',
+  'under',
+  'approx',
+  'only',
+  'just',
+  'max',
+  'min',
+  'per',
+  'with',
+  'without',
+  'from',
+  'into',
+  'onto',
+  'for',
+  'and',
+  'the',
+  'this',
+  'that',
+  'some',
+  'more',
+  'less',
+  'each',
+  'every',
+  'paint',
+  'ink',
+  'fuel',
+  'gasoline',
+  'petrol',
+  'diesel',
+  'coolant',
+  'bleach',
+  'detergent',
+  'soap',
+  'shampoo',
+  'conditioner',
+  'lotion',
+  'perfume',
+  'cologne',
+  'glue',
+  'resin',
+  'epoxy',
+  'acid',
+  'solvent',
+  'sample',
+  'solution',
+  'volume',
+  'capacity',
+  'liquid',
+  'fluid',
+  'weight',
+  'mass',
+  'amount',
+  'total',
+  'daily',
+  'limit',
+  'exceeds',
+  'espresso',
+  'latte',
+  'cappuccino',
+  'smoothie',
+  'cocktail',
+  'whiskey',
+  'vodka',
+  'rum',
+  'gin',
+  'tequila',
+  'brandy',
+  'champagne',
+  'cider',
+  // Polish food, drink, household, container, preposition, verb
+  'cukier',
+  'cukru',
+  'sól',
+  'soli',
+  'kofeina',
+  'kofeiny',
+  'kofeinę',
+  'białko',
+  'białka',
+  'woda',
+  'wody',
+  'wodę',
+  'mleko',
+  'mleka',
+  'kawa',
+  'kawy',
+  'kawę',
+  'herbata',
+  'herbaty',
+  'herbatę',
+  'sok',
+  'soku',
+  'olej',
+  'oleju',
+  'oliwa',
+  'oliwy',
+  'masło',
+  'masła',
+  'śmietana',
+  'śmietany',
+  'mąka',
+  'mąki',
+  'miód',
+  'miodu',
+  'ocet',
+  'octu',
+  'wino',
+  'wina',
+  'piwo',
+  'piwa',
+  'alkohol',
+  'alkoholu',
+  'syrop',
+  'syropu',
+  'sód',
+  'sodu',
+  'błonnik',
+  'tłuszcz',
+  'tłuszczu',
+  'węglowodany',
+  'kalorie',
+  'butelka',
+  'butelki',
+  'szklanka',
+  'szklanki',
+  'kubek',
+  'kubka',
+  'łyżka',
+  'łyżki',
+  'łyżeczka',
+  'łyżeczki',
+  'porcja',
+  'porcji',
+  'dawka',
+  'dawki',
+  'około',
+  'ponad',
+  'maksymalnie',
+  'zawiera',
+  'dodać',
+  'wypić',
+  'wlać',
+  'brać',
+  'wziąć',
+  'podać',
+  'bez',
+  'dla',
+  'farba',
+  'farby',
+  'tusz',
+  'tuszu',
+  'paliwo',
+  'paliwa',
+  'benzyna',
+  'benzyny',
+  'wybielacz',
+  'mydło',
+  'mydła',
+  'szampon',
+  'szamponu',
+  'klej',
+  'kleju',
+  'żywica',
+  'kwas',
+  'rozpuszczalnik',
+  'próbka',
+  'roztwór',
+  'pojemność',
+  'objętość',
+  'płyn',
+  'płynu',
+  'ilość',
+  // German food, drink, household, container, preposition, verb
+  'zucker',
+  'salz',
+  'koffein',
+  'eiweiß',
+  'eiweiss',
+  'wasser',
+  'milch',
+  'kaffee',
+  'tee',
+  'saft',
+  'sahne',
+  'mehl',
+  'honig',
+  'essig',
+  'wein',
+  'bier',
+  'sirup',
+  'natrium',
+  'ballaststoffe',
+  'fett',
+  'kohlenhydrate',
+  'kalorien',
+  'flasche',
+  'glas',
+  'tasse',
+  'löffel',
+  'teelöffel',
+  'esslöffel',
+  'etwa',
+  'über',
+  'unter',
+  'nur',
+  'mit',
+  'von',
+  'pro',
+  'ohne',
+  'trinken',
+  'nehmen',
+  'geben',
+  'hinzufügen',
+  'enthält',
+  'farbe',
+  'tinte',
+  'kraftstoff',
+  'benzin',
+  'bleichmittel',
+  'waschmittel',
+  'seife',
+  'kleber',
+  'harz',
+  'säure',
+  'lösungsmittel',
+  'probe',
+  'lösung',
+  'volumen',
+  'inhalt',
+  'flüssigkeit',
+  'menge',
+]);
+
+function isExcludedCustomerIdCandidate(
+  candidate: string,
+  normalizedText: string,
+  valStart: number,
+  valEnd: number,
+): boolean {
+  if (candidate.length < 3 || !/\d/.test(candidate)) return true;
+  // Reject ISO dates YYYY-MM-DD
+  if (/^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/.test(candidate)) return true;
+  // Reject clock times HH:MM or HH:MM:SS
+  if (/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(candidate)) return true;
+
+  // Reject currency values (preceded by currency symbol or followed by currency/multiplier)
+  const beforeSlice = normalizedText.slice(Math.max(0, valStart - 4), valStart);
+  if (/(?:[$€£¥]|zł)\s*$/iu.test(beforeSlice)) return true;
+
+  const afterSlice = normalizedText.slice(valEnd, Math.min(normalizedText.length, valEnd + 16));
+  if (
+    /^\s*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro|k|tys\.?|mln|mld)(?!\p{L}))/iu.test(
+      afterSlice,
+    )
+  ) {
+    return true;
+  }
+
+  return false;
 }
 
 /**
@@ -1056,12 +1479,517 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
-  // 4b. Medical terms, diagnoses, and prescriptions in context across PL, DE, EN, FR
+  // 4b. Medical terms, diagnoses, referrals, and prescriptions in context across PL, DE, EN, FR
   const medicalRegex =
-    /(?<![\p{L}\p{N}])(?:diagnoza|rozpoznanie|recepta|skierowanie|leki|Diagnose|Rezept|ordonnance|diagnosis|prescription)(?![\p{L}\p{N}])(?:\s*[:-]\s*|\s+(?:na|dla|für|pour|for)\s+)[a-zA-Z0-9\p{L}\-+]+(?:\s+[a-zA-Z0-9\p{L}\-+]+){0,4}/giu;
+    /(?<![\p{L}\p{N}])(?:diagnoza|rozpoznanie|recepta|skierowanie|leki|Diagnose|Rezept|Befund|Überweisung|Medikament|ordonnance|diagnosis|prescription|referral|medication)(?![\p{L}\p{N}])(?:\s*[:-]\s*|\s+(?:na|dla|für|pour|for)\s+)[a-zA-Z0-9\p{L}\-+]+(?:\s+[a-zA-Z0-9\p{L}\-+]+){0,4}/giu;
+  const nonMedicalReferralTail =
+    /^(?:referral)\s*(?:[:-]|for)\s*(?:bonus|fee|program|link|code|reward|partner|commission|job|position|candidate|interview|client|customer|account)\b/iu;
+  const culinaryRecipeContext =
+    /^rezept\b.*\b(?:zucker|salz|wasser|milch|mehl|butter|sahne|honig|essig|kaffee|tee|kuchen|suppe|zutaten)\b/iu;
   for (const m of normalized.matchAll(medicalRegex)) {
+    if (
+      m.index !== undefined &&
+      !nonMedicalReferralTail.test(m[0]) &&
+      !culinaryRecipeContext.test(m[0])
+    ) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  // 4c. Validated ICD-10 diagnosis codes (decimal standalone + 3-char in clinical/ICD context)
+  const nonMedicalCodePrefixRegex =
+    /\b(?:room|sala|pok[oó]j|zimmer|raum|gate|bramka|platform|peron|gleis|autobahn|highway|route|droga|s-bahn|u-bahn|bus|tram|din|iso|form|formular|appendix|anhang|załącznik|table|tabela|fig|figure|rysunek|section|sekcja|part|część|floor|piętro|etage|building|budynek|gebäude|rack|port|slot|pin|version|ver|release|build|rev|model|type|typ|class|klasa|grade|level|stage|phase|faza|row|col|box|zone|strefa|sector|sektor|terminal|flight|lot|flug|train|pociąg|zug|track|tor|seat|miejsce|sitz|locker|szafka|schrank|aisle|alejka|gang|bay|dock|unit|server|node|hall|hala|stand|booth|block|blok|deck|berth|cabin|kabina|suite|shelf|półka|regal|desk|biurko|schreibtisch|b[üu]ro|office|biuro)\s*\.?\s*[:#-]?\s*$/iu;
+
+  const icd10DecimalRegex = /(?<![\p{L}\p{N}.])[A-TV-Z]\d{2}\.\d{1,2}[A-Z]?(?![\p{L}\p{N}.])/gu;
+  for (const m of normalized.matchAll(icd10DecimalRegex)) {
+    if (m.index !== undefined) {
+      const prefixSlice = normalized.slice(Math.max(0, m.index - 24), m.index);
+      if (!nonMedicalCodePrefixRegex.test(prefixSlice)) {
+        pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+      }
+    }
+  }
+
+  const icd10ShortContextRegex =
+    /\b(?:icd[- ]?10|icd|diagnosis|diagnose|diagnoza|rozpoznanie|befund|krankheit|choroba|epikryza|anamneza|wypis|symptome|objawy|kod(?:\s+choroby)?|patient|pacjent|arzt|lekarz|klinik|szpital|hospital|doctor|medical|medyczn\p{L}*|klinicz\p{L}*|zdrowotn\p{L}*|therap\p{L}*|terap\p{L}*|rezept|recepta|skierowanie|überweisung|kvnr|kranken\p{L}*)\b/iu;
+  const icd10ShortRegex = /(?<![\p{L}\p{N}.])[A-TV-Z]\d{2}(?![\p{L}\p{N}.])/gu;
+  for (const m of normalized.matchAll(icd10ShortRegex)) {
+    if (m.index !== undefined) {
+      const prefixSlice = normalized.slice(Math.max(0, m.index - 24), m.index);
+      if (nonMedicalCodePrefixRegex.test(prefixSlice)) continue;
+      const windowText = normalized.slice(
+        Math.max(0, m.index - 50),
+        Math.min(normalized.length, m.index + m[0].length + 50),
+      );
+      if (icd10ShortContextRegex.test(windowText)) {
+        pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+      }
+    }
+  }
+
+  // 4d. Prefix-free PL/DE/EN medical morphology (specialties, diagnostics/procedures, pathologies)
+  const specialtyMorphRegex = new RegExp(`${U_LEFT}${MEDICAL_SPECIALTY_CORE}${U_RIGHT}`, 'giu');
+  for (const m of normalized.matchAll(specialtyMorphRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const diagnosticAcronymRegex =
+    /(?<![\p{L}\p{N}])(?:USG|RTG|EKG|ECG|EEG|EMG|MRI|CT|PET)(?![\p{L}\p{N}])/gu;
+  for (const m of normalized.matchAll(diagnosticAcronymRegex)) {
+    if (m.index !== undefined) {
+      const windowText = normalized.slice(
+        Math.max(0, m.index - 25),
+        Math.min(normalized.length, m.index + m[0].length + 25),
+      );
+      if (
+        m[0] === 'PET' &&
+        /\b(?:bottle|flasche|butelk\p{L}*|recycl\p{L}*|plastic|plastik\p{L}*|dog|cat|animal|tier|zwierz\p{L}*)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        m[0] === 'CT' &&
+        /\b(?:connecticut|central\s+time|cst|cdt|timezone)\b/iu.test(windowText)
+      ) {
+        continue;
+      }
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const procedureMorphRegex = new RegExp(
+    `${U_LEFT}(?:biops\\p{L}*|endoskop\\p{L}*|endoscop\\p{L}*|kolonoskop\\p{L}*|colonoscop\\p{L}*|koloskop\\p{L}*|gastroskop\\p{L}*|gastroscop\\p{L}*|bronchoskop\\p{L}*|bronchoscop\\p{L}*|artroskop\\p{L}*|arthroscop\\p{L}*|laparoskop\\p{L}*|laparoscop\\p{L}*|cystoskop\\p{L}*|cystoscop\\p{L}*|mammograf\\p{L}*|mammograph\\p{L}*|tomograf\\p{L}*|tomograph\\p{L}*|scyntygraf\\p{L}*|scintigraph\\p{L}*|szintigraph\\p{L}*|angiograf\\p{L}*|angiograph\\p{L}*|koronarograf\\p{L}*|echokardiograf\\p{L}*|echocardiograph\\p{L}*|elektrokardiograf\\p{L}*|electrocardiograph\\p{L}*|rezonans\\p{L}*\\s+magnetyczn\\p{L}*|magnetic\\s+resonance|kernspintomograph\\p{L}*|magnetresonanztomograph\\p{L}*|ultrasonograf\\p{L}*|ultrasonograph\\p{L}*|ultraschall\\p{L}*|radioterap\\p{L}*|radiotherap\\p{L}*|strahlentherap\\p{L}*|chemioterap\\p{L}*|chemotherap\\p{L}*|immunoterap\\p{L}*|immunotherap\\p{L}*|dializ\\p{L}*|dialys\\p{L}*|hospitaliz\\p{L}*|hospitalis\\p{L}*|szczepien\\p{L}*|szczepionk\\p{L}*|impfung\\p{L}*|vaccinat\\p{L}*|transfuz\\p{L}*|transfus\\p{L}*|transplantac\\p{L}*|transplantation\\p{L}*|intubac\\p{L}*|intubat\\p{L}*|resekcj\\p{L}*|resektion\\p{L}*|resection|amputac\\p{L}*|amputat\\p{L}*|morfologi\\p{L}*\\s+krwi|blood\\s+test|blutbild|blutabnahme)${U_RIGHT}`,
+    'giu',
+  );
+  for (const m of normalized.matchAll(procedureMorphRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const guardedOperationRegex = new RegExp(
+    `${U_LEFT}(?:operacj\\p{L}*|operation)${U_RIGHT}`,
+    'giu',
+  );
+  const nonMedicalOperationContext =
+    /\b(?:bankow\p{L}*|wojskow\p{L}*|logiczn\p{L}*|systemow\p{L}*|finansow\p{L}*|matematycz\p{L}*|biznesow\p{L}*|handlow\p{L}*|komputerow\p{L}*|sieciow\p{L}*|policyjn\p{L}*|militarn\p{L}*|bojow\p{L}*|specjaln\p{L}*|bank\p{L}*|banking|military|logical|logic|system\p{L}*|financial|math\p{L}*|arithmetic|business|commercial|software|computer|database|file|disk|network|crud|deployment|rechen\p{L}*|geschäft\p{L}*|zahlungs\p{L}*|kredit\p{L}*|militär\p{L}*|mode\s+of|out\s+of|normal\s+operation|in\s+operation)\b/iu;
+  for (const m of normalized.matchAll(guardedOperationRegex)) {
+    if (m.index !== undefined) {
+      const windowText = normalized.slice(
+        Math.max(0, m.index - 40),
+        Math.min(normalized.length, m.index + m[0].length + 40),
+      );
+      if (!nonMedicalOperationContext.test(windowText)) {
+        pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+      }
+    }
+  }
+
+  const pathologyTerms = [
+    // Polish pathologies
+    'cukrzyc\\p{L}*',
+    'nadciśnien\\p{L}*',
+    'niedociśnien\\p{L}*',
+    'nowotw\\p{L}*',
+    'zapalen\\p{L}*',
+    'depresj\\p{L}*',
+    'zawał\\p{L}*',
+    'udar(?:u|em|ze|y|ów|owy\\p{L}*)?',
+    'astm\\p{L}*',
+    'alergi\\p{L}*',
+    'alergiczn\\p{L}*',
+    'anemi\\p{L}*',
+    'niedokrwistoś\\p{L}*',
+    'hashimoto',
+    'endometrioz\\p{L}*',
+    'osteoporoz\\p{L}*',
+    'schizofreni\\p{L}*',
+    'migren\\p{L}*',
+    'artretyzm\\p{L}*',
+    'reumatyzm\\p{L}*',
+    'chorob\\p{L}*',
+    'padaczk\\p{L}*',
+    'gruźlic\\p{L}*',
+    'żółtaczk\\p{L}*',
+    'białaczk\\p{L}*',
+    'czerniak\\p{L}*',
+    'chłoniak\\p{L}*',
+    'szpiczak\\p{L}*',
+    'tarczyc\\p{L}*',
+    'niedoczynnoś\\p{L}*',
+    'nadczynnoś\\p{L}*',
+    'insulinoopornoś\\p{L}*',
+    'zakrzepic\\p{L}*',
+    'arytmi\\p{L}*',
+    'miażdżyc\\p{L}*',
+    'niewydolnoś\\p{L}*',
+    'wrzod\\p{L}*',
+    'refluks\\p{L}*',
+    'celiaki\\p{L}*',
+    'łuszczyc\\p{L}*',
+    'egzem\\p{L}*',
+    'jaskr\\p{L}*',
+    'zaćm\\p{L}*',
+    'skolioz\\p{L}*',
+    'dyskopati\\p{L}*',
+    'rwa\\s+kulszow\\p{L}*',
+    'złamani\\p{L}*',
+    'gorączk\\p{L}*',
+    'infekcj\\p{L}*',
+    'zakażen\\p{L}*',
+    'seps\\p{L}*',
+    'gryp\\p{L}*',
+    'bezsennoś\\p{L}*',
+    'autyzm\\p{L}*',
+    'demencj\\p{L}*',
+    'borelioz\\p{L}*',
+    'stwardnien\\p{L}*\\s+rozsian\\p{L}*',
+    '(?:rak(?:a|u|iem)?\\s+(?:płuc|piersi|jelit\\p{L}*|prostat\\p{L}*|trzustk\\p{L}*|żołądk\\p{L}*|skóry|szyjki|wątroby|nerk\\p{L}*|tarczycy|pęcherza|mózgu|jajnik\\p{L}*|gardła|krtani|przełyku)|(?:zdiagnozowano|podejrzenie|leczenie|operacj[aęi]|przerzuty)\\s+raka?)',
+    // German pathologies
+    '\\p{L}*entzündung\\p{L}*',
+    '\\p{L}*krebs\\p{L}*',
+    'diabetes\\p{L}*',
+    'bluthochdruck\\p{L}*',
+    'hypertonie',
+    'hypotonie',
+    'herzinfarkt\\p{L}*',
+    'myokardinfarkt\\p{L}*',
+    'infarkt\\p{L}*',
+    'schlaganfall\\p{L}*',
+    'asthma\\p{L}*',
+    'allergi\\p{L}*',
+    'anämi\\p{L}*',
+    'endometrios\\p{L}*',
+    'osteoporos\\p{L}*',
+    'schizophreni\\p{L}*',
+    'migrän\\p{L}*',
+    'rheumat\\p{L}*',
+    'epileps\\p{L}*',
+    'tuberkulos\\p{L}*',
+    'hepatit\\p{L}*',
+    'leukämi\\p{L}*',
+    'melanom\\p{L}*',
+    'lymphom\\p{L}*',
+    'myelom\\p{L}*',
+    'schilddrüs\\p{L}*',
+    'hypothyreos\\p{L}*',
+    'hyperthyreos\\p{L}*',
+    'insulinresistenz',
+    'thrombos\\p{L}*',
+    'emboli\\p{L}*',
+    'arrhythmi\\p{L}*',
+    'vorhofflimmern',
+    'arterioskleros\\p{L}*',
+    'insuffizienz\\p{L}*',
+    'geschwür\\p{L}*',
+    'zöliakie',
+    'psorias\\p{L}*',
+    'schuppenflechte',
+    'ekzem\\p{L}*',
+    'glaukom\\p{L}*',
+    'katarakt',
+    'skolios\\p{L}*',
+    'bandscheibenvorfall',
+    'fraktur\\p{L}*',
+    'fieber',
+    'infekt\\p{L}*',
+    'schlafstörung\\p{L}*',
+    'demenz',
+    'borrelios\\p{L}*',
+    '(?:kopf|rücken|brust|bauch|magen|gelenk|zahn|hals|ohr|muskel|nerven)schmerz\\p{L}*',
+    '(?:schlaf|ess|angst|panik|stoffwechsel|herzrhythmus|durchblutungs)störung\\p{L}*',
+    'depression\\p{L}*',
+    // English & Latin clinical pathologies / morphological -itis/-osis/-oma
+    'pneumonia',
+    'hypertension',
+    'hypotension',
+    'carcinoma\\p{L}*',
+    'adenocarcinoma\\p{L}*',
+    'sarcoma\\p{L}*',
+    'sarkom\\p{L}*',
+    'leukemia',
+    'leukaemia',
+    'melanoma',
+    'lymphoma',
+    'myeloma',
+    'cancer',
+    'arthritis',
+    'osteoarthritis',
+    'allergic',
+    'anemia',
+    'anaemia',
+    'endometriosis',
+    'osteoporosis',
+    'schizophrenia',
+    'migraine\\p{L}*',
+    'epilepsy',
+    'seizure\\p{L}*',
+    'tuberculosis',
+    'cirrhosis',
+    'celiac',
+    'psoriasis',
+    'eczema',
+    'glaucoma',
+    'cataract',
+    'scoliosis',
+    'sciatica',
+    'fracture',
+    'fever',
+    'infection\\p{L}*',
+    'sepsis',
+    'influenza',
+    'insomnia',
+    'autism',
+    'dementia',
+    'alzheimer\\p{L}*',
+    'parkinson\\p{L}*',
+    'multiple\\s+sclerosis',
+    'atrial\\s+fibrillation',
+    'myocardial\\s+infarction',
+    'heart\\s+attack',
+    'covid(?:-?19)?',
+    'coronavirus',
+    'koronawirus\\p{L}*',
+    '\\p{L}{3,}(?:[bcdfghjklmnpqrstvwxz]|e|o)itis',
+    'fibros\\p{L}*',
+    'stenos\\p{L}*',
+    'necros\\p{L}*',
+    'nekros\\p{L}*',
+    'sarcoidos\\p{L}*',
+    'sarkoidos\\p{L}*',
+    'mycos\\p{L}*',
+    'mykos\\p{L}*',
+    'arthros\\p{L}*',
+    'artroz\\p{L}*',
+    'gliom\\p{L}*',
+    'meningiom\\p{L}*',
+    'adenom\\p{L}*',
+    'fibrom\\p{L}*',
+    'lipom\\p{L}*',
+    'hematom\\p{L}*',
+    'hämatom\\p{L}*',
+    '(?:had|suffered|after|prevent|risk\\s+of|ischemic|hemorrhagic|mini|mild|acute)\\s+(?:a\\s+)?stroke',
+    'stroke\\s+(?:patient|unit|ward|recovery|rehab|symptoms|victim|survivor)',
+  ];
+  const pathologyRegex = new RegExp(`${U_LEFT}(?:${pathologyTerms.join('|')})${U_RIGHT}`, 'giu');
+  for (const m of normalized.matchAll(pathologyRegex)) {
+    if (m.index !== undefined) {
+      const valLower = m[0].toLowerCase();
+      const windowText = normalized.slice(
+        Math.max(0, m.index - 45),
+        Math.min(normalized.length, m.index + m[0].length + 45),
+      );
+      if (
+        (valLower.includes('cancer') || valLower.includes('krebs') || valLower.startsWith('rak')) &&
+        /\b(?:zodiac|astrolog\p{L}*|horoscope|horoskop|sternzeichen|zodiak\p{L}*|constellation|star\s+sign|zupa|zup\p{L}*|rzeczny|flusskrebs|krebssuppe|krebsgang)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        valLower.startsWith('depres') &&
+        /\b(?:economic|gospodarcz\p{L}*|ekonomiczn\p{L}*|great\s+depression|financial|market|rynk\p{L}*|wirtschaft\p{L}*|konjunktur\p{L}*|weather|pogod\p{L}*|niżow\p{L}*|barycz\p{L}*|tropical|terenu)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        valLower.startsWith('zawał') &&
+        /\b(?:pracy|obowiązk\p{L}*|zadań|roboty|termin\p{L}*|maili)\b/iu.test(windowText)
+      ) {
+        continue;
+      }
+      if (
+        valLower.startsWith('zapalen') &&
+        /\b(?:światła|lamp\p{L}*|ognia|papieros\p{L}*|świec\p{L}*|silnika|gazu|znicz\p{L}*)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        (valLower.startsWith('złamani') || valLower === 'fracture') &&
+        /\b(?:prawa|hasła|hasł|zasad|regulamin|szyfr|kod|rekord|przepis|umow|password|law|rule|code|encryption)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        (valLower.startsWith('gorączk') || valLower === 'fever' || valLower === 'fieber') &&
+        /\b(?:złota|zakupów|sobotniej|gold\s+fever|cabin\s+fever|goldrausch|kaufrausch)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (
+        (valLower.startsWith('infek') || valLower.startsWith('infect')) &&
+        /\b(?:computer|komputer\p{L}*|software|malware|system|server|network|ransomware|trojan)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  // 4e. Quantitative lab biomarkers & vital signs
+  const hba1cEgfrRegex =
+    /(?<![\p{L}\p{N}])(?:HbA1c|eGFR)(?:\s*[:=]?\s*(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|ml\/min(?:\/1\.73\s*m2)?))?)?(?![\p{L}\p{N}])/gu;
+  for (const m of normalized.matchAll(hba1cEgfrRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const labAbbrevValueRegex =
+    /(?<![\p{L}\p{N}])(?:TSH|CRP|PSA|INR|ALT|AST|GGT|LDH|LDL|HDL|VLDL|D-dimer|NT-proBNP|BNP)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L))?(?![\p{L}\p{N}])/gu;
+  for (const m of normalized.matchAll(labAbbrevValueRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const namedBiomarkerRegex =
+    /(?<![\p{L}\p{N}])(?:ferritin|ferrytyn\p{L}*|hemoglobin\p{L}*|hämoglobin\p{L}*|creatinin\p{L}*|kreatynin\p{L}*|troponin\p{L}*|bilirubin\p{L}*|cholesterol\p{L}*|trigliceryd\p{L}*|triglycerid\p{L}*|leukocyt\p{L}*|erytrocyt\p{L}*|thrombozyt\p{L}*)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L|G\/L|T\/L|K\/µL))?(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(namedBiomarkerRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const clinicalUnitRegex =
+    /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?\s*(?:mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|U\/L)(?![\p{L}\p{N}])/gu;
+  for (const m of normalized.matchAll(clinicalUnitRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  const bloodPressureRegex =
+    /(?<![\p{L}\p{N}])(?:(?:BP|RR|ciśnienie(?:\s+krwi|\s+tętnicze)?|blood\s+pressure|Blutdruck)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}(?:\s*mm\s*Hg)?|\d{2,3}\s*\/\s*\d{2,3}\s*mm\s*Hg)(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(bloodPressureRegex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  // 4f. Guarded clinical pharmacology dosage patterns
+  const pharmaDosageRegex =
+    /(?<![\p{L}\p{N}])((?:vitamin|witamina)\s+[a-z0-9]{1,3}|[\p{L}][\p{L}\d-]{2,30})\s+(\d+(?:[.,]\d+)?)\s*(mg|mcg|µg|ug|IU|ml)(?![\p{L}\p{N}/])/giu;
+  for (const m of normalized.matchAll(pharmaDosageRegex)) {
+    if (m.index !== undefined && m[1]) {
+      const drugWord = m[1].trim().toLowerCase();
+      if (NON_PHARMA_DOSAGE_WORDS.has(drugWord)) continue;
+      if (EXCLUDED_NAME_WORDS.has(drugWord) || TEMPORAL_STOP_WORDS.has(drugWord)) continue;
+      pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
+    }
+  }
+
+  // 5. CUSTOMER_ID (Priority 5)
+  const customerIdLabels = [
+    'Kundennummer',
+    'Kunden-Nr\\.?',
+    'Kd\\.?-?Nr\\.?',
+    'Nr\\.?\\s+klienta',
+    'Numer\\s+klienta',
+    'Vertragsnummer',
+    'Vertrags-Nr\\.?',
+    'Numer\\s+umowy',
+    'Nr\\.?\\s+umowy',
+    'Policennummer',
+    'Policen-Nr\\.?',
+    'Versicherungsscheinnummer',
+    'Aktenzeichen',
+    'Vorgangsnummer',
+    'Geschäftszeichen',
+    'Nr\\.?\\s+sprawy',
+    'Numer\\s+sprawy',
+    'Sygnatura\\s+akt',
+    'Sygn\\.\\s+akt',
+    'Mitgliedsnummer',
+    'Auftragsnummer',
+    'Rechnungsnummer',
+    'Kontonummer',
+    'Bestellnummer',
+    'Fallnummer',
+    'Mandantennummer',
+    'Referenznummer',
+    'Nr\\.?\\s+zamówienia',
+    'Numer\\s+zamówienia',
+    'Nr\\.?\\s+faktury',
+    'Numer\\s+faktury',
+    'Nr\\.?\\s+rachunku',
+    'Numer\\s+rachunku',
+    'Nr\\.?\\s+konta',
+    'Numer\\s+konta',
+    'Nr\\.?\\s+członkowski(?:ego)?',
+    'Numer\\s+członkowski(?:ego)?',
+    'Customer\\s+ID',
+    'Customer\\s+No\\.?',
+    'Customer\\s+Number',
+    'Client\\s+ID',
+    'Client\\s+No\\.?',
+    'Client\\s+Number',
+    'Contract\\s+Number',
+    'Contract\\s+ID',
+    'Contract\\s+No\\.?',
+    'Case\\s+ID',
+    'Case\\s+Number',
+    'Case\\s+No\\.?',
+    'Account\\s+Number',
+    'Account\\s+ID',
+    'Account\\s+No\\.?',
+    'Member\\s+ID',
+    'Member\\s+Number',
+    'Member\\s+No\\.?',
+    'Subscriber\\s+ID',
+    'Subscriber\\s+Number',
+    'Subscriber\\s+No\\.?',
+    'Order\\s+ID',
+    'Order\\s+Number',
+    'Order\\s+No\\.?',
+    'Invoice\\s+ID',
+    'Invoice\\s+Number',
+    'Invoice\\s+No\\.?',
+    'Policy\\s+ID',
+    'Policy\\s+Number',
+    'Policy\\s+No\\.?',
+  ];
+
+  const customerLabelRegex = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${customerIdLabels.join('|')})(?:\\s*(?:is|ist|to|lautet)\\s+|\\s*(?:nr\\.?|no\\.?)\\s*[:=#-]?\\s*|\\s*[:=#]\\s*|\\s+-\\s+|\\s+)((?:(?:[IVX]{1,4}|\\d{1,3})\\s+[A-Za-z]{1,4}\\s+\\d+\\/\\d{2,4}|[A-Za-z0-9][A-Za-z0-9/_-]{1,29}))(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  for (const m of normalized.matchAll(customerLabelRegex)) {
+    if (m.index !== undefined && m[1]) {
+      const rawVal = m[1];
+      const valOffset = m[0].lastIndexOf(rawVal);
+      const valStart = m.index + valOffset;
+      const trimmedVal = rawVal.replace(/[./_-]+$/, '');
+      const valEnd = valStart + trimmedVal.length;
+      if (!isExcludedCustomerIdCandidate(trimmedVal, normalized, valStart, valEnd)) {
+        pushMappedMatch('CUSTOMER_ID', valStart, valEnd);
+      }
+    }
+  }
+
+  const prefixedCustomerIdRegex =
+    /(?<![\p{L}\p{N}])(?:KD|CUST|VN|AZ|CTR|ACC)-\d[A-Z0-9-]{2,}(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(prefixedCustomerIdRegex)) {
+    if (m.index !== undefined) {
+      const trimmed = m[0].replace(/-+$/, '');
+      if (trimmed.length >= 5) {
+        pushMappedMatch('CUSTOMER_ID', m.index, m.index + trimmed.length);
+      }
     }
   }
 
@@ -1240,13 +2168,37 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   for (const m of normalized.matchAll(pairRegex)) {
     if (m.index !== undefined) {
       const candidateWords = m[0].split(/\s+/);
-      const lowerVal = m[0].toLowerCase();
-      const nonParticleWords = filterNonParticleWords(candidateWords);
+      let trimStartCount = 0;
+      while (candidateWords.length - trimStartCount >= 2) {
+        const firstLower = candidateWords[trimStartCount].toLowerCase().replace(/[.,]/g, '');
+        if (
+          EXCLUDED_NAME_WORDS.has(firstLower) ||
+          TEMPORAL_STOP_WORDS.has(firstLower) ||
+          MEDICAL_SPECIALTY_REGEX.test(firstLower)
+        ) {
+          trimStartCount++;
+        } else {
+          break;
+        }
+      }
+
+      const trimmedWords = candidateWords.slice(trimStartCount);
+      if (trimmedWords.length < 2) continue;
+
+      const trimmedText = trimmedWords.join(' ');
+      const trimOffset = trimStartCount > 0 ? m[0].indexOf(trimmedText) : 0;
+      const lowerVal = trimmedText.toLowerCase();
+      const nonParticleWords = filterNonParticleWords(trimmedWords);
       const isExcluded =
         INTERNATIONAL_CITIES.some((c) => c.toLowerCase() === lowerVal) ||
-        nonParticleWords.some((w) => EXCLUDED_NAME_WORDS.has(w) || TEMPORAL_STOP_WORDS.has(w));
+        nonParticleWords.some(
+          (w) =>
+            EXCLUDED_NAME_WORDS.has(w) ||
+            TEMPORAL_STOP_WORDS.has(w) ||
+            MEDICAL_SPECIALTY_REGEX.test(w),
+        );
       if (!isExcluded) {
-        const span = toOrigSpan(m.index, m.index + m[0].length);
+        const span = toOrigSpan(m.index + trimOffset, m.index + trimOffset + trimmedText.length);
         if (span) {
           const alreadyMatched = initialPersonMatches.some(
             (existing) =>
@@ -1286,7 +2238,13 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       INTERNATIONAL_CITIES.some((c) => c.toLowerCase() === lowerVal) ||
       EXCLUDED_NAME_WORDS.has(lowerVal) ||
       TEMPORAL_STOP_WORDS.has(lowerVal) ||
-      checkWords.some((w) => EXCLUDED_NAME_WORDS.has(w) || TEMPORAL_STOP_WORDS.has(w));
+      MEDICAL_SPECIALTY_REGEX.test(lowerVal) ||
+      checkWords.some(
+        (w) =>
+          EXCLUDED_NAME_WORDS.has(w) ||
+          TEMPORAL_STOP_WORDS.has(w) ||
+          MEDICAL_SPECIALTY_REGEX.test(w),
+      );
     if (isCityOrExcluded) return;
 
     if (words.length === 1 && !isValidSingleName(words[0])) {
@@ -1435,9 +2393,11 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   // Scan candidate 6-16 character alphanumeric tokens within +-30 chars of trigger keywords
   const candidateIdRegex = /(?<![\p{L}\p{N}])[A-Za-z0-9\-_]{6,16}(?![\p{L}\p{N}])/gu;
   const healthContextKeywords =
-    /\b(?:polisa|ubezpieczenie|ubezpieczenia|ubezpieczeniowa|ubezpieczeniowej|versichert|versicherung|polizze|krankenkasse|insurance|policy|health\s+card|recepta)\b/i;
+    /\b(?:polisa|ubezpieczenie|ubezpieczenia|ubezpieczeniowa|ubezpieczeniowej|versichert|versicherung|polizze|krankenkasse|insurance|policy|health\s+card|recepta)\b/iu;
   const nationalContextKeywords =
-    /\b(?:dowód|dowodu|ausweis|personalausweis|reisepass|paszport|national\s+id|citizen\s+id|id\s+card|identity\s+card|steuer)\b/i;
+    /\b(?:dowód|dowodu|ausweis|personalausweis|reisepass|paszport|national\s+id|citizen\s+id|id\s+card|identity\s+card|steuer)\b/iu;
+  const customerContextKeywords =
+    /\b(?:kundennummer|kd-?nr|vertragsnummer|policennummer|versicherungsscheinnummer|aktenzeichen|vorgangsnummer|geschäftszeichen|nr\.?\s+klienta|numer\s+klienta|numer\s+umowy|nr\.?\s+umowy|nr\.?\s+sprawy|sygnatura\s+akt|mitgliedsnummer|auftragsnummer|rechnungsnummer|customer\s+id|customer\s+no|client\s+id|contract\s+number|case\s+id|account\s+number|member\s+id|subscriber\s+id)\b/iu;
 
   for (const m of normalized.matchAll(candidateIdRegex)) {
     if (m.index !== undefined) {
@@ -1447,28 +2407,44 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       const span = toOrigSpan(m.index, m.index + val.length);
       if (!span) continue;
 
-      // Skip if already matched by an equal/higher-priority category (1..5)
-      // or if an existing match already covers the entire candidate span (e.g., "+48601234567" or "100000 PLN").
-      // Lower-priority partial overlaps (e.g., PHONE matching "987654321" inside "POL-987654321")
-      // are allowed through so resolveOverlaps() promotes the full Tier 3 ID.
-      const alreadyMatched = matches.some(
-        (existing) =>
-          span.startIndex < existing.endIndex &&
-          span.endIndex > existing.startIndex &&
-          (CATEGORY_PRIORITY[existing.type] <= CATEGORY_PRIORITY.EMAIL ||
-            (existing.startIndex <= span.startIndex && existing.endIndex >= span.endIndex)),
-      );
-      if (alreadyMatched) continue;
-
       const windowStart = Math.max(0, m.index - 30);
       const windowEnd = Math.min(normalized.length, m.index + val.length + 30);
       const windowText = normalized.substring(windowStart, windowEnd);
 
+      let targetType: PIIType | null = null;
       if (healthContextKeywords.test(windowText)) {
-        matches.push({ type: 'HEALTH_DATA', ...span });
+        targetType = 'HEALTH_DATA';
       } else if (nationalContextKeywords.test(windowText)) {
-        matches.push({ type: 'NATIONAL_ID', ...span });
+        targetType = 'NATIONAL_ID';
+      } else if (
+        customerContextKeywords.test(windowText) &&
+        !isExcludedCustomerIdCandidate(val, normalized, m.index, m.index + val.length)
+      ) {
+        targetType = 'CUSTOMER_ID';
       }
+
+      if (!targetType) continue;
+
+      // Skip if an existing equal/higher-priority match overlaps, or if an existing match
+      // strictly wraps a larger span (e.g., "+48601234567" or "100000 PLN") or is an explicit phone cue.
+      const beforeSlice = normalized.slice(Math.max(0, m.index - 16), m.index);
+      const hasExplicitPhoneCue = /\b(?:phone|tel|telefon|mobile|handy|fax)\s*[:#-]?\s*$/iu.test(
+        beforeSlice,
+      );
+      const alreadyMatched = matches.some(
+        (existing) =>
+          span.startIndex < existing.endIndex &&
+          span.endIndex > existing.startIndex &&
+          (CATEGORY_PRIORITY[existing.type] <= CATEGORY_PRIORITY[targetType] ||
+            (existing.startIndex <= span.startIndex &&
+              existing.endIndex >= span.endIndex &&
+              (existing.startIndex < span.startIndex ||
+                existing.endIndex > span.endIndex ||
+                (existing.type === 'PHONE' && hasExplicitPhoneCue)))),
+      );
+      if (alreadyMatched) continue;
+
+      matches.push({ type: targetType, ...span });
     }
   }
 

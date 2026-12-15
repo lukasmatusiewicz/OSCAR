@@ -17,6 +17,7 @@ const TYPE_CONFIG: Record<PIIType, { icon: string; label: string; color: string;
   ADDRESS: { icon: '📍', label: 'Address', color: '#0891b2', bg: '#ecfeff' },
   HEALTH_DATA: { icon: '🩺', label: 'Health Data', color: '#e11d48', bg: '#fff1f2' },
   NATIONAL_ID: { icon: '🪪', label: 'National ID', color: '#0284c7', bg: '#f0f9ff' },
+  CUSTOMER_ID: { icon: '🏷️', label: 'Customer ID', color: '#4f46e5', bg: '#eef2ff' },
 };
 
 export const TokenPreviewBadge: React.FC<TokenPreviewBadgeProps> = ({

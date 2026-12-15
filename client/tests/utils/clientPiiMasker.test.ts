@@ -40,4 +40,18 @@ describe('clientPiiMasker', () => {
     expect(result.sanitizedText).toBe('Check PESEL: [NATIONAL_ID_1] before filing');
     expect(result.detectedTokens).toEqual([{ token: '[NATIONAL_ID_1]', type: 'NATIONAL_ID' }]);
   });
+
+  it('masks CUSTOMER_ID and prefix-free HEALTH_DATA consistently via shared PiiDetector', () => {
+    const result = maskClientPii(
+      'Kundennummer 482910 has HbA1c 7.4% and Metformin 500 mg scheduled with nefrolog',
+    );
+
+    expect(result.hasPII).toBe(true);
+    expect(result.sanitizedText).not.toContain('482910');
+    expect(result.sanitizedText).not.toContain('HbA1c 7.4%');
+    expect(result.sanitizedText).not.toContain('Metformin 500 mg');
+    expect(result.sanitizedText).not.toContain('nefrolog');
+    expect(result.detectedTokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(true);
+    expect(result.detectedTokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+  });
 });

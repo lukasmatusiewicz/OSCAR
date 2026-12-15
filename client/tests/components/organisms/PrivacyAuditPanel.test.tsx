@@ -19,13 +19,16 @@ describe('PrivacyAuditPanel', () => {
           draftsAwaitingReviewCount: 2,
         }}
         onLogoutAndZeroKey={handleLogout}
-      />
+      />,
     );
 
     expect(screen.getByTestId('metric-email')).toHaveTextContent('2');
     expect(screen.getByTestId('metric-secret_key')).toHaveTextContent('1');
+    expect(screen.getByTestId('metric-customer_id')).toHaveTextContent('0');
     expect(screen.getByTestId('drafts-review-alert')).toHaveTextContent('2');
-    expect(screen.getByTestId('security-status-box')).toHaveTextContent(/webcrypto aes-256-gcm active/i);
+    expect(screen.getByTestId('security-status-box')).toHaveTextContent(
+      /webcrypto aes-256-gcm active/i,
+    );
     expect(screen.getByRole('status')).toHaveTextContent(/high privacy sensitivity/i);
 
     const logoutBtn = screen.getByTestId('logout-zero-key-btn');
@@ -55,7 +58,7 @@ describe('PrivacyAuditPanel', () => {
           hasActiveKey: true,
         }}
         onLogoutAndZeroKey={handleLogout}
-      />
+      />,
     );
 
     fireEvent.click(screen.getByTestId('logout-zero-key-btn'));
@@ -92,7 +95,7 @@ describe('PrivacyAuditPanel', () => {
         onInitializeKey={handleInitKey}
         simulateOffline={true}
         onToggleSimulateOffline={handleToggleOffline}
-      />
+      />,
     );
 
     const initBtn = screen.getByRole('button', { name: /init session key/i });

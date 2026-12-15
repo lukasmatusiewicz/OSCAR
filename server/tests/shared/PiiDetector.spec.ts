@@ -162,4 +162,227 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       expect(await PrivacyGuard.getPipeline()).toBeNull();
     });
   });
+
+  describe('Generalized Prefix-Free HEALTH_DATA & False-Positive Guardrails', () => {
+    it('detects unseen PL/DE/EN medical specialties, procedures, and pathologies without trigger prefixes', () => {
+      const positiveCases = [
+        { text: 'Konsultacja z nefrologiem w czwartek', expected: 'nefrologiem' },
+        { text: 'Wizyta u endokrynologa o 10:00', expected: 'endokrynologa' },
+        { text: 'Termin bei der Gynäkologin vereinbaren', expected: 'Gynäkologin' },
+        { text: 'Rücksprache mit dem Rheumatologen', expected: 'Rheumatologen' },
+        { text: 'Follow-up with pulmonologist next week', expected: 'pulmonologist' },
+        { text: 'Zaplanowana kolonoskopia oraz mammografia', expected: 'kolonoskopia' },
+        { text: 'Badanie EEG oraz EMG w pracowni', expected: 'EEG' },
+        { text: 'Kernspintomographie und Biopsie geplant', expected: 'Kernspintomographie' },
+        { text: 'PET scan scheduled for staging', expected: 'PET' },
+        { text: 'Lungenentzündung und Bluthochdruck abklären', expected: 'Lungenentzündung' },
+        { text: 'Podejrzenie Hashimoto oraz endometrioza', expected: 'Hashimoto' },
+        { text: 'Patient diagnosed with pancreatitis and myocarditis', expected: 'pancreatitis' },
+        { text: 'Pilna operacja wyrostka w klinice', expected: 'operacja' },
+        { text: 'Scheduled knee surgery on Tuesday', expected: 'surgery' },
+      ];
+
+      for (const { text, expected } of positiveCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === expected),
+          `Expected HEALTH_DATA "${expected}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.riskLevel).toBe('HIGH');
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+    });
+
+    it('detects validated ICD-10 decimal and contextual 3-char codes while rejecting non-medical codes', () => {
+      const validIcd = [
+        { text: 'Code E11.9 confirmed', code: 'E11.9' },
+        { text: 'Primary C50.9A documented', code: 'C50.9A' },
+        { text: 'Status I10.0 noted', code: 'I10.0' },
+        { text: 'ICD-10 I10 recorded', code: 'I10' },
+        { text: 'Diagnose J18 im Bericht', code: 'J18' },
+        { text: 'Kod choroby F32 w dokumentacji', code: 'F32' },
+      ];
+
+      for (const { text, code } of validIcd) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue.includes(code)),
+          `Expected ICD-10 "${code}" in "${text}"`,
+        ).toBe(true);
+      }
+
+      const nonMedicalCodes = [
+        'Meeting in Room B12 at noon',
+        'Drive along Autobahn A10 today',
+        'Print document on DIN A4 paper',
+        'Boarding at Gate C20 now',
+        'Upgrade release v10.2 and version V10.2',
+        'Patient waiting at Gate C20 near Room B12',
+      ];
+
+      for (const text of nonMedicalCodes) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `Unexpected HEALTH_DATA in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('detects lab biomarkers, vital signs, and guarded pharma dosages while rejecting food/household units', () => {
+      const labAndRx = [
+        { text: 'Wynik HbA1c 7.4% do kontroli', expected: 'HbA1c 7.4%' },
+        { text: 'Lab TSH 4.2 mIU/L elevated', expected: 'TSH 4.2 mIU/L' },
+        { text: 'Control CRP 32 mg/L and eGFR 58', expected: 'CRP 32 mg/L' },
+        { text: 'Pomiar RR 140/90 mmHg rano', expected: 'RR 140/90 mmHg' },
+        { text: 'Blutdruck 160/100 mmHg gemessen', expected: 'Blutdruck 160/100 mmHg' },
+        { text: 'Continue Metformin 500 mg daily', expected: 'Metformin 500 mg' },
+        { text: 'Switch to Levothyroxine 50 mcg', expected: 'Levothyroxine 50 mcg' },
+        { text: 'Euthyrox 75 µg morning dose', expected: 'Euthyrox 75 µg' },
+        { text: 'Supplement Vitamin D3 2000 IU', expected: 'Vitamin D3 2000 IU' },
+      ];
+
+      for (const { text, expected } of labAndRx) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === expected),
+          `Expected "${expected}" as HEALTH_DATA in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+      }
+
+      const foodAndHousehold = [
+        'Drink water 500 ml after workout',
+        'Recipe uses sugar 20 mg and salt 500 mg',
+        'Coffee has caffeine 100 mg and milk 250 ml',
+        'Shake with protein 30 mg',
+        'Dodaj cukier 20 mg, sól 5 mg, woda 500 ml, mleko 200 ml',
+        'Rezept: Zucker 10 mg, Salz 5 mg, Wasser 500 ml, Milch 200 ml',
+      ];
+
+      for (const text of foodAndHousehold) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `Unexpected HEALTH_DATA for food/household text "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('rejects everyday idioms and non-medical homographs', () => {
+      const idioms = [
+        'Her Cancer zodiac sign is July',
+        'Jego znak zodiaku rak oraz horoskop',
+        'Na obiad zupa z raków w restauracji',
+        'Analyzing the economic depression of 1929',
+        'Trudna depresja gospodarcza w regionie',
+        'W biurze jest zawał pracy przed końcem kwartału',
+        'Clean computer virus and fix software bug',
+        'Zlecona operacja bankowa i operacja logiczna oraz operacja systemowa i operacja wojskowa',
+        'Keep a healthy margin and zdrowy rozsądek',
+        'PET bottle recycling and Connecticut CT timezone',
+      ];
+
+      for (const text of idioms) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `Unexpected HEALTH_DATA in idiom "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+  });
+
+  describe('Generalized CUSTOMER_ID Detection & Non-Shadowing', () => {
+    it('detects multilingual customer, contract, case, and prefixed IDs cleanly', () => {
+      const cases = [
+        { text: 'Kundennummer 482910 prüfen', id: '482910' },
+        { text: 'Kd-Nr. 774411 aktualisieren', id: '774411' },
+        { text: 'KdNr: KD991122', id: 'KD991122' },
+        { text: 'Nr klienta KL-2026-0042', id: 'KL-2026-0042' },
+        { text: 'Numer umowy 2026/08/19 podpisany', id: '2026/08/19' },
+        { text: 'Vertragsnummer VN-884210', id: 'VN-884210' },
+        { text: 'Aktenzeichen: AZ-44190', id: 'AZ-44190' },
+        { text: 'Sygnatura akt II C 450/24', id: 'II C 450/24' },
+        { text: 'Nr sprawy SP-99210', id: 'SP-99210' },
+        { text: 'Rechnungsnummer RE-2026-0045', id: 'RE-2026-0045' },
+        { text: 'Customer ID: CUST-90312', id: 'CUST-90312' },
+        { text: 'Contract Number CTR-2026-001', id: 'CTR-2026-001' },
+        { text: 'Account Number ACC-77321', id: 'ACC-77321' },
+        { text: 'Member ID MEM-55102 and Subscriber ID SUB-88201', id: 'MEM-55102' },
+      ];
+
+      for (const { text, id } of cases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === id),
+          `Expected CUSTOMER_ID "${id}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+    });
+
+    it('rejects ISO dates, clock times, and currency amounts as CUSTOMER_ID', () => {
+      const nonIds = [
+        'Customer ID updated on 2026-12-15',
+        'Order Number scheduled 14:30 today',
+        'Account Number balance 500 EUR',
+        'Rechnungsnummer $450.00 offen',
+      ];
+
+      for (const text of nonIds) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID'),
+          `Unexpected CUSTOMER_ID in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('never shadows SECRET_KEY, IBAN, NATIONAL_ID, or HEALTH_DATA', () => {
+      const secretToken = 'sk-' + '1234567890abcdef1234567890';
+      const secretCase = maskDeterministicPii(`Account ID: ${secretToken}`);
+      expect(secretCase.tokens.every((t) => t.type === 'SECRET_KEY')).toBe(true);
+
+      const ibanCase = maskDeterministicPii('Account Number: DE89 3704 0044 0532 0130 00');
+      expect(ibanCase.tokens).toHaveLength(1);
+      expect(ibanCase.tokens[0].type).toBe('IBAN');
+
+      const peselCase = maskDeterministicPii('Nr klienta 90010112349');
+      expect(peselCase.tokens).toHaveLength(1);
+      expect(peselCase.tokens[0].type).toBe('NATIONAL_ID');
+
+      const kvnrCase = maskDeterministicPii('Policennummer: A123456789');
+      expect(kvnrCase.tokens).toHaveLength(1);
+      expect(kvnrCase.tokens[0].type).toBe('HEALTH_DATA');
+
+      const policyHealthCase = maskDeterministicPii('Insurance Policy Number: POL83726194');
+      expect(policyHealthCase.tokens).toHaveLength(1);
+      expect(policyHealthCase.tokens[0].type).toBe('HEALTH_DATA');
+    });
+
+    it('executes in bounded linear time (< 5ms typical, fast on adversarial long inputs without ReDoS)', () => {
+      const longAdversarial =
+        'Kundennummer: ' +
+        'A'.repeat(2000) +
+        ' ' +
+        'operacja '.repeat(200) +
+        'diagnoza: '.repeat(100) +
+        'CUST-123456';
+
+      const start = performance.now();
+      const res = maskDeterministicPii(longAdversarial);
+      const elapsed = performance.now() - start;
+
+      expect(
+        res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === 'CUST-123456'),
+      ).toBe(true);
+      expect(elapsed).toBeLessThan(50);
+
+      const typicalStart = performance.now();
+      maskDeterministicPii(
+        'Kundennummer 482910: HbA1c 7.4%, Metformin 500 mg, consultation with cardiologist in Berlin.',
+      );
+      expect(performance.now() - typicalStart).toBeLessThan(5);
+    });
+  });
 });

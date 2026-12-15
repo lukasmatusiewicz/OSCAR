@@ -389,6 +389,24 @@ describe('PrivacyGuard Engine Suite', () => {
         expect(res.sanitizedText).not.toContain(city);
       }
     });
+
+    it('detects Customer, Contract, and Case Identifiers (Priority 5: CUSTOMER_ID)', () => {
+      const samples = [
+        { text: 'Bitte Kundennummer 482910 im System prüfen.', expected: '482910' },
+        { text: 'Numer umowy 2026/08/19 wymaga podpisu.', expected: '2026/08/19' },
+        { text: 'Customer ID CUST-90312 is awaiting review.', expected: 'CUST-90312' },
+        { text: 'Aktenzeichen AZ-44190 für den Vorgang.', expected: 'AZ-44190' },
+      ];
+
+      for (const { text, expected } of samples) {
+        const res = PrivacyGuard.mask(text);
+        const custToken = res.tokens.find((t) => t.type === 'CUSTOMER_ID');
+        expect(custToken).toBeDefined();
+        expect(custToken?.originalValue).toBe(expected);
+        expect(res.sanitizedText).toContain('[CUSTOMER_ID_1]');
+        expect(res.sanitizedText).not.toContain(expected);
+      }
+    });
   });
 
   // =========================================================================
@@ -610,6 +628,45 @@ describe('PrivacyGuard Engine Suite', () => {
       for (let i = 0; i < all9Types.length - 1; i++) {
         const higherType = all9Types[i];
         const lowerType = all9Types[i + 1];
+
+        const candidateMatches = [
+          {
+            type: lowerType,
+            value: 'CandidateOverlapValue',
+            startIndex: 0,
+            endIndex: 21,
+          },
+          {
+            type: higherType,
+            value: 'CandidateOverlapValue',
+            startIndex: 0,
+            endIndex: 21,
+          },
+        ];
+
+        const resolved = PrivacyGuard.resolveOverlaps(candidateMatches);
+        expect(resolved).toHaveLength(1);
+        expect(resolved[0].type).toBe(higherType);
+      }
+    });
+
+    it('strictly enforces all 10 priority tiers (1: SECRET_KEY down to 10: ADDRESS) including CUSTOMER_ID', () => {
+      const all10Types: PIIType[] = [
+        'SECRET_KEY',
+        'IBAN',
+        'NATIONAL_ID',
+        'HEALTH_DATA',
+        'CUSTOMER_ID',
+        'EMAIL',
+        'PHONE',
+        'AMOUNT_MONEY',
+        'PERSON',
+        'ADDRESS',
+      ];
+
+      for (let i = 0; i < all10Types.length - 1; i++) {
+        const higherType = all10Types[i];
+        const lowerType = all10Types[i + 1];
 
         const candidateMatches = [
           {
@@ -968,6 +1025,26 @@ describe('PrivacyGuard Engine Suite', () => {
       }
     });
 
+    it('matches TOKEN_PATTERN across all 10 PII types including CUSTOMER_ID', () => {
+      const validTokens = [
+        '[SECRET_KEY_1]',
+        '[IBAN_10]',
+        '[NATIONAL_ID_7]',
+        '[HEALTH_DATA_12]',
+        '[CUSTOMER_ID_4]',
+        '[EMAIL_3]',
+        '[PHONE_99]',
+        '[AMOUNT_MONEY_42]',
+        '[PERSON_100]',
+        '[ADDRESS_55]',
+      ];
+
+      for (const token of validTokens) {
+        const regex = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
+        expect(regex.test(token)).toBe(true);
+      }
+    });
+
     it('asserts zero prefix collision with >= 15 entities (e.g. [PERSON_1] vs [PERSON_10])', () => {
       // 16 distinct person mappings
       const tokenMap = new Map<string, string>();
@@ -1269,6 +1346,32 @@ describe('PrivacyGuard Engine Suite', () => {
       const restored = rehydrate(maskResult.sanitizedText, maskResult.tokens);
       expect(restored).toBe(complexText);
     });
+
+    it('guarantees roundtrip invariance across all 10 GDPR categories including CUSTOMER_ID', () => {
+      const complexText =
+        'Meeting with Alice Newman to review invoice $1,500.00 for Kundennummer 482910.\n' +
+        'Please transfer to DE89 3704 0044 0532 0130 00 or notify contact@example.com.\n' +
+        'Call +49 170 1234567 if bearer token bearer abcdef1234567890abcdef123456 is compromised.\n' +
+        'Follow up at Friedrichstraße 42 in Berlin afterwards.\n' +
+        'PESEL obywatela: 90010112349, KVNR: A123456789, HbA1c 7.4%, Metformin 500 mg.';
+
+      const maskResult = PrivacyGuard.mask(complexText);
+
+      const detectedTypes = new Set(maskResult.tokens.map((t) => t.type));
+      expect(detectedTypes.has('SECRET_KEY')).toBe(true);
+      expect(detectedTypes.has('IBAN')).toBe(true);
+      expect(detectedTypes.has('NATIONAL_ID')).toBe(true);
+      expect(detectedTypes.has('HEALTH_DATA')).toBe(true);
+      expect(detectedTypes.has('CUSTOMER_ID')).toBe(true);
+      expect(detectedTypes.has('EMAIL')).toBe(true);
+      expect(detectedTypes.has('PHONE')).toBe(true);
+      expect(detectedTypes.has('AMOUNT_MONEY')).toBe(true);
+      expect(detectedTypes.has('PERSON')).toBe(true);
+      expect(detectedTypes.has('ADDRESS')).toBe(true);
+
+      const restored = rehydrate(maskResult.sanitizedText, maskResult.tokens);
+      expect(restored).toBe(complexText);
+    });
   });
 
   // =========================================================================
@@ -1335,6 +1438,13 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(res.tokens).toHaveLength(1);
       expect(res.tokens[0].type).toBe('HEALTH_DATA');
       expect(res.riskLevel).toBe('HIGH');
+    });
+
+    it('calculates MEDIUM when CUSTOMER_ID is present even if count is 1', () => {
+      const res = PrivacyGuard.mask('Customer ID: CUST-90312');
+      expect(res.tokens).toHaveLength(1);
+      expect(res.tokens[0].type).toBe('CUSTOMER_ID');
+      expect(res.riskLevel).toBe('MEDIUM');
     });
   });
 
