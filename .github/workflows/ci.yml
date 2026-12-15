@@ -139,6 +139,33 @@ jobs:
           npm --prefix server ci
           npm run eval:holdout
 
+  security-audit:
+    name: Dependency Security Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Audit Root, Server & Client Dependencies
+        run: |
+          npm ci
+          npm audit --audit-level=high
+          npm --prefix server ci
+          npm --prefix server audit --audit-level=high
+          npm --prefix client ci
+          npm --prefix client audit --audit-level=high
+
   e2e-playwright:
     name: Playwright Browser E2E Gate
     runs-on: ubuntu-latest

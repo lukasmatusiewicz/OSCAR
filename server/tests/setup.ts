@@ -64,7 +64,9 @@ vi.mock('firebase-admin/app', () => ({
 vi.mock('firebase-admin/firestore', () => {
   return {
     getFirestore: vi.fn(() => mockDb),
-    Firestore: vi.fn(() => mockDb),
+    Firestore: vi.fn(function () {
+      return mockDb;
+    }),
     QueryDocumentSnapshot,
     DocumentData,
   };

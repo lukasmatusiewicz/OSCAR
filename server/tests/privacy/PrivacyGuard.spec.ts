@@ -26,26 +26,26 @@ describe('PrivacyGuard Engine Suite', () => {
       const samples = [
         {
           text: 'Use auth bearer abcdef1234567890abcdef123456 for authorization',
-          expectedMatch: 'bearer abcdef1234567890abcdef123456'
+          expectedMatch: 'bearer abcdef1234567890abcdef123456',
         },
         {
           text: 'GitHub PAT is ghp_' + '1234567890abcdef1234567890abcdef1234 in git',
-          expectedMatch: 'ghp_' + '1234567890abcdef1234567890abcdef1234'
+          expectedMatch: 'ghp_' + '1234567890abcdef1234567890abcdef1234',
         },
         {
           text: 'Google AI key aiabcdef1234567890abcdef1234567890 is active',
-          expectedMatch: 'aiabcdef1234567890abcdef1234567890'
+          expectedMatch: 'aiabcdef1234567890abcdef1234567890',
         },
         {
           text: 'OpenAI key sk-' + '1234567890abcdef1234567890abcdef12 in config',
-          expectedMatch: 'sk-' + '1234567890abcdef1234567890abcdef12'
-        }
+          expectedMatch: 'sk-' + '1234567890abcdef1234567890abcdef12',
+        },
       ];
 
       for (const { text, expectedMatch } of samples) {
         const result = PrivacyGuard.mask(text);
         expect(result.tokens.length).toBeGreaterThanOrEqual(1);
-        const secretToken = result.tokens.find(t => t.type === 'SECRET_KEY');
+        const secretToken = result.tokens.find((t) => t.type === 'SECRET_KEY');
         expect(secretToken).toBeDefined();
         expect(secretToken?.originalValue).toBe(expectedMatch);
         expect(result.sanitizedText).not.toContain(expectedMatch);
@@ -104,7 +104,9 @@ describe('PrivacyGuard Engine Suite', () => {
 
       // German Steuer-ID / Steueridentifikationsnummer (formatted or with trigger)
       const germanSteuerFormatted = '03 245 678 912';
-      const resSteuerForm = PrivacyGuard.mask(`Steuernummer ist ${germanSteuerFormatted} bitte eintragen.`);
+      const resSteuerForm = PrivacyGuard.mask(
+        `Steuernummer ist ${germanSteuerFormatted} bitte eintragen.`,
+      );
       expect(resSteuerForm.tokens.length).toBeGreaterThanOrEqual(1);
       const steuerToken1 = resSteuerForm.tokens.find((t) => t.type === 'NATIONAL_ID');
       expect(steuerToken1).toBeDefined();
@@ -141,12 +143,27 @@ describe('PrivacyGuard Engine Suite', () => {
 
       // Medical terms, diagnoses, and prescriptions in context across PL, DE, EN, FR
       const medicalCases = [
-        { text: 'diagnoza: nadciśnienie tętnicze u pacjenta', expectedTerm: 'diagnoza: nadciśnienie tętnicze' },
-        { text: 'Wystawiono recepta na ibuprofen 400mg rano', expectedTerm: 'recepta na ibuprofen 400mg' },
-        { text: 'Patientenakte Diagnose: Hypertonie chronisch', expectedTerm: 'Diagnose: Hypertonie chronisch' },
+        {
+          text: 'diagnoza: nadciśnienie tętnicze u pacjenta',
+          expectedTerm: 'diagnoza: nadciśnienie tętnicze',
+        },
+        {
+          text: 'Wystawiono recepta na ibuprofen 400mg rano',
+          expectedTerm: 'recepta na ibuprofen 400mg',
+        },
+        {
+          text: 'Patientenakte Diagnose: Hypertonie chronisch',
+          expectedTerm: 'Diagnose: Hypertonie chronisch',
+        },
         { text: 'Der Arzt gab Rezept: Ibuprofen 600mg', expectedTerm: 'Rezept: Ibuprofen 600mg' },
-        { text: 'Patient prescription for amoxicillin capsules', expectedTerm: 'prescription for amoxicillin capsules' },
-        { text: 'Médecin a donné ordonnance: Doliprane 1000mg', expectedTerm: 'ordonnance: Doliprane 1000mg' }
+        {
+          text: 'Patient prescription for amoxicillin capsules',
+          expectedTerm: 'prescription for amoxicillin capsules',
+        },
+        {
+          text: 'Médecin a donné ordonnance: Doliprane 1000mg',
+          expectedTerm: 'ordonnance: Doliprane 1000mg',
+        },
       ];
 
       for (const { text } of medicalCases) {
@@ -159,7 +176,8 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('detects Email Addresses (Priority 5)', () => {
-      const text = 'Send questions to contact@example.com or user.name+tag@sub.domain.co.uk please.';
+      const text =
+        'Send questions to contact@example.com or user.name+tag@sub.domain.co.uk please.';
       const result = PrivacyGuard.mask(text);
 
       expect(result.tokens).toHaveLength(2);
@@ -175,13 +193,13 @@ describe('PrivacyGuard Engine Suite', () => {
         '+49 170 1234567',
         '(030) 9876-5432',
         '+1-800-555-0199',
-        '0044 20 7946 0999'
+        '0044 20 7946 0999',
       ];
 
       for (const phone of samples) {
         const result = PrivacyGuard.mask(`Call me at ${phone} today.`);
         expect(result.tokens.length).toBeGreaterThanOrEqual(1);
-        const phoneToken = result.tokens.find(t => t.type === 'PHONE');
+        const phoneToken = result.tokens.find((t) => t.type === 'PHONE');
         expect(phoneToken).toBeDefined();
         expect(phoneToken?.originalValue).toBe(phone);
         expect(result.sanitizedText).not.toContain(phone);
@@ -205,13 +223,13 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Fee: 300 CHF standard', val: '300 CHF' },
         { text: 'Cost is 100 euro per person', val: '100 euro' },
         { text: 'Price was zł 50 000 in cash', val: 'zł 50 000' },
-        { text: 'Total cost ¥5000 in Tokyo', val: '¥5000' }
+        { text: 'Total cost ¥5000 in Tokyo', val: '¥5000' },
       ];
 
       for (const { text, val } of samples) {
         const result = PrivacyGuard.mask(text);
         expect(result.tokens.length).toBeGreaterThanOrEqual(1);
-        const amtToken = result.tokens.find(t => t.type === 'AMOUNT_MONEY');
+        const amtToken = result.tokens.find((t) => t.type === 'AMOUNT_MONEY');
         expect(amtToken).toBeDefined();
         expect(amtToken?.originalValue).toBe(val);
         expect(result.sanitizedText).not.toContain(val);
@@ -230,13 +248,13 @@ describe('PrivacyGuard Engine Suite', () => {
         'Pan Tomasz Nowak',
         'Pani Anna Nowak',
         'dr Piotr Wiśniewski',
-        'mec. Anna Zielińska'
+        'mec. Anna Zielińska',
       ];
 
       for (const name of honorifics) {
         const res = PrivacyGuard.mask(`Please invite ${name} to the meeting.`);
         expect(res.tokens.length).toBeGreaterThanOrEqual(1);
-        const pToken = res.tokens.find(t => t.type === 'PERSON');
+        const pToken = res.tokens.find((t) => t.type === 'PERSON');
         expect(pToken).toBeDefined();
         expect(pToken?.originalValue).toBe(name);
         expect(res.sanitizedText).not.toContain(name);
@@ -254,13 +272,13 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Dokument przygotowany dla Annie Nowak.', name: 'Annie Nowak' },
         { text: 'Przekaż zadanie Markowi Wójcikowi.', name: 'Markowi Wójcikowi' },
         { text: 'Treffen mit Hans Schmidt in Berlin.', name: 'Hans Schmidt' },
-        { text: 'Rendez-vous avec François Dupond à Paris.', name: 'François Dupond' }
+        { text: 'Rendez-vous avec François Dupond à Paris.', name: 'François Dupond' },
       ];
 
       for (const { text, name } of relationalCases) {
         const res = PrivacyGuard.mask(text);
         expect(res.tokens.length).toBeGreaterThanOrEqual(1);
-        const pToken = res.tokens.find(t => t.type === 'PERSON');
+        const pToken = res.tokens.find((t) => t.type === 'PERSON');
         expect(pToken).toBeDefined();
         expect(pToken?.originalValue).toBe(name);
         expect(res.sanitizedText).not.toContain(name);
@@ -269,22 +287,22 @@ describe('PrivacyGuard Engine Suite', () => {
 
     it('detects lowercase names after contextual prepositions and German compound street abbreviations', () => {
       const plLowerRes = PrivacyGuard.mask('spotkanie z janem kowalskim');
-      const plPerson = plLowerRes.tokens.find(t => t.type === 'PERSON');
+      const plPerson = plLowerRes.tokens.find((t) => t.type === 'PERSON');
       expect(plPerson).toBeDefined();
       expect(plPerson?.originalValue).toBe('janem kowalskim');
 
       const deLowerRes = PrivacyGuard.mask('treffen mit hans müller');
-      const dePerson = deLowerRes.tokens.find(t => t.type === 'PERSON');
+      const dePerson = deLowerRes.tokens.find((t) => t.type === 'PERSON');
       expect(dePerson).toBeDefined();
       expect(dePerson?.originalValue).toBe('hans müller');
 
       const deStreetRes = PrivacyGuard.mask('Büro in berlinerstr. 123');
-      const deAddr = deStreetRes.tokens.find(t => t.type === 'ADDRESS');
+      const deAddr = deStreetRes.tokens.find((t) => t.type === 'ADDRESS');
       expect(deAddr).toBeDefined();
       expect(deAddr?.originalValue).toBe('berlinerstr. 123');
 
       const deStreetHaupt = PrivacyGuard.mask('Besuch in hauptstr. 5');
-      const deAddrHaupt = deStreetHaupt.tokens.find(t => t.type === 'ADDRESS');
+      const deAddrHaupt = deStreetHaupt.tokens.find((t) => t.type === 'ADDRESS');
       expect(deAddrHaupt).toBeDefined();
       expect(deAddrHaupt?.originalValue).toBe('hauptstr. 5');
     });
@@ -308,7 +326,9 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(res.tokens.some((t) => t.originalValue.includes('sobą'))).toBe(false);
       expect(res.tokens.some((t) => t.originalValue.includes('pasztet'))).toBe(false);
 
-      expect(res.sanitizedText).toBe('kawa z [PERSON_1]. jego nr [PHONE_1]. note: wziąć ze sobą pasztet.');
+      expect(res.sanitizedText).toBe(
+        'kawa z [PERSON_1]. jego nr [PHONE_1]. note: wziąć ze sobą pasztet.',
+      );
     });
 
     it('detects Physical Addresses, Street Patterns, and Major International Hubs (Priority 9)', () => {
@@ -317,32 +337,53 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Office address is Friedrichstraße 42 in the center', addr: 'Friedrichstraße 42' },
         { text: 'Store located at rue de Rivoli 5 near the Louvre', addr: 'rue de Rivoli 5' },
         { text: 'Residence at Baker Street 221B is famous', addr: 'Baker Street 221B' },
-        { text: 'The Prime Minister lives at 10 Downing Street in London', addr: '10 Downing Street' },
+        {
+          text: 'The Prime Minister lives at 10 Downing Street in London',
+          addr: '10 Downing Street',
+        },
         { text: 'Visit ul. Marszałkowska 126 for the keys', addr: 'ul. Marszałkowska 126' },
         { text: 'Branch at al. Jerozolimskie 50 is open', addr: 'al. Jerozolimskie 50' },
-        { text: 'Meeting at pl. Bankowy 1 on Friday', addr: 'pl. Bankowy 1' }
+        { text: 'Meeting at pl. Bankowy 1 on Friday', addr: 'pl. Bankowy 1' },
       ];
 
       for (const { text, addr } of streetCases) {
         const res = PrivacyGuard.mask(text);
         expect(res.tokens.length).toBeGreaterThanOrEqual(1);
-        const addrToken = res.tokens.find(t => t.type === 'ADDRESS');
+        const addrToken = res.tokens.find((t) => t.type === 'ADDRESS');
         expect(addrToken).toBeDefined();
         expect(addrToken?.originalValue).toBe(addr);
         expect(res.sanitizedText).not.toContain(addr);
       }
 
       const cities = [
-        'New York', 'Kassel', 'Berlin', 'Paris', 'Warsaw', 'Warszawa',
-        'London', 'Zurich', 'Zürich', 'Tokyo', 'Vienna', 'Wien', 'Rome',
-        'Roma', 'Madrid', 'Krakow', 'Kraków', 'Wrocław', 'Munich', 'München',
-        'Hamburg', 'Frankfurt'
+        'New York',
+        'Kassel',
+        'Berlin',
+        'Paris',
+        'Warsaw',
+        'Warszawa',
+        'London',
+        'Zurich',
+        'Zürich',
+        'Tokyo',
+        'Vienna',
+        'Wien',
+        'Rome',
+        'Roma',
+        'Madrid',
+        'Krakow',
+        'Kraków',
+        'Wrocław',
+        'Munich',
+        'München',
+        'Hamburg',
+        'Frankfurt',
       ];
 
       for (const city of cities) {
         const res = PrivacyGuard.mask(`Flight to ${city} is scheduled.`);
         expect(res.tokens.length).toBeGreaterThanOrEqual(1);
-        const addrToken = res.tokens.find(t => t.type === 'ADDRESS');
+        const addrToken = res.tokens.find((t) => t.type === 'ADDRESS');
         expect(addrToken).toBeDefined();
         expect(addrToken?.originalValue).toBe(city);
         expect(res.sanitizedText).not.toContain(city);
@@ -361,14 +402,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PERSON' as PIIType,
           value: 'John Doe',
           startIndex: 10,
-          endIndex: 18
+          endIndex: 18,
         },
         {
           type: 'SECRET_KEY' as PIIType,
           value: 'sk-' + '1234567890abcdef1234567890abcdef',
           startIndex: 5,
-          endIndex: 41
-        }
+          endIndex: 41,
+        },
       ];
 
       const resolved = PrivacyGuard.resolveOverlaps(overlaps);
@@ -385,7 +426,7 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(result.tokens).toHaveLength(1);
       expect(result.tokens[0].type).toBe('IBAN');
       expect(result.tokens[0].originalValue).toBe('DE89 3704 0044 0532 0130 00');
-      expect(result.tokens.some(t => t.type === 'PHONE')).toBe(false);
+      expect(result.tokens.some((t) => t.type === 'PHONE')).toBe(false);
     });
 
     it('prefers EMAIL (Priority 3) over PERSON (Priority 6) when relational marker touches an email', () => {
@@ -396,7 +437,7 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(result.tokens).toHaveLength(1);
       expect(result.tokens[0].type).toBe('EMAIL');
       expect(result.tokens[0].originalValue).toBe('alice@example.com');
-      expect(result.tokens.some(t => t.type === 'PERSON')).toBe(false);
+      expect(result.tokens.some((t) => t.type === 'PERSON')).toBe(false);
     });
 
     it('prefers SECRET_KEY (Priority 1) over EMAIL (Priority 3) when token looks like an email', () => {
@@ -406,14 +447,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'EMAIL' as PIIType,
           value: 'key@corp.com',
           startIndex: 10,
-          endIndex: 22
+          endIndex: 22,
         },
         {
           type: 'SECRET_KEY' as PIIType,
           value: 'bearer 12345key@corp.com987654321',
           startIndex: 3,
-          endIndex: 36
-        }
+          endIndex: 36,
+        },
       ];
 
       const resolved = PrivacyGuard.resolveOverlaps(rawMatches);
@@ -428,8 +469,8 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'EMAIL' as PIIType,
           value: 'test@example.com',
           startIndex: 0,
-          endIndex: 16
-        }
+          endIndex: 16,
+        },
       ];
       expect(PrivacyGuard.resolveOverlaps(singleMatch)).toEqual(singleMatch);
     });
@@ -440,14 +481,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'ADDRESS' as PIIType,
           value: 'Paris Hilton',
           startIndex: 0,
-          endIndex: 12
+          endIndex: 12,
         },
         {
           type: 'PERSON' as PIIType,
           value: 'Paris Hilton',
           startIndex: 0,
-          endIndex: 12
-        }
+          endIndex: 12,
+        },
       ];
 
       const resolved = PrivacyGuard.resolveOverlaps(rawMatches);
@@ -461,14 +502,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'ADDRESS' as PIIType,
           value: 'Kassel 500 EUR',
           startIndex: 0,
-          endIndex: 14
+          endIndex: 14,
         },
         {
           type: 'AMOUNT_MONEY' as PIIType,
           value: '500 EUR',
           startIndex: 7,
-          endIndex: 14
-        }
+          endIndex: 14,
+        },
       ];
 
       const resolved = PrivacyGuard.resolveOverlaps(rawMatches);
@@ -482,14 +523,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PHONE' as PIIType,
           value: '90010112349',
           startIndex: 0,
-          endIndex: 11
+          endIndex: 11,
         },
         {
           type: 'NATIONAL_ID' as PIIType,
           value: '90010112349',
           startIndex: 0,
-          endIndex: 11
-        }
+          endIndex: 11,
+        },
       ];
 
       const resolved = PrivacyGuard.resolveOverlaps(rawMatches);
@@ -503,14 +544,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'EMAIL' as PIIType,
           value: 'patient@clinic.de',
           startIndex: 5,
-          endIndex: 22
+          endIndex: 22,
         },
         {
           type: 'HEALTH_DATA' as PIIType,
           value: 'A123456789',
           startIndex: 0,
-          endIndex: 10
-        }
+          endIndex: 10,
+        },
       ];
 
       const resolvedEmail = PrivacyGuard.resolveOverlaps(overlappingWithEmail);
@@ -522,14 +563,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'HEALTH_DATA' as PIIType,
           value: 'A123456789',
           startIndex: 0,
-          endIndex: 10
+          endIndex: 10,
         },
         {
           type: 'EMAIL' as PIIType,
           value: 'patient@clinic.de',
           startIndex: 15,
-          endIndex: 32
-        }
+          endIndex: 32,
+        },
       ];
       expect(PrivacyGuard.resolveOverlaps(nonOverlapping)).toHaveLength(2);
 
@@ -538,14 +579,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PERSON' as PIIType,
           value: 'A123456789 Dr',
           startIndex: 0,
-          endIndex: 13
+          endIndex: 13,
         },
         {
           type: 'HEALTH_DATA' as PIIType,
           value: 'A123456789',
           startIndex: 0,
-          endIndex: 10
-        }
+          endIndex: 10,
+        },
       ];
 
       const resolvedOverlap = PrivacyGuard.resolveOverlaps(overlappingMatches);
@@ -563,7 +604,7 @@ describe('PrivacyGuard Engine Suite', () => {
         'PHONE',
         'AMOUNT_MONEY',
         'PERSON',
-        'ADDRESS'
+        'ADDRESS',
       ];
 
       for (let i = 0; i < all9Types.length - 1; i++) {
@@ -575,14 +616,14 @@ describe('PrivacyGuard Engine Suite', () => {
             type: lowerType,
             value: 'CandidateOverlapValue',
             startIndex: 0,
-            endIndex: 21
+            endIndex: 21,
           },
           {
             type: higherType,
             value: 'CandidateOverlapValue',
             startIndex: 0,
-            endIndex: 21
-          }
+            endIndex: 21,
+          },
         ];
 
         const resolved = PrivacyGuard.resolveOverlaps(candidateMatches);
@@ -597,14 +638,14 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PERSON' as PIIType,
           value: 'Alice',
           startIndex: 0,
-          endIndex: 5
+          endIndex: 5,
         },
         {
           type: 'PERSON' as PIIType,
           value: 'Alice Newman',
           startIndex: 0,
-          endIndex: 12
-        }
+          endIndex: 12,
+        },
       ];
       const resolved = PrivacyGuard.resolveOverlaps(ties);
       expect(resolved).toHaveLength(1);
@@ -622,7 +663,7 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Ubezpieczenie zdrowotne POL-982341 dla pracownika', expectedId: 'POL-982341' },
         { text: 'Versichert bei Versicherung DE982341 gültig', expectedId: 'DE982341' },
         { text: 'Krankenkasse Nummer: KK-847291 sofort vorlegen', expectedId: 'KK-847291' },
-        { text: 'Insurance policy ID: POL83726194 on file', expectedId: 'POL83726194' }
+        { text: 'Insurance policy ID: POL83726194 on file', expectedId: 'POL83726194' },
       ];
 
       for (const { text, expectedId } of healthSamples) {
@@ -640,7 +681,7 @@ describe('PrivacyGuard Engine Suite', () => {
       const nationalSamples = [
         { text: 'Numer dowód osobisty: ABC123456 w rejestrze', expectedId: 'ABC123456' },
         { text: 'Personalausweis Nummer XY765432 bitte angeben', expectedId: 'XY765432' },
-        { text: 'National citizen ID card 83726194 for entry', expectedId: '83726194' }
+        { text: 'National citizen ID card 83726194 for entry', expectedId: '83726194' },
       ];
 
       for (const { text, expectedId } of nationalSamples) {
@@ -655,7 +696,8 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('ignores dictionary words of 6-16 characters far from trigger keywords', () => {
-      const cleanText = 'This is an important regular sentence without card numbers or credentials.';
+      const cleanText =
+        'This is an important regular sentence without card numbers or credentials.';
       const res = PrivacyGuard.mask(cleanText);
       expect(res.tokens).toHaveLength(0);
       expect(res.sanitizedText).toBe(cleanText);
@@ -758,13 +800,19 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('returns cached pipeline from getPipeline when cachedPipeline is already set', async () => {
+      PrivacyGuard.resetTier2();
       const guardWithPrivate = PrivacyGuard as unknown as {
         cachedPipeline: Parameters<typeof PrivacyGuard.setPipeline>[0];
       };
       guardWithPrivate.cachedPipeline = async () => [];
       const pipe = await PrivacyGuard.getPipeline();
       expect(pipe).toBeDefined();
-      guardWithPrivate.cachedPipeline = null;
+      PrivacyGuard.resetTier2();
+    });
+
+    it('delegates PrivacyGuard.calculateRisk to shared risk calculator', () => {
+      expect(PrivacyGuard.calculateRisk(0, [])).toBe('NONE');
+      expect(PrivacyGuard.calculateRisk(1, ['EMAIL'])).toBe('LOW');
     });
 
     it('validates standalone national identifier helpers: isValidPesel, isGermanSteuerId, isValidSsn', () => {
@@ -825,8 +873,8 @@ describe('PrivacyGuard Engine Suite', () => {
       // Sanitized text should have [PERSON_1] in all 3 spots
       expect(result.sanitizedText).toBe(
         'Schedule a meeting with [PERSON_1]. ' +
-        'Please call [PERSON_1] beforehand. ' +
-        'Send summary to [PERSON_1].'
+          'Please call [PERSON_1] beforehand. ' +
+          'Send summary to [PERSON_1].',
       );
     });
 
@@ -853,7 +901,7 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(result.tokens[1].originalValue).toBe('Friedrichstraße 42');
       expect(result.sanitizedText).toBe(
         'Deliver package to [ADDRESS_1] today. ' +
-        'Second courier will also stop at [ADDRESS_1] later.'
+          'Second courier will also stop at [ADDRESS_1] later.',
       );
     });
 
@@ -883,13 +931,13 @@ describe('PrivacyGuard Engine Suite', () => {
         { text: 'Please contact François Dupond immediately.', name: 'François Dupond' },
         { text: 'Assigned to Søren Kierkegaard for review.', name: 'Søren Kierkegaard' },
         { text: 'Follow up with Zoë Kravitz next week.', name: 'Zoë Kravitz' },
-        { text: 'Invite Herr Jürgen Müller to the conference.', name: 'Herr Jürgen Müller' }
+        { text: 'Invite Herr Jürgen Müller to the conference.', name: 'Herr Jürgen Müller' },
       ];
 
       for (const { text, name } of cases) {
         const result = PrivacyGuard.mask(text);
         expect(result.tokens.length).toBeGreaterThanOrEqual(1);
-        const personToken = result.tokens.find(t => t.type === 'PERSON');
+        const personToken = result.tokens.find((t) => t.type === 'PERSON');
         expect(personToken).toBeDefined();
         expect(personToken?.originalValue).toBe(name);
         expect(result.sanitizedText).not.toContain(name);
@@ -911,7 +959,7 @@ describe('PrivacyGuard Engine Suite', () => {
         '[PHONE_99]',
         '[AMOUNT_MONEY_42]',
         '[PERSON_100]',
-        '[ADDRESS_55]'
+        '[ADDRESS_55]',
       ];
 
       for (const token of validTokens) {
@@ -940,7 +988,7 @@ describe('PrivacyGuard Engine Suite', () => {
         'Mia Thirteen',
         'Noah Fourteen',
         'Olivia Fifteen',
-        'Paul Sixteen'
+        'Paul Sixteen',
       ];
 
       for (let i = 1; i <= 16; i++) {
@@ -986,7 +1034,7 @@ describe('PrivacyGuard Engine Suite', () => {
       // If original value of PERSON_1 contains literal "[EMAIL_1]"
       const tokenMap = new Map<string, string>([
         ['[PERSON_1]', 'Attn: [EMAIL_1] User'],
-        ['[EMAIL_1]', 'confidential@internal.corp']
+        ['[EMAIL_1]', 'confidential@internal.corp'],
       ]);
 
       const prompt = 'Meeting with [PERSON_1] regarding project.';
@@ -1035,15 +1083,15 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PERSON',
           originalValue: 'Alice Newman',
           startIndex: 0,
-          endIndex: 12
+          endIndex: 12,
         },
         {
           token: '[AMOUNT_MONEY_1]',
           type: 'AMOUNT_MONEY',
           originalValue: '$500',
           startIndex: 20,
-          endIndex: 24
-        }
+          endIndex: 24,
+        },
       ];
 
       const input = 'Call [PERSON_1] for [AMOUNT_MONEY_1]';
@@ -1054,7 +1102,7 @@ describe('PrivacyGuard Engine Suite', () => {
     it('accepts Map<string, string> directly', () => {
       const tokenMap = new Map([
         ['[PERSON_1]', 'Alice Newman'],
-        ['[EMAIL_1]', 'alice@example.com']
+        ['[EMAIL_1]', 'alice@example.com'],
       ]);
 
       const input = 'Notify [PERSON_1] at [EMAIL_1]';
@@ -1067,7 +1115,7 @@ describe('PrivacyGuard Engine Suite', () => {
         ['[PERSON_1]', 'Alice Newman'],
         ['[AMOUNT_MONEY_1]', '15,000 EUR'],
         ['[EMAIL_1]', 'finance@example.com'],
-        ['[PHONE_1]', '+49 170 1234567']
+        ['[PHONE_1]', '+49 170 1234567'],
       ]);
 
       const aiTaskResponse = {
@@ -1079,15 +1127,15 @@ describe('PrivacyGuard Engine Suite', () => {
         tags: ['billing', '[PERSON_1]'],
         subtasks: [
           { title: 'Confirm amount of [AMOUNT_MONEY_1]', completed: false },
-          { title: 'Call [PERSON_1] at [PHONE_1]', completed: true }
+          { title: 'Call [PERSON_1] at [PHONE_1]', completed: true },
         ],
         metadata: {
           approver: '[PERSON_1]',
           numericCost: 15000,
           verified: true,
           nestedNull: null,
-          nestedUndef: undefined
-        }
+          nestedUndef: undefined,
+        },
       };
 
       const rehydrated = rehydrate(aiTaskResponse, tokenMap);
@@ -1154,10 +1202,10 @@ describe('PrivacyGuard Engine Suite', () => {
 
       expect(result.sanitizedText).toBe(
         'Contact [EMAIL_1]. ' +
-        'Also [PERSON_1], are you available? ' +
-        '(Call [PHONE_1]). ' +
-        'Visit [ADDRESS_1], or [ADDRESS_2]. ' +
-        'Fee is [AMOUNT_MONEY_1], in [ADDRESS_3].'
+          'Also [PERSON_1], are you available? ' +
+          '(Call [PHONE_1]). ' +
+          'Visit [ADDRESS_1], or [ADDRESS_2]. ' +
+          'Fee is [AMOUNT_MONEY_1], in [ADDRESS_3].',
       );
     });
 
@@ -1256,7 +1304,9 @@ describe('PrivacyGuard Engine Suite', () => {
     });
 
     it('calculates HIGH when count >= 3 regardless of types', () => {
-      const res = PrivacyGuard.mask('Call +49 170 1234567 or +49 170 7654321 or send email to team@example.com');
+      const res = PrivacyGuard.mask(
+        'Call +49 170 1234567 or +49 170 7654321 or send email to team@example.com',
+      );
       expect(res.tokens.length).toBeGreaterThanOrEqual(3);
       expect(res.riskLevel).toBe('HIGH');
     });
@@ -1319,22 +1369,22 @@ describe('PrivacyGuard Engine Suite', () => {
           type: 'PERSON',
           originalValue: 'Dr. Anna Nowak',
           startIndex: 0,
-          endIndex: 14
+          endIndex: 14,
         },
         {
           token: '[ADDRESS_1]',
           type: 'ADDRESS',
           originalValue: 'Warszawa, ul. Marszałkowska 10',
           startIndex: 20,
-          endIndex: 50
+          endIndex: 50,
         },
         {
           token: '[AMOUNT_MONEY_1]',
           type: 'AMOUNT_MONEY',
           originalValue: '1,500 EUR',
           startIndex: 60,
-          endIndex: 69
-        }
+          endIndex: 69,
+        },
       ];
 
       const rawTask = {
@@ -1344,15 +1394,15 @@ describe('PrivacyGuard Engine Suite', () => {
         contactPerson: '[PERSON_1]',
         amount: '[AMOUNT_MONEY_1]',
         scheduledTime: 'jutro o 15:00',
-        subtasks: [
-          { title: 'Przygotować dokumenty dla [PERSON_1]', completed: false }
-        ]
+        subtasks: [{ title: 'Przygotować dokumenty dla [PERSON_1]', completed: false }],
       };
 
       const rehydrated = rehydrate(rawTask, tokens);
 
       expect(rehydrated.title).toBe('Spotkanie z Dr. Anna Nowak');
-      expect(rehydrated.summary).toBe('Konsultacja w Warszawa, ul. Marszałkowska 10 na kwotę 1,500 EUR');
+      expect(rehydrated.summary).toBe(
+        'Konsultacja w Warszawa, ul. Marszałkowska 10 na kwotę 1,500 EUR',
+      );
       expect(rehydrated.location).toBe('Warszawa, ul. Marszałkowska 10');
       expect(rehydrated.contactPerson).toBe('Dr. Anna Nowak');
       expect(rehydrated.amount).toBe('1,500 EUR');
@@ -1480,7 +1530,10 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(resMarek.tokens[0].originalValue).toBe('markiem');
       expect(resMarek.sanitizedText).toBe('kawa z [PERSON_1] o 12:00');
 
-      const rehydratedMarek = rehydrate({ contactPerson: resMarek.tokens[0].token }, resMarek.tokens);
+      const rehydratedMarek = rehydrate(
+        { contactPerson: resMarek.tokens[0].token },
+        resMarek.tokens,
+      );
       expect(rehydratedMarek.contactPerson).toBe('Marek');
       expect(normalizePersonToNominative(resMarek.tokens[0].originalValue)).toBe('Marek');
 
@@ -1491,7 +1544,10 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(resBeata.tokens[0].originalValue).toBe('beatą');
       expect(resBeata.sanitizedText).toBe('spotkanie z [PERSON_1]');
 
-      const rehydratedBeata = rehydrate({ contactPerson: resBeata.tokens[0].token }, resBeata.tokens);
+      const rehydratedBeata = rehydrate(
+        { contactPerson: resBeata.tokens[0].token },
+        resBeata.tokens,
+      );
       expect(rehydratedBeata.contactPerson).toBe('Beata');
       expect(normalizePersonToNominative(resBeata.tokens[0].originalValue)).toBe('Beata');
     });
@@ -1517,13 +1573,19 @@ describe('PrivacyGuard Engine Suite', () => {
 
     it('detects single first names in German and English after prepositions', () => {
       const deRes = PrivacyGuard.mask('treffen mit frank');
-      expect(deRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'frank')).toBe(true);
+      expect(deRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'frank')).toBe(
+        true,
+      );
 
       const enRes = PrivacyGuard.mask('meeting with john');
-      expect(enRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'john')).toBe(true);
+      expect(enRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'john')).toBe(
+        true,
+      );
 
       const deHans = PrivacyGuard.mask('bei hans');
-      expect(deHans.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'hans')).toBe(true);
+      expect(deHans.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'hans')).toBe(
+        true,
+      );
     });
 
     it('prevents greedy preposition capture of temporal words and preserves temporal cue in masked text', () => {
@@ -1550,9 +1612,15 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(enRes.sanitizedText).toBe('Call with [PERSON_1] tomorrow at 3pm');
 
       // 4. Standalone temporal cues must never be masked as PERSON
-      expect(PrivacyGuard.mask('Spotkanie jutro o 12').tokens.filter((t) => t.type === 'PERSON')).toHaveLength(0);
-      expect(PrivacyGuard.mask('Treffen morgen um 14').tokens.filter((t) => t.type === 'PERSON')).toHaveLength(0);
-      expect(PrivacyGuard.mask('Call tomorrow at 3pm').tokens.filter((t) => t.type === 'PERSON')).toHaveLength(0);
+      expect(
+        PrivacyGuard.mask('Spotkanie jutro o 12').tokens.filter((t) => t.type === 'PERSON'),
+      ).toHaveLength(0);
+      expect(
+        PrivacyGuard.mask('Treffen morgen um 14').tokens.filter((t) => t.type === 'PERSON'),
+      ).toHaveLength(0);
+      expect(
+        PrivacyGuard.mask('Call tomorrow at 3pm').tokens.filter((t) => t.type === 'PERSON'),
+      ).toHaveLength(0);
     });
   });
 
@@ -1562,58 +1630,86 @@ describe('PrivacyGuard Engine Suite', () => {
   describe('Adversarial Recall Hardening (R-04 through R-08)', () => {
     it('R-04: masks hyphenated, apostrophe, and multi-part particle names without mid-name cuts', () => {
       const hyphenated = PrivacyGuard.mask('Contract signed by Anna Nowak-Kowalska today.');
-      expect(hyphenated.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Anna Nowak-Kowalska')).toBe(true);
+      expect(
+        hyphenated.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === 'Anna Nowak-Kowalska',
+        ),
+      ).toBe(true);
       expect(hyphenated.sanitizedText).toBe('Contract signed by [PERSON_1] today.');
       expect(PrivacyGuard.rehydrate(hyphenated.sanitizedText, hyphenated.tokens)).toBe(
         'Contract signed by Anna Nowak-Kowalska today.',
       );
 
       const asciiApostrophe = PrivacyGuard.mask("Meeting with Sean O'Brien tomorrow.");
-      expect(asciiApostrophe.tokens.some((t) => t.type === 'PERSON' && t.originalValue === "Sean O'Brien")).toBe(true);
+      expect(
+        asciiApostrophe.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === "Sean O'Brien",
+        ),
+      ).toBe(true);
       expect(asciiApostrophe.sanitizedText).toBe('Meeting with [PERSON_1] tomorrow.');
 
       const curlyApostrophe = PrivacyGuard.mask('Meeting with Sean O’Brien tomorrow.');
-      expect(curlyApostrophe.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Sean O’Brien')).toBe(true);
+      expect(
+        curlyApostrophe.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === 'Sean O’Brien',
+        ),
+      ).toBe(true);
       expect(curlyApostrophe.sanitizedText).toBe('Meeting with [PERSON_1] tomorrow.');
 
       const frenchParticles = PrivacyGuard.mask('Memo from Jean de la Fontaine.');
-      expect(frenchParticles.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Jean de la Fontaine')).toBe(
-        true,
-      );
+      expect(
+        frenchParticles.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === 'Jean de la Fontaine',
+        ),
+      ).toBe(true);
       expect(PrivacyGuard.rehydrate(frenchParticles.sanitizedText, frenchParticles.tokens)).toBe(
         'Memo from Jean de la Fontaine.',
       );
 
       const dutchParticle = PrivacyGuard.mask('Ludwig van Beethoven visited.');
-      expect(dutchParticle.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Ludwig van Beethoven')).toBe(
-        true,
-      );
+      expect(
+        dutchParticle.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === 'Ludwig van Beethoven',
+        ),
+      ).toBe(true);
       expect(PrivacyGuard.rehydrate(dutchParticle.sanitizedText, dutchParticle.tokens)).toBe(
         'Ludwig van Beethoven visited.',
       );
 
       const germanParticle = PrivacyGuard.mask('Memo from Otto von Bismarck.');
-      expect(germanParticle.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Otto von Bismarck')).toBe(
-        true,
-      );
+      expect(
+        germanParticle.tokens.some(
+          (t) => t.type === 'PERSON' && t.originalValue === 'Otto von Bismarck',
+        ),
+      ).toBe(true);
     });
 
     it('R-05 & R-07: masks alphanumeric/separator-normalized IBANs with MOD-97 and classifies +48 601 234 567 as PHONE without leaking +', () => {
       const ukIban = PrivacyGuard.mask('Wire to GB29 NWBK 6016 1331 9268 19 please.');
-      expect(ukIban.tokens.some((t) => t.type === 'IBAN' && t.originalValue === 'GB29 NWBK 6016 1331 9268 19')).toBe(
-        true,
-      );
+      expect(
+        ukIban.tokens.some(
+          (t) => t.type === 'IBAN' && t.originalValue === 'GB29 NWBK 6016 1331 9268 19',
+        ),
+      ).toBe(true);
       expect(ukIban.sanitizedText).toBe('Wire to [IBAN_1] please.');
 
       const nlIban = PrivacyGuard.mask('Wire to NL91 ABNA 0417 1643 00 please.');
-      expect(nlIban.tokens.some((t) => t.type === 'IBAN' && t.originalValue === 'NL91 ABNA 0417 1643 00')).toBe(true);
+      expect(
+        nlIban.tokens.some(
+          (t) => t.type === 'IBAN' && t.originalValue === 'NL91 ABNA 0417 1643 00',
+        ),
+      ).toBe(true);
 
       const hyphenIban = PrivacyGuard.mask('Account: DE89-3704-0044-0532-0130-00');
-      expect(hyphenIban.tokens.some((t) => t.type === 'IBAN' && t.originalValue === 'DE89-3704-0044-0532-0130-00')).toBe(
-        true,
-      );
+      expect(
+        hyphenIban.tokens.some(
+          (t) => t.type === 'IBAN' && t.originalValue === 'DE89-3704-0044-0532-0130-00',
+        ),
+      ).toBe(true);
 
-      const nbspZwspIban = PrivacyGuard.mask('Account: DE89\u00A03704\u200B0044\u00A00532\u00A00130\u00A000');
+      const nbspZwspIban = PrivacyGuard.mask(
+        'Account: DE89\u00A03704\u200B0044\u00A00532\u00A00130\u00A000',
+      );
       expect(nbspZwspIban.tokens.some((t) => t.type === 'IBAN')).toBe(true);
       expect(nbspZwspIban.sanitizedText).toBe('Account: [IBAN_1]');
 
@@ -1678,20 +1774,26 @@ describe('PrivacyGuard Engine Suite', () => {
       expect(secretTokens.some((t) => t.originalValue === 'my_api_key_999')).toBe(true);
 
       const spacedPesel = PrivacyGuard.mask('PESEL: 44 05 14 01 359.');
-      expect(spacedPesel.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === '44 05 14 01 359')).toBe(
-        true,
-      );
+      expect(
+        spacedPesel.tokens.some(
+          (t) => t.type === 'NATIONAL_ID' && t.originalValue === '44 05 14 01 359',
+        ),
+      ).toBe(true);
       expect(spacedPesel.sanitizedText).toBe('PESEL: [NATIONAL_ID_1].');
 
       const fullwidthPesel = PrivacyGuard.mask('PESEL: ４４０５１４０１３５９.');
       expect(
-        fullwidthPesel.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === '４４０５１４０１３５９'),
+        fullwidthPesel.tokens.some(
+          (t) => t.type === 'NATIONAL_ID' && t.originalValue === '４４０５１４０１３５９',
+        ),
       ).toBe(true);
       expect(fullwidthPesel.sanitizedText).toBe('PESEL: [NATIONAL_ID_1].');
 
       const arabicDigitPesel = PrivacyGuard.mask('PESEL: ٤٤٠٥١٤٠١٣٥٩.');
       expect(
-        arabicDigitPesel.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === '٤٤٠٥١٤٠١٣٥٩'),
+        arabicDigitPesel.tokens.some(
+          (t) => t.type === 'NATIONAL_ID' && t.originalValue === '٤٤٠٥١٤٠١٣٥٩',
+        ),
       ).toBe(true);
       expect(arabicDigitPesel.sanitizedText).toBe('PESEL: [NATIONAL_ID_1].');
     });
@@ -1747,8 +1849,12 @@ describe('PrivacyGuard Engine Suite', () => {
       PrivacyGuard.setPipeline(mockPipe);
       try {
         const result = await PrivacyGuard.maskAsync('Alice in Paris today');
-        expect(result.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Alice')).toBe(true);
-        expect(result.tokens.some((t) => t.type === 'ADDRESS' && t.originalValue === 'Paris')).toBe(true);
+        expect(result.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'Alice')).toBe(
+          true,
+        );
+        expect(result.tokens.some((t) => t.type === 'ADDRESS' && t.originalValue === 'Paris')).toBe(
+          true,
+        );
       } finally {
         PrivacyGuard.setPipeline(undefined);
       }

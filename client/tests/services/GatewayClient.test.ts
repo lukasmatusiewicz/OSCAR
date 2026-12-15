@@ -8,14 +8,25 @@ import {
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
 import { CreateMemoResponse, TaskEntity } from '@oscar/shared';
 
+interface MockFetchCallInit {
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+}
+
 describe('GatewayClient', () => {
-  let mockFetch: ReturnType<typeof vi.fn>;
+  let mockFetch: ReturnType<
+    typeof vi.fn<(url: string, init: MockFetchCallInit) => Promise<unknown>>
+  >;
   let client: GatewayClient;
 
   beforeEach(() => {
     ClientCryptoService.initializeSessionKey();
-    mockFetch = vi.fn();
-    client = new GatewayClient({ baseUrl: DEFAULT_GATEWAY_URL, fetchFn: mockFetch });
+    mockFetch = vi.fn<(url: string, init: MockFetchCallInit) => Promise<unknown>>();
+    client = new GatewayClient({
+      baseUrl: DEFAULT_GATEWAY_URL,
+      fetchFn: mockFetch as unknown as typeof fetch,
+    });
   });
 
   afterEach(() => {
@@ -86,7 +97,7 @@ describe('GatewayClient', () => {
       expect(init.headers['Content-Type']).toBe('application/json');
       expect(init.headers[HEADER_ENCRYPTION_KEY]).toBeDefined();
 
-      const parsedBody = JSON.parse(init.body);
+      const parsedBody = JSON.parse(init.body ?? '');
       expect(parsedBody.content).toBe('Review budget with team');
       expect(response.task.id).toBe(sampleTask.id);
     });
@@ -209,7 +220,9 @@ describe('GatewayClient', () => {
 
   describe('baseUrl initialization and proxy routing', () => {
     it("defaults to '' (relative reverse proxy root) in browser environment (window defined)", () => {
-      const browserClient = new GatewayClient({ fetchFn: mockFetch });
+      const browserClient = new GatewayClient({
+        fetchFn: mockFetch as unknown as typeof fetch,
+      });
       expect(browserClient.baseUrl).toBe('');
       expect(browserClient.getBaseUrl()).toBe('');
     });
@@ -219,7 +232,9 @@ describe('GatewayClient', () => {
       try {
         // simulate Node.js environment without window
         delete (globalThis as Record<string, unknown>).window;
-        const nodeClient = new GatewayClient({ fetchFn: mockFetch });
+        const nodeClient = new GatewayClient({
+          fetchFn: mockFetch as unknown as typeof fetch,
+        });
         expect(nodeClient.baseUrl).toBe(DEFAULT_GATEWAY_URL);
         expect(nodeClient.getBaseUrl()).toBe(DEFAULT_GATEWAY_URL);
       } finally {
@@ -230,7 +245,7 @@ describe('GatewayClient', () => {
     it('formats paths cleanly without double slashes when baseUrl has trailing slash', async () => {
       const trailingSlashClient = new GatewayClient({
         baseUrl: 'http://localhost:3000/',
-        fetchFn: mockFetch,
+        fetchFn: mockFetch as unknown as typeof fetch,
       });
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -247,7 +262,7 @@ describe('GatewayClient', () => {
     it('routes requests to relative /api paths when in browser (empty baseUrl)', async () => {
       const relativeClient = new GatewayClient({
         baseUrl: '',
-        fetchFn: mockFetch,
+        fetchFn: mockFetch as unknown as typeof fetch,
       });
       mockFetch.mockResolvedValueOnce({
         ok: true,
@@ -258,6 +273,107 @@ describe('GatewayClient', () => {
       await relativeClient.healthCheck();
       const [url] = mockFetch.mock.calls[0];
       expect(url).toBe('/api/health');
+    });
+
+    it('normalizes endpoints without leading slash and combines caller AbortSignal', async () => {
+      const controller = new AbortController();
+      expect(client.formatUrl('api/health')).toBe(`${DEFAULT_GATEWAY_URL}/api/health`);
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ status: 'ok', timestamp: '2026-11-08T00:00:00.000Z' }),
+      });
+
+      const health = await client.healthCheck(controller.signal);
+      expect(health.status).toBe('ok');
+    });
+  });
+
+  describe('error handling and patchTask alias', () => {
+    it('falls back to HTTP status text when error JSON parsing fails', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 502,
+        json: async () => {
+          throw new SyntaxError('Unexpected token');
+        },
+      });
+
+      await expect(client.submitMemo('Check server response')).rejects.toMatchObject({
+        status: 502,
+        message: 'Request failed with status code 502',
+      });
+    });
+
+    it('wraps network failures and HTTP errors for fetchTasks, createTask, updateTask, patchTask, deleteTask, and healthCheck', async () => {
+      mockFetch.mockRejectedValueOnce(new Error('Network down'));
+      await expect(client.fetchTasks()).rejects.toThrow('Network down');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ message: 'Invalid task payload' }),
+      });
+      await expect(
+        client.createTask({ title: 'Valid Task Title', category: 'WORK', priority: 'LOW' }),
+      ).rejects.toMatchObject({ status: 400, message: 'Invalid task payload' });
+
+      mockFetch.mockRejectedValueOnce('non-error failure');
+      await expect(
+        client.createTask({ title: 'Valid Task Title', category: 'WORK', priority: 'LOW' }),
+      ).rejects.toMatchObject({ status: 0 });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ error: 'Task not found' }),
+      });
+      await expect(
+        client.updateTask('task_missing', { status: 'COMPLETED' }),
+      ).rejects.toMatchObject({ status: 404, message: 'Task not found' });
+
+      mockFetch.mockRejectedValueOnce(new Error('PATCH offline'));
+      await expect(client.patchTask('task_123', { status: 'PENDING' })).rejects.toThrow(
+        'PATCH offline',
+      );
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({}),
+      });
+      await expect(client.deleteTask('task_123')).rejects.toMatchObject({
+        status: 500,
+        message: 'Request failed with status code 500',
+      });
+
+      mockFetch.mockRejectedValueOnce(new Error('DELETE offline'));
+      await expect(client.deleteTask('task_123')).rejects.toThrow('DELETE offline');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 503,
+        json: async () => ({ message: 'Service unavailable' }),
+      });
+      await expect(client.healthCheck()).rejects.toMatchObject({
+        status: 503,
+        message: 'Service unavailable',
+      });
+
+      mockFetch.mockRejectedValueOnce(new Error('Health offline'));
+      await expect(client.healthCheck()).rejects.toThrow('Health offline');
+
+      mockFetch.mockRejectedValueOnce('non-error update');
+      await expect(client.updateTask('task_123', { status: 'PENDING' })).rejects.toMatchObject({
+        status: 0,
+      });
+
+      mockFetch.mockRejectedValueOnce('non-error delete');
+      await expect(client.deleteTask('task_123')).rejects.toMatchObject({ status: 0 });
+
+      mockFetch.mockRejectedValueOnce('non-error health');
+      await expect(client.healthCheck()).rejects.toMatchObject({ status: 0 });
     });
   });
 });

@@ -29,7 +29,7 @@ export function generateEntityId(prefix: string): string {
 }
 
 export const FirestoreTimestampSchema = z.union([
-  z.string().datetime(),
+  z.iso.datetime(),
   z.date().transform((d) => d.toISOString()),
   z
     .object({
@@ -127,7 +127,7 @@ export const SanitizationResultSchema = z.object({
   sanitizedText: z.string().describe('Text with all detected PII replaced with synthetic tokens'),
   tokenCount: z.number().int().nonnegative().describe('Total number of replaced PII occurrences'),
   tokens: z.array(PIITokenMapSchema).describe('Ephemeral mapping dictionary for re-hydration'),
-  timestamp: z.string().datetime().describe('ISO 8601 timestamp of masking operation'),
+  timestamp: z.iso.datetime().describe('ISO 8601 timestamp of masking operation'),
   riskLevel: RiskLevelSchema.describe(
     'Calculated privacy risk score based on token density and sensitivity',
   ),
@@ -367,7 +367,7 @@ export type PrivacyAuditLog = z.infer<typeof PrivacyAuditLogSchema>;
 // ==========================================
 
 export function validateContract<Output, Input = unknown>(
-  schema: z.ZodType<Output, z.ZodTypeDef, Input>,
+  schema: z.ZodType<Output, Input>,
   data: unknown,
 ): { success: true; data: Output } | { success: false; errors: z.ZodError } {
   const result = schema.safeParse(data);

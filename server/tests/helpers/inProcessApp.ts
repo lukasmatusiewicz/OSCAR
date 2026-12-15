@@ -9,8 +9,9 @@ export interface InProcessResponse<T = Record<string, unknown>> {
   text: string;
 }
 
-export interface InProcessRequestBuilder<T = Record<string, unknown>>
-  extends PromiseLike<InProcessResponse<T>> {
+export interface InProcessRequestBuilder<T = Record<string, unknown>> extends PromiseLike<
+  InProcessResponse<T>
+> {
   set(headerName: string, headerValue: string): InProcessRequestBuilder<T>;
   send(payload: unknown): InProcessRequestBuilder<T>;
 }
@@ -78,6 +79,7 @@ export function inProcessApp(app: Express) {
               if (chunk) {
                 responseData += chunk.toString();
               }
+              this.emit('finish');
               let parsedBody: T;
               try {
                 parsedBody = responseData ? (JSON.parse(responseData) as T) : ({} as T);

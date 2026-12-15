@@ -4,8 +4,8 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   resolve: {
     alias: {
-      '@oscar/shared': path.resolve(__dirname, '../shared/src'),
-      zod: path.resolve(__dirname, './node_modules/zod'),
+      '@oscar/shared': path.resolve(import.meta.dirname, '../shared/src'),
+      zod: path.resolve(import.meta.dirname, './node_modules/zod'),
     },
   },
   test: {
