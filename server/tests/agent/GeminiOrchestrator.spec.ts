@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   GeminiOrchestrator,
+  DEFAULT_MAX_OUTPUT_TOKENS,
   GenAiClientLike,
   sanitizeForPrompt,
   GEMINI_TASK_SCHEMA,
@@ -16,6 +17,7 @@ interface GenerateContentParams {
     systemInstruction: string;
     responseMimeType: string;
     responseSchema: unknown;
+    maxOutputTokens?: number;
     abortSignal?: AbortSignal;
   };
 }
@@ -313,6 +315,89 @@ describe('GeminiOrchestrator', () => {
       expect(result.task.summary.match(/• 💰 Amount:/g)).toHaveLength(1);
       expect(result.task.summary.match(/• ⏰ Time:/g)).toHaveLength(1);
       expect(result.task.summary.match(/• 📅 Date:/g)).toHaveLength(1);
+    });
+  });
+
+  describe('FinOps maxOutputTokens Safeguard', () => {
+    it('defaults maxOutputTokens to DEFAULT_MAX_OUTPUT_TOKENS (2048)', async () => {
+      const prevEnv = process.env.GEMINI_MAX_OUTPUT_TOKENS;
+      delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+
+      mockGenerateContent.mockResolvedValueOnce({
+        text: JSON.stringify(validGeminiTask),
+      });
+
+      const orchestrator = new GeminiOrchestrator({
+        genAiClient: mockGenAiClient,
+        rateLimiter,
+      });
+
+      await orchestrator.extractTask('Budget review');
+      const callArgs = mockGenerateContent.mock.calls[0][0] as GenerateContentParams;
+      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(2048);
+      expect(callArgs.config.maxOutputTokens).toBe(2048);
+
+      if (prevEnv !== undefined) {
+        process.env.GEMINI_MAX_OUTPUT_TOKENS = prevEnv;
+      }
+    });
+
+    it('honors GEMINI_MAX_OUTPUT_TOKENS environment override and falls back on invalid values', async () => {
+      const prevEnv = process.env.GEMINI_MAX_OUTPUT_TOKENS;
+      mockGenerateContent.mockResolvedValue({
+        text: JSON.stringify(validGeminiTask),
+      });
+
+      process.env.GEMINI_MAX_OUTPUT_TOKENS = '4096';
+      const envOrchestrator = new GeminiOrchestrator({
+        genAiClient: mockGenAiClient,
+        rateLimiter,
+      });
+      await envOrchestrator.extractTask('Env override memo');
+      expect((mockGenerateContent.mock.calls[0][0] as GenerateContentParams).config.maxOutputTokens).toBe(
+        4096,
+      );
+
+      for (const invalid of ['0', '-100', 'not-a-number', '1024abc']) {
+        process.env.GEMINI_MAX_OUTPUT_TOKENS = invalid;
+        const fallbackOrchestrator = new GeminiOrchestrator({
+          genAiClient: mockGenAiClient,
+          rateLimiter,
+        });
+        await fallbackOrchestrator.extractTask('Invalid env memo');
+        const lastCall = mockGenerateContent.mock.calls.at(-1)?.[0] as GenerateContentParams;
+        expect(lastCall.config.maxOutputTokens).toBe(DEFAULT_MAX_OUTPUT_TOKENS);
+      }
+
+      if (prevEnv !== undefined) {
+        process.env.GEMINI_MAX_OUTPUT_TOKENS = prevEnv;
+      } else {
+        delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+      }
+    });
+
+    it('honors constructor options.maxOutputTokens override over env variable', async () => {
+      const prevEnv = process.env.GEMINI_MAX_OUTPUT_TOKENS;
+      process.env.GEMINI_MAX_OUTPUT_TOKENS = '4096';
+      mockGenerateContent.mockResolvedValueOnce({
+        text: JSON.stringify(validGeminiTask),
+      });
+
+      const orchestrator = new GeminiOrchestrator({
+        genAiClient: mockGenAiClient,
+        rateLimiter,
+        maxOutputTokens: 1024,
+      });
+
+      await orchestrator.extractTask('Constructor override memo');
+      const callArgs = mockGenerateContent.mock.calls[0][0] as GenerateContentParams;
+      expect(callArgs.config.maxOutputTokens).toBe(1024);
+
+      if (prevEnv !== undefined) {
+        process.env.GEMINI_MAX_OUTPUT_TOKENS = prevEnv;
+      } else {
+        delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+      }
     });
   });
 });

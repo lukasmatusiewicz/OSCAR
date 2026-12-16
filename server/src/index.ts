@@ -25,6 +25,11 @@ export async function startServer(targetApp: Express = app): Promise<Server> {
   if (process.env.NODE_ENV === 'production') {
     const masterKey = parseMasterKey(process.env.OSCAR_MASTER_KEY);
     EncryptionService.zeroKey(masterKey);
+
+    const allowedUid = process.env.ALLOWED_USER_UID?.trim();
+    if (!allowedUid) {
+      throw new Error('ALLOWED_USER_UID must be set in production');
+    }
   }
 
   const store = targetApp.locals.taskStore as VerifiableTaskStore | undefined;

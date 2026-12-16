@@ -1,10 +1,11 @@
-import express, { Express } from 'express';
+import express, { Express, type RequestHandler } from 'express';
 import cors from 'cors';
 import { createHealthRouter } from './routes/health.js';
 import { createMemoRouter } from './routes/memos.js';
 import { createTaskRouter } from './routes/tasks.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
+import { createFirebaseAuthMiddleware, type VerifyIdTokenFn } from './middleware/firebaseAuth.js';
 import { GeminiOrchestrator } from './agent/GeminiOrchestrator.js';
 import { taskStore as defaultTaskStore } from './store/TaskStore.js';
 import type { ITaskRepository } from './store/ITaskRepository.js';
@@ -19,6 +20,8 @@ export interface AppOptions {
   orchestrator?: GeminiOrchestrator;
   taskStore?: ITaskRepository;
   specPath?: string;
+  authMiddleware?: RequestHandler;
+  verifyIdToken?: VerifyIdTokenFn;
 }
 
 /**
@@ -61,13 +64,22 @@ export function createApp(options: AppOptions = {}): Express {
       ? new FirestoreTaskStore()
       : defaultTaskStore);
   app.locals.taskStore = store;
-  app.locals.taskStore = store;
 
-  // Mount API routers under /api
+  const authMiddleware =
+    options.authMiddleware ??
+    createFirebaseAuthMiddleware(
+      options.verifyIdToken ? { verifyIdToken: options.verifyIdToken } : undefined,
+    );
+
+  // Public API routers
   app.use('/api', createHealthRouter());
+  app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
+
+  // Protected API routers (require Firebase Auth when ALLOWED_USER_UID is set or in production)
+  app.use('/api/memos', authMiddleware);
+  app.use('/api/tasks', authMiddleware);
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
-  app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
 
   // Centralized structured error handling middleware (must be registered after routes)
   app.use(errorHandler);
