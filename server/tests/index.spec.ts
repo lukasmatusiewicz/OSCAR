@@ -14,6 +14,7 @@ import { logger } from '../src/utils/logger.js';
 describe('Server Entrypoint & Lifecycle', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalMasterKey = process.env.OSCAR_MASTER_KEY;
+  const originalAllowedUid = process.env.ALLOWED_USER_UID;
 
   beforeEach(() => {
     process.env.NODE_ENV = 'test';
@@ -29,6 +30,11 @@ describe('Server Entrypoint & Lifecycle', () => {
       process.env.OSCAR_MASTER_KEY = originalMasterKey;
     } else {
       delete process.env.OSCAR_MASTER_KEY;
+    }
+    if (originalAllowedUid !== undefined) {
+      process.env.ALLOWED_USER_UID = originalAllowedUid;
+    } else {
+      delete process.env.ALLOWED_USER_UID;
     }
     vi.restoreAllMocks();
   });
@@ -53,6 +59,25 @@ describe('Server Entrypoint & Lifecycle', () => {
 
     process.env.OSCAR_MASTER_KEY = 'invalid_short_key';
     await expect(startServer(mockApp)).rejects.toThrow(InvalidKeyError);
+    expect(listenMock).not.toHaveBeenCalled();
+  });
+
+  it('fails fast before listen() in production when ALLOWED_USER_UID is missing or empty', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.OSCAR_MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
+    delete process.env.ALLOWED_USER_UID;
+
+    const listenMock = vi.fn();
+    const mockApp = {
+      locals: {},
+      listen: listenMock,
+    } as unknown as Express;
+
+    await expect(startServer(mockApp)).rejects.toThrow('ALLOWED_USER_UID must be set in production');
+    expect(listenMock).not.toHaveBeenCalled();
+
+    process.env.ALLOWED_USER_UID = '   ';
+    await expect(startServer(mockApp)).rejects.toThrow('ALLOWED_USER_UID must be set in production');
     expect(listenMock).not.toHaveBeenCalled();
   });
 

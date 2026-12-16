@@ -13,7 +13,8 @@ servers:
     description: Local development server
 
 security:
-  - OscarSessionKey: []
+  - BearerAuth: []
+    OscarSessionKey: []
 
 tags:
   - name: Memos
@@ -55,6 +56,18 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/ValidationError'
                   - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '413':
           description: Payload too large (PayloadTooLargeError)
           content:
@@ -63,6 +76,12 @@ paths:
                 $ref: '#/components/schemas/ServerError'
         '415':
           description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
           content:
             application/json:
               schema:
@@ -81,7 +100,8 @@ paths:
       summary: List encrypted tasks
       description: Retrieves all persisted tasks with AES-256-GCM ciphertext payloads. Queryable metadata (category, priority, status, tags) remains visible for indexing while sensitive titles, summaries, and subtasks remain strictly encrypted.
       operationId: listTasks
-      security: []
+      security:
+        - BearerAuth: []
       responses:
         '200':
           description: List of stored encrypted task entities
@@ -91,6 +111,24 @@ paths:
                 type: array
                 items:
                   $ref: '#/components/schemas/TaskEntity'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
@@ -125,6 +163,18 @@ paths:
                 oneOf:
                   - $ref: '#/components/schemas/ValidationError'
                   - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '413':
           description: Payload too large (PayloadTooLargeError)
           content:
@@ -133,6 +183,12 @@ paths:
                 $ref: '#/components/schemas/ServerError'
         '415':
           description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
           content:
             application/json:
               schema:
@@ -187,6 +243,18 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotFoundError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '413':
           description: Payload too large (PayloadTooLargeError)
           content:
@@ -205,6 +273,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
@@ -217,7 +291,8 @@ paths:
       summary: Delete task
       description: Permanently removes a task entity from the persistent store.
       operationId: deleteTask
-      security: []
+      security:
+        - BearerAuth: []
       parameters:
         - name: id
           in: path
@@ -247,12 +322,30 @@ paths:
                   message:
                     type: string
                     example: Task successfully removed
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '404':
           description: Task not found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
@@ -319,6 +412,11 @@ paths:
 
 components:
   securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: Firebase Auth ID token passed via Authorization: Bearer <Firebase ID Token>, verified server-side with firebase-admin and enforced against ALLOWED_USER_UID (local dev/test bypass only when NODE_ENV !== 'production' and ALLOWED_USER_UID is unset).
     OscarSessionKey:
       type: apiKey
       in: header

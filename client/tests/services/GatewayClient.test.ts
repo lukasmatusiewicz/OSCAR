@@ -376,4 +376,58 @@ describe('GatewayClient', () => {
       await expect(client.healthCheck()).rejects.toMatchObject({ status: 0 });
     });
   });
+
+  describe('Firebase Bearer token attachment', () => {
+    it('attaches Authorization: Bearer <idToken> header when getIdToken resolves a token', async () => {
+      const authedClient = new GatewayClient({
+        baseUrl: DEFAULT_GATEWAY_URL,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        getIdToken: vi.fn().mockResolvedValue('eyJ-mock-firebase-token'),
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [sampleTask],
+      });
+
+      await authedClient.fetchTasks();
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const [, init] = mockFetch.mock.calls[0];
+      expect(init.headers['Authorization']).toBe('Bearer eyJ-mock-firebase-token');
+    });
+
+    it('omits Authorization header when getIdToken returns null or rejects', async () => {
+      const unauthClient = new GatewayClient({
+        baseUrl: DEFAULT_GATEWAY_URL,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        getIdToken: vi.fn().mockResolvedValue(null),
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      });
+
+      await unauthClient.fetchTasks();
+      expect(mockFetch.mock.calls[0][1].headers['Authorization']).toBeUndefined();
+
+      const failingTokenClient = new GatewayClient({
+        baseUrl: DEFAULT_GATEWAY_URL,
+        fetchFn: mockFetch as unknown as typeof fetch,
+        getIdToken: vi.fn().mockRejectedValue(new Error('Token refresh failed')),
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => [],
+      });
+
+      await failingTokenClient.fetchTasks();
+      expect(mockFetch.mock.calls[1][1].headers['Authorization']).toBeUndefined();
+    });
+  });
 });

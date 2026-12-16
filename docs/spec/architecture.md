@@ -1,13 +1,13 @@
 # OSCAR System Architecture Specification
 
 ## 1. Purpose & System Scope
-**OSCAR** (**O**rchestrated **S**ecure **C**onfidential **A**gent **R**untime) is currently implemented in **v1.0** as a single-user privacy-first memo and task orchestration prototype. It combines Google Gemini structured extraction (with local `DeterministicFallbackExtractor` failover), local Personally Identifiable Information (PII) masking via `PrivacyGuard`, strict Zod schema validation, `AES-256-GCM` envelope encryption at rest, an in-memory `TaskStore` fallback, and optional Cloud Firestore persistence.
+**OSCAR** (**O**rchestrated **S**ecure **C**onfidential **A**gent **R**untime) is currently implemented in **v1.0 + v1.5a** as a single-user privacy-first memo and task orchestration prototype with Firebase Authentication (`Google Sign-In` + `ALLOWED_USER_UID` allowlist), default-deny owner-isolated `firestore.rules`, and `maxOutputTokens` FinOps bounds. It combines Google Gemini structured extraction (with local `DeterministicFallbackExtractor` failover), local Personally Identifiable Information (PII) masking via `PrivacyGuard`, strict Zod schema validation, `AES-256-GCM` envelope encryption at rest, an in-memory `TaskStore` fallback, and optional Cloud Firestore persistence.
 
 The foundational principle of OSCAR is **Confidentiality by Design**: no sensitive user data—such as personal names, email addresses, monetary amounts, phone numbers, international bank account numbers (IBANs), health data, customer/contract identifiers, or confidential tokens/keys—ever leaves the private, trusted execution boundary in plaintext, and unencrypted cleartext PII is **never persisted** to public cloud storage.
 
 > [!NOTE]
-> **Implemented v1.0 Scope vs. Planned Roadmap (v1.5 / v2.0):**
-> The v1.0 codebase implements the single-user memo/task prototype described in Sections 2–6. Sections 6.4 and 7 document the planned strategic product pivot toward a **Confidential Document Vault & Strict Grounded RAG** (`v1.5 / v2.0` roadmap — not yet implemented in `v1.0`).
+> **Implemented Scope (`v1.0` + `v1.5a`) vs. Planned Roadmap (`v1.5b` / `v2.0`):**
+> The current codebase implements the single-user memo/task prototype (`v1.0`) plus single-user Firebase Auth (`Google Sign-In` and `firebase-admin` `ALLOWED_USER_UID` verification), `firestore.rules` verified against the Firebase Emulator, and the `GEMINI_MAX_OUTPUT_TOKENS` FinOps cap (`v1.5a`) described in Sections 2–6.4. Planned **v1.5b** features ("Trust this device" `non-extractable CryptoKey` in `IndexedDB` with a `30`-day default and user-configurable `Settings` TTL, encrypted PDF vault, OCR intake) and **v2.0** features (multi-tenant auth, Strict Grounded RAG) are documented in Sections 6.4 and 7 and are **not yet implemented**.
 
 ---
 
@@ -18,19 +18,22 @@ OSCAR follows a multi-tiered, decoupled client-server architecture designed for 
 ```mermaid
 flowchart TD
     subgraph ClientLayer ["Client Layer (Web Application - Trusted Boundary)"]
+        AUTH_GATE["AuthGate & Firebase Google Sign-In\n(when VITE_FIREBASE_API_KEY set)"]
         UI["React + Vite UI (Atomic Design)"]
         HOOKS["Domain Hooks (useMemos, useTasks)"]
         CRYPTO["WebCrypto AES-256-GCM (Encryption / Decryption)"]
         KEY_STORE[("Tab-Scoped Session Key\n(sessionStorage + In-Memory Cache)")]
-        REST_CLIENT["Gateway REST Client & Offline Fallback"]
+        REST_CLIENT["Gateway REST Client & Offline Fallback\n(Bearer ID Token + X-Oscar-Encryption-Key)"]
     end
 
     subgraph ServerGateway ["Backend Gateway & Orchestrator (Node.js / TypeScript)"]
         API["Express 5 Gateway"]
-        RATE_LIMIT["Token-Bucket Rate Limiter (12 RPM, Max 2 Retries)"]
+        HTTP_RL["Inbound HTTP Rate Limiter\n(express-rate-limit: 100 req / 60s)"]
+        FB_AUTH["firebaseAuth Middleware\n(firebase-admin + ALLOWED_USER_UID)"]
+        RATE_LIMIT["Outbound Token-Bucket Limiter\n(12 RPM Gemini, Max 2 Retries)"]
         PG["Privacy Guard Engine (ECMAScript Regex Masker / Re-hydrator)"]
         TOKEN_STORE[("Ephemeral In-Memory Token Map\n(Request Scope)")]
-        ORCH["AI Agent Orchestrator (@google/genai)\n(Timeout: 8000ms AbortSignal)"]
+        ORCH["AI Agent Orchestrator (@google/genai)\n(8000ms AbortSignal, maxOutputTokens: 2048)"]
         AUDIT["Privacy Audit Logger (Anonymized Telemetry)"]
         FALLBACK["DeterministicFallbackExtractor (Rule-Based Engine)"]
     end
@@ -40,12 +43,15 @@ flowchart TD
     end
 
     subgraph PersistenceLayer ["Persistence & Sync Layer (Optional Firestore or In-Memory TaskStore)"]
-        FS[("Firebase Firestore\n(Collections: memos, tasks, privacy_audit_logs)\nAll sensitive fields AES-256-GCM Encrypted")]
+        FS[("Firebase Firestore\n(firestore.rules: default-deny, owner-isolated)\nAll sensitive fields AES-256-GCM Encrypted")]
     end
 
+    AUTH_GATE --> UI
     UI -->|"1. Submit confidential memo"| API
-    API -->|"2. Rate check & Token-Bucket verify"| RATE_LIMIT
-    RATE_LIMIT -->|"3. Pass raw text to Privacy Guard"| PG
+    API -->|"2. Inbound HTTP rate limit (429 on >100/60s)"| HTTP_RL
+    HTTP_RL -->|"3. Verify Bearer ID token & UID"| FB_AUTH
+    FB_AUTH -->|"4. Outbound Gemini token-bucket check"| RATE_LIMIT
+    RATE_LIMIT -->|"5. Pass raw text to Privacy Guard"| PG
     PG <-->|"4. Ephemeral token mapping"| TOKEN_STORE
     PG -->|"5. Sanitized XML-escaped prompt"| ORCH
     ORCH -->|"6a. Structured inference (8000ms timeout)"| GEMINI
@@ -74,21 +80,23 @@ flowchart TD
 * **Architecture Pattern:** **Atomic Design** system structured to keep presentational components separated from domain hooks and network transport:
   * `atoms/`: Smallest indivisible UI elements (`Badge`, `Button`, `Input`, `InstallPrompt`, `PrivacyShieldBadge`) stored as flat files under `client/src/components/atoms/` (e.g., `src/components/atoms/Button.tsx`), styled via `src/index.css`.
   * `molecules/`: Assemblies of atoms functioning as cohesive UI units (`CategoryBadge`, `PrioritySelector`, `SearchBox`, `TokenPreviewBadge`) under `client/src/components/molecules/`.
-  * `organisms/`: Self-contained functional widgets bound to domain behavior (`MemoEditor`, `PrivacyAuditPanel`, `TaskCard`, `TaskList`) under `client/src/components/organisms/`.
+  * `organisms/`: Self-contained functional widgets bound to domain behavior (`AuthGate`, `MemoEditor`, `PrivacyAuditPanel`, `TaskCard`, `TaskList`) under `client/src/components/organisms/`.
   * `views/`: Page-level view components (`Dashboard`, `TaskBoard`) under `client/src/views/`.
-* **Client-Side Cryptographic Boundary & Local Pre-Flight Masking (WebCrypto API + `clientPiiMasker.ts`):** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user local/demo architecture; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`) and persists it in tab-scoped `window.sessionStorage` (`oscar_session_key`) via `ClientCryptoService`, so it survives `F5` reloads within the same browser tab and is cleared on `logout()` or tab close (cross-tab/cross-device passphrase-derived keys and auth remain on the v2.0 roadmap). All incoming task titles, summaries, subtasks, and sensitive smart metadata (`location`, `contactPerson`, `amount`, `scheduledTime`) stored in `encryptedPayload` fields are decrypted locally in client memory using WebCrypto AES-256-GCM. Additionally, `clientPiiMasker.ts` provides a client-side PII masking utility for local preview/offline deterministic fallback without leaking cleartext PII. Unencrypted PII is never stored in persistent browser databases (IndexedDB or LocalStorage).
+* **Client Authentication (`AuthGate` & `firebaseAuth.ts` — v1.5a):** When `VITE_FIREBASE_API_KEY` is configured, `AuthGate` (`client/src/components/organisms/AuthGate.tsx`) gates application access behind Firebase Auth `Google Sign-In` (`GoogleAuthProvider` + `signInWithPopup` via `client/src/services/firebaseAuth.ts`) and attaches the Firebase ID token (`Authorization: Bearer <Firebase ID Token>`) to protected gateway requests. When `VITE_FIREBASE_API_KEY` is unset in local development/test mode, the client runs without the Firebase Auth popup gate.
+* **Client-Side Cryptographic Boundary & Local Pre-Flight Masking (WebCrypto API + `clientPiiMasker.ts`):** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user architecture enforced via `ALLOWED_USER_UID`; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`) and persists it in tab-scoped `window.sessionStorage` (`oscar_session_key`) via `ClientCryptoService`, so it survives `F5` reloads within the same browser tab and is cleared on `logout()` or tab close. Planned for **v1.5b**: an optional "Trust this device" persistence mode storing a `non-extractable CryptoKey` in `IndexedDB` with a `30`-day default TTL and user-configurable TTL in `Settings` (not yet implemented in `v1.5a`). All incoming task titles, summaries, subtasks, and sensitive smart metadata (`location`, `contactPerson`, `amount`, `scheduledTime`) stored in `encryptedPayload` fields are decrypted locally in client memory using WebCrypto AES-256-GCM. Additionally, `clientPiiMasker.ts` provides a client-side PII masking utility for local preview/offline deterministic fallback without leaking cleartext PII. Unencrypted PII is never stored in persistent browser databases (IndexedDB or LocalStorage).
 * **Installable PWA & `Simulate Offline` Toggle:** Installable PWA manifest + in-memory deterministic offline fallback (no Service Worker asset caching yet). A `Simulate Offline` toggle in `PrivacyAuditPanel` allows operators to force local offline fallback mode on demand. The client communicates with the Backend Gateway via REST/HTTP rather than direct Firestore `onSnapshot` subscriptions.
 * **Security Posture:** Zero third-party API keys or service account credentials exist in the client bundle. All sensitive AI operations are routed through the backend gateway.
 
 ### 3.2 Backend Gateway & Orchestrator
 * **Core Technology:** Node.js (`>= 22.0.0`) running TypeScript with compiler configuration set to `strict: true`.
 * **Primary Responsibilities:**
-  1. **Confidentiality Guarding:** Intercepts every inbound prompt, extracts PII tokens using the deterministic algorithmic + regex NER `PrivacyGuard` engine (with multilingual PL/DE/EN morphological lemmatization and an optional Tier-2 ML extension point `maskAsync`, currently unused in production routes), and holds the replacement dictionary in request-scoped ephemeral memory.
-  2. **AI Orchestration:** Communicates with the official `@google/genai` SDK using `generateContent` configured with native `systemInstruction` and `responseSchema` (structured outputs derived from Zod contracts).
-  3. **Atomic Re-hydration & Sanitization:** Traverses the returned structured JSON hierarchy, substituting synthetic tokens with original values using atomic single-pass regex replacement.
-  4. **AES-256-GCM Envelope Encryption at Rest:** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user local/demo architecture; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`, persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab and cleared on `logout()` or tab close) and passes it to the gateway in a strictly non-logged HTTP header `X-Oscar-Encryption-Key` over TLS/HTTPS (or configured via local environment variable `OSCAR_MASTER_KEY` in single-tenant self-hosted mode). The gateway uses it strictly within request scope for envelope encryption before persisting to Firestore, applying best-effort defense-in-depth memory zeroing (`fill(0)`, subject to JS runtime/GC semantics) on key buffers after cryptographic operations.
-  5. **Auditability:** Writes anonymized performance and detection metrics (number of tokens masked, types detected, latency in ms) into the audit collection without logging any raw user PII.
-  6. **Quota Optimization & Atomic Batches:** Uses Firestore `writeBatch` to bundle memo, task, and audit log into a single commit (3 writes per memo).
+  1. **Inbound HTTP Rate Limiting & Single-User Authentication (`rateLimit` + `firebaseAuth`):** Protected `/api/*` routes (`/api/memos`, `/api/tasks`) first pass through `express-rate-limit` (`server/src/middleware/rateLimit.ts`: `windowMs: 60_000`, `limit: 100`, returning HTTP `429` with `RATE_LIMIT_EXCEEDED`), mounted before `firebaseAuth`. `server/src/middleware/firebaseAuth.ts` then requires `Authorization: Bearer <Firebase ID Token>` verified server-side via `firebase-admin` and enforces `decodedToken.uid === ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset). Public endpoints `/api/health` and `/api/docs` remain unauthenticated.
+  2. **Confidentiality Guarding:** Intercepts every inbound prompt, extracts PII tokens using the deterministic algorithmic + regex NER `PrivacyGuard` engine (with multilingual PL/DE/EN morphological lemmatization and an optional Tier-2 ML extension point `maskAsync`, currently unused in production routes), and holds the replacement dictionary in request-scoped ephemeral memory.
+  3. **AI Orchestration:** Communicates with the official `@google/genai` SDK using `generateContent` configured with native `systemInstruction`, `responseSchema` (structured outputs derived from Zod contracts), and an explicit `maxOutputTokens` FinOps safeguard (`default: 2048`, overridable via `GEMINI_MAX_OUTPUT_TOKENS`).
+  4. **Atomic Re-hydration & Sanitization:** Traverses the returned structured JSON hierarchy, substituting synthetic tokens with original values using atomic single-pass regex replacement.
+  5. **AES-256-GCM Envelope Encryption at Rest:** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user architecture enforced via `ALLOWED_USER_UID`; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`, persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab and cleared on `logout()` or tab close) and passes it to the gateway in a strictly non-logged HTTP header `X-Oscar-Encryption-Key` over TLS/HTTPS (or configured via local environment variable `OSCAR_MASTER_KEY` in single-tenant self-hosted mode). The gateway uses it strictly within request scope for envelope encryption before persisting to Firestore, applying best-effort defense-in-depth memory zeroing (`fill(0)`, subject to JS runtime/GC semantics) on key buffers after cryptographic operations.
+  6. **Auditability:** Writes anonymized performance and detection metrics (number of tokens masked, types detected, latency in ms) into the audit collection without logging any raw user PII.
+  7. **Quota Optimization & Atomic Batches:** Uses Firestore `writeBatch` to bundle memo, task, and audit log into a single commit (3 writes per memo).
 
 ### 3.3 External AI Provider Layer (Google Gemini)
 * **Model Selection:** `gemini-2.5-flash` (or current GA Flash model) optimized for low latency and structured extraction. In `v1.0` local/dev execution, the gateway can operate against the Google AI Studio Free Tier (15 RPM / 1500 RPD); for **Planned v1.5 / v2.0 Production**, OSCAR targets the **Pay-as-you-go Gemini API** with FinOps token caps and budget alerts (see §6.4).
@@ -97,13 +105,13 @@ flowchart TD
 * **Zero Data Retention (ZDR) & API Tier Terms:** Upstream Zero Data Retention depends on the external API tier and governing provider terms: Google AI Studio free-tier data usage terms differ from paid Gemini API / Vertex AI enterprise ZDR terms. Because provider retention policies vary by tier, OSCAR always enforces local `PrivacyGuard` PII masking prior to any outbound Gemini request rather than relying solely on upstream ZDR.
 
 ### 3.4 Persistence Layer (In-Memory Fallback & Cloud Firestore)
-* **v1.0 Local/Dev Persistence:** Gateway-mediated persistence uses either the in-memory `TaskStore` fallback (when `FIREBASE_PROJECT_ID` is unset) or Spark/Blaze-compatible Cloud Firestore (`FirestoreTaskStore`).
+* **v1.0 / v1.5a Persistence & Firestore Security Rules:** Gateway-mediated persistence uses either the in-memory `TaskStore` fallback (when `FIREBASE_PROJECT_ID` is unset) or Spark/Blaze-compatible Cloud Firestore (`FirestoreTaskStore`). `firestore.rules` enforces a default-deny baseline (`allow read, write: if false;`) with owner-isolated access on `users/{userId}/{document=**}` (`request.auth != null && request.auth.uid == userId`), verified against the official Firebase Emulator (`@firebase/rules-unit-testing`) in the `firestore-rules-emulator` CI job.
 * **Write Consolidation:** Every memo processing pipeline executes an atomic `writeBatch` consolidating:
   1. `memos/{memoId}`: Metadata + `encryptedPayload`
   2. `tasks/{taskId}`: Operational metadata + `encryptedPayload` (Status: `'DRAFT'`)
   3. `privacy_audit_logs/{auditId}`: Non-PII telemetry log
   Consolidating to 3 writes per memo minimizes database write amplification across both local/Spark tiers and pay-as-you-go Blaze billing.
-* **Planned v1.5 / v2.0 Production Posture:** Production deployments transition from Spark-only assumptions to **Firebase Blaze** (Cloud Firestore + Firebase Cloud Storage for client-side encrypted PDFs) paired with official Firebase Emulator `firestore.rules` verification in CI (see §6.4 and §7).
+* **Planned v1.5b / v2.0 Production Posture:** Production document-vault deployments transition to **Firebase Blaze** (`Firebase Cloud Storage` for client-side encrypted PDFs) alongside Cloud Firestore (see §6.4 and §7).
 
 ---
 
@@ -174,10 +182,11 @@ To support Confidentiality by Design and GDPR Article 25 (Privacy by Design), no
 4. **Session Key Transport & Lifecycle:** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user local/demo architecture; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`) and persists it in tab-scoped `window.sessionStorage` (`oscar_session_key`) via `ClientCryptoService`, surviving `F5` reloads within the same browser tab and cleared on `logout()` or tab close (cross-tab/cross-device passphrase-derived keys and user auth remain on the v2.0 roadmap). The key is transmitted to the gateway via a strictly non-logged HTTP header `X-Oscar-Encryption-Key` over TLS/HTTPS (or configured via server environment variable `OSCAR_MASTER_KEY` in single-tenant self-hosted deployments). The gateway processes this key strictly in-memory within the request execution scope to encrypt document payloads before persistence, applying best-effort defense-in-depth memory zeroing (`fill(0)`, subject to JS runtime/GC semantics) on key buffers after cryptographic operations. The key is never logged, cached to disk by the server, or transmitted to any external service.
 
 ### 5.2 Rate Limiting, Timeouts & Graceful Degradation
-To protect against upstream provider outages, quota exhaustion, and Denial of Service:
-1. **Token-Bucket Rate Limiter:** The gateway enforces a strict **12 requests per minute (RPM)** cap per instance, safely remaining below the Google AI Studio Free Tier ceiling of 15 RPM. Requests exceeding the rate limit are held in an in-memory queue with jittered exponential backoff (initial delay: 1,000ms, multiplier: 2.0, max 2 retries).
-2. **Strict Request Timeouts:** External calls to Gemini API are wrapped with `AbortSignal.timeout(8000)`. End-to-end failover is bounded by this `8000ms` AbortSignal timeout (plus the global 12-RPM token-bucket rate limiter on Gemini API calls).
-3. **Deterministic Fallback Extractor (`server/src/agent/DeterministicFallbackExtractor.ts`):** If Gemini is unreachable, times out, or returns HTTP 429/503, the orchestrator runs the local rule-based engine (`< 5ms` execution, `provenance: 'DETERMINISTIC_FALLBACK'`, `modelVersion: 'rule-based-v1'`) without dropping the user memo:
+To protect against inbound request floods, upstream provider outages, quota exhaustion, and Denial of Service, OSCAR separates inbound HTTP rate limiting from outbound AI provider rate limiting:
+1. **Inbound Express HTTP Rate Limiter (`server/src/middleware/rateLimit.ts`):** Uses `express-rate-limit` (`windowMs: 60_000`, `limit: 100`) mounted before `firebaseAuth` on `/api/memos` and `/api/tasks`. Requests exceeding 100 requests per 60-second window are rejected with HTTP `429` (`RATE_LIMIT_EXCEEDED`) before token verification or AI orchestration. This inbound HTTP limiter is distinct from the outbound Gemini token-bucket limiter in `server/src/gateway/RateLimiter.ts`.
+2. **Outbound Gemini Token-Bucket Rate Limiter (`server/src/gateway/RateLimiter.ts`):** The gateway enforces a strict **12 requests per minute (RPM)** cap per instance on outbound Gemini API calls, safely remaining below the Google AI Studio Free Tier ceiling of 15 RPM. Requests exceeding the outbound rate limit are held in an in-memory queue with jittered exponential backoff (initial delay: 1,000ms, multiplier: 2.0, max 2 retries).
+3. **Strict Request Timeouts:** External calls to Gemini API are wrapped with `AbortSignal.timeout(8000)`. End-to-end failover is bounded by this `8000ms` AbortSignal timeout (plus the global 12-RPM token-bucket rate limiter on Gemini API calls).
+4. **Deterministic Fallback Extractor (`server/src/agent/DeterministicFallbackExtractor.ts`):** If Gemini is unreachable, times out, or returns HTTP 429/503, the orchestrator runs the local rule-based engine (`< 5ms` execution, `provenance: 'DETERMINISTIC_FALLBACK'`, `modelVersion: 'rule-based-v1'`) without dropping the user memo:
    - **Command-Prefix & Card-Marker Stripping:** `stripCommandPrefixes()` removes conversational greeting preambles and multilingual directive fillers (EN/PL/DE/FR, e.g., *"Remind me to..."*, *"Dodaj mi do listy..."*, *"Erinnere mich..."*, *"Rappelle-moi..."*), and strips structured card markers (`👤 Contact:`, `📍 Location:`, `💰 Amount:`, `⏰ Time:`, `📝 Notes:`) before synthesizing a clean title (3–120 chars).
    - **Metadata Bullet Deduplication:** `deduplicateSummaryMetadata()` ensures each structured card bullet (`Contact`, `Location`, `Amount`, `Time`, `Date`) appears at most once in the generated task summary.
    - **Shared Linguistic & Temporal Resolution (`@oscar/shared`):** Uses `LinguisticNormalizer` (`normalizePersonToNominative`, `normalizeAddressCasing`) for PL/DE/EN morphology normalization and `TemporalResolver` (`resolveRelativeDate`, `extractScheduledTime`, `TEMPORAL_STOP_WORDS`) for ISO/relative date and time extraction while avoiding currency/percentage false positives.
@@ -196,6 +205,15 @@ To eliminate prompt injection, system prompt leakage, and jailbreaks:
    }
    ```
 4. **Enforced JSON Schema:** Gemini's `responseSchema` forces output strictly into predefined JSON keys. Natural language commentary, markdown code blocks, or injection payload echoes cannot escape the schema structure.
+
+### 5.4 Single-User Authentication, Authorization & Firestore Isolation (v1.5a)
+1. **Client Sign-In (`AuthGate` & `firebaseAuth.ts`):** When `VITE_FIREBASE_API_KEY` is configured, `AuthGate` (`client/src/components/organisms/AuthGate.tsx`) requires Firebase Auth `Google Sign-In` (`GoogleAuthProvider` + `signInWithPopup` in `client/src/services/firebaseAuth.ts`) and attaches the resulting ID token as `Authorization: Bearer <Firebase ID Token>` on protected API calls.
+2. **Gateway Token & UID Verification (`firebaseAuth`):** `server/src/middleware/firebaseAuth.ts` verifies the `Bearer` ID token using `firebase-admin` and enforces `decodedToken.uid === ALLOWED_USER_UID`.
+   - **Fail-Closed Production Posture:** In `NODE_ENV=production`, `startServer()` throws at startup if `ALLOWED_USER_UID` is unset/empty, and any request reaching `firebaseAuth` with an unset/empty `ALLOWED_USER_UID` fails closed with `500 AUTH_MISCONFIGURED`. Missing/invalid/expired tokens return `401 Unauthorized`, and UID mismatches on a valid token return `403 Forbidden`.
+   - **Local Dev/Test Bypass:** Verification is bypassed only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset.
+   - **Public Endpoints:** `/api/health`, `/api/docs`, and `/api/docs/openapi.yaml` remain unauthenticated (`security: []`).
+3. **Firestore Default-Deny & Owner Isolation (`firestore.rules`):** `firestore.rules` sets `allow read, write: if false;` as the default rule and permits reads/writes solely under `users/{userId}/{document=**}` when `request.auth != null && request.auth.uid == userId`, verified against the official Firebase Emulator (`@firebase/rules-unit-testing`) in CI.
+4. **Planned v1.5b Trusted-Device Key Persistence (Not Implemented in v1.5a):** **v1.5b** will introduce an optional "Trust this device" toggle that persists a `non-extractable CryptoKey` in `IndexedDB` with a **`30`-day default TTL** and a **user-configurable TTL in `Settings`**. In `v1.5a`, session keys remain strictly tab-scoped in `window.sessionStorage`.
 
 ---
 
@@ -238,10 +256,10 @@ OSCAR incorporates technical safeguards aligned with trustworthy AI design princ
 * **Transparency & Traceability (Article 13) — Implemented:** `TaskEntity` records `provenance` (`'GEMINI_FLASH' | 'DETERMINISTIC_FALLBACK'`) and `modelVersion`, and `DeterministicFallbackExtractor` provides deterministic local extraction during upstream outages.
 * **Data Governance & Minimization (Article 10) — Implemented with External Terms Dependency:** Sensitive fields are masked locally by `PrivacyGuard` before outbound Gemini calls; however, upstream Zero Data Retention depends on the selected Google API tier (paid/Vertex AI enterprise terms vs. Google AI Studio free tier).
 
-#### B. Known Gaps & v1.5 / v2.0 Roadmap Boundaries
+#### B. Known Gaps & v1.5b / v2.0 Roadmap Boundaries
 * **In-Memory Audit Omission:** When running without `FIREBASE_PROJECT_ID`, the in-memory `TaskStore.commitBatch()` fallback stores memos and tasks in memory but does not persist `PrivacyAuditLog` records (unlike `FirestoreTaskStore.commitBatch()`).
-* **Authentication & Cross-Device Key Lifecycle:** Single-user prototype architecture with a tab-scoped `window.sessionStorage` key; multi-tenant authentication, per-user authorization, and passphrase-derived cross-device E2EE keys remain planned v1.5/v2.0 roadmap items.
-* **Task Prototype vs. Document Vault Pivot:** `v1.0` implements the memo/task prototype only. The Confidential Document Vault (encrypted PDFs in Firebase Cloud Storage, OCR photo intake, collections, derived workflows) and Strict Grounded RAG remain planned `v1.5 / v2.0` roadmap features (see §7).
+* **Cross-Device Key Lifecycle & Multi-Tenant Auth:** `v1.5a` implements single-user Firebase Auth (`Google Sign-In` + `ALLOWED_USER_UID`) while keeping the AES-256-GCM session key tab-scoped in `window.sessionStorage`. Planned **v1.5b** "Trust this device" persistence (`non-extractable CryptoKey` in `IndexedDB` with a `30`-day default TTL and user-configurable `Settings` TTL) and **v2.0** multi-tenant / passphrase-derived cross-device E2EE keys remain future roadmap items.
+* **Task Prototype vs. Document Vault Pivot:** `v1.0` + `v1.5a` implement the memo/task prototype with single-user auth and Firestore rules. The Confidential Document Vault (encrypted PDFs in Firebase Cloud Storage, OCR photo intake, collections, derived workflows) and Strict Grounded RAG remain planned `v1.5b / v2.0` roadmap features (see §7).
 * **No Formal Legal Certification:** References to the EU AI Act, GDPR Art. 25, and the Revised EU Product Liability Directive describe architectural design alignment, specification traceability (`docs/spec/`), and automated verification gates (`676` standard Vitest v5 tests across `51` suites [`424` server / `22` (`96.05%` br.), `252` client / `29` (`90.61%` br.)] with `>= 95%` server / `>= 90%` client thresholds, `89` isolated `.eval-harness/` holdout tests across `3` suites, and `3` Playwright browser E2E tests across `1` suite), not certified legal compliance.
 
 #### C. EU Product Liability Directive (Revised PLD) Design Alignment
@@ -250,29 +268,29 @@ OSCAR incorporates technical safeguards aligned with trustworthy AI design princ
 
 ---
 
-### 6.4 Planned v1.5 / v2.0 Production Posture & FinOps Safeguards (Not Implemented in v1.0)
+### 6.4 Production Posture & FinOps Safeguards (v1.5a Implemented vs. v1.5b / v2.0 Planned)
 
 > [!NOTE]
-> The infrastructure and FinOps controls in this subsection describe the **planned v1.5 / v2.0 production posture**. They are **not yet implemented** in the current `v1.0` codebase (where local/dev runs against the in-memory `TaskStore` fallback or Spark/Blaze-compatible Firestore).
+> **Implemented in v1.5a vs. Planned for v1.5b / v2.0:**
+> In **v1.5a**, OSCAR implements the explicit `maxOutputTokens` FinOps cap on `GeminiOrchestrator` (`default: 2048`, overridable via `GEMINI_MAX_OUTPUT_TOKENS`) and official Firebase Emulator verification of `firestore.rules` (`@firebase/rules-unit-testing` in CI). The remaining Cloud Run, Firebase Cloud Storage, and GCP Billing Budget Alert items below remain **planned for v1.5b / v2.0**.
 
 To support production workloads and bound cloud LLM token spend and serverless compute costs:
 
-1. **Firebase Blaze + Pay-as-you-go Gemini API Posture:**
-   - Replace Spark-only production assumptions with **Firebase Blaze** (`Firebase Hosting` serving `client/dist`, Cloud Firestore, and `Firebase Cloud Storage` for client-side encrypted PDFs) paired with the **Pay-as-you-go Gemini API**.
-2. **Mandatory FinOps Safeguards:**
-   - **Explicit `maxOutputTokens` Cap:** Configure an explicit `maxOutputTokens` ceiling on `GeminiOrchestrator` `generateContent` calls (`server/src/agent/GeminiOrchestrator.ts`) so verbose or malformed responses cannot incur unbounded output token consumption. *(Not yet implemented in v1.0.)*
+1. **Implemented v1.5a Safeguards:**
+   - **Explicit `maxOutputTokens` Cap:** `GeminiOrchestrator` (`server/src/agent/GeminiOrchestrator.ts`) passes an explicit `maxOutputTokens` ceiling on `generateContent` calls (`default: 2048`, overridable via `GEMINI_MAX_OUTPUT_TOKENS`) so verbose or malformed responses cannot incur unbounded output token consumption.
+   - **`firestore.rules` Emulator Verification (`firestore-rules-emulator`):** `firestore.rules` is verified against the official **Firebase Emulator** (`@firebase/rules-unit-testing` via `tests/firestore/firestore.rules.spec.ts` in CI) rather than relying on mocked unit tests alone.
+2. **Planned v1.5b / v2.0 Production Infrastructure & FinOps:**
+   - **Firebase Blaze + Pay-as-you-go Gemini API Posture:** Replace Spark-only production assumptions with **Firebase Blaze** (`Firebase Hosting` serving `client/dist`, Cloud Firestore, and `Firebase Cloud Storage` for client-side encrypted PDFs) paired with the **Pay-as-you-go Gemini API**.
    - **Lightweight API Gateway Service (`Cloud Run`):** Deploy the Express gateway as a lightweight `Cloud Run` service configured with `min-instances: 0` and a strict `max-instances: 1` or `2` ceiling for single-user workloads.
    - **Dedicated Scale-to-Zero v2.0 Async Ingest Worker:** Isolate future v2.0 async PDF parsing / ONNX NER ingestion into a separate scale-to-zero `2 GiB RAM` `Cloud Run` Job/worker so memory-heavy document processing does not inflate the lightweight API service footprint or idle cost.
    - **Mandatory GCP Billing Budget Alerts:** Configure GCP Billing Budget Alerts (threshold notifications and automated anomaly awareness) prior to enabling non-zero-cost production workloads.
-3. **Planned v1.5 `firestore.rules` Emulator Verification:**
-   - `firestore.rules` MUST be verified against the official **Firebase Emulator** (`@firebase/rules-unit-testing` in CI) rather than relying on mocked unit tests alone.
 
 ---
 
-## 7. Product Roadmap Pivot: Confidential Document Vault & Strict Grounded RAG (v1.5 / v2.0 — Planned, Not Implemented in v1.0)
+## 7. Product Roadmap Pivot: Confidential Document Vault & Strict Grounded RAG (v1.5b / v2.0 — Planned, Not Implemented in v1.5a)
 
 > [!IMPORTANT]
-> This section documents a **planned strategic roadmap pivot** for `v1.5` and `v2.0`. None of the document-vault, OCR, Cloud Storage PDF, or RAG capabilities below are implemented in `v1.0`.
+> This section documents a **planned strategic roadmap pivot** for `v1.5b` and `v2.0`. None of the document-vault, OCR, Cloud Storage PDF, trusted-device `IndexedDB` key, or RAG capabilities below are implemented in `v1.0` / `v1.5a`.
 
 OSCAR's long-term product direction pivots away from the `v1.0` single-user memo/task manager prototype toward a **Confidential Document Vault & Strict Grounded RAG** for personal documents:
 

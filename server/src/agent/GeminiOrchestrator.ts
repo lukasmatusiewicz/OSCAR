@@ -71,11 +71,28 @@ export interface GenAiClientLike {
   };
 }
 
+export const DEFAULT_MAX_OUTPUT_TOKENS = 2048;
+
+function resolveMaxOutputTokens(override?: number): number {
+  if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
+    return override;
+  }
+  const envVal = process.env.GEMINI_MAX_OUTPUT_TOKENS?.trim();
+  if (envVal && /^\d+$/.test(envVal)) {
+    const parsed = Number.parseInt(envVal, 10);
+    if (Number.isSafeInteger(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return DEFAULT_MAX_OUTPUT_TOKENS;
+}
+
 export interface GeminiOrchestratorOptions {
   apiKey?: string;
   model?: string;
   rateLimiter?: RateLimiter;
   genAiClient?: GoogleGenAI | GenAiClientLike;
+  maxOutputTokens?: number;
 }
 
 /**
@@ -86,10 +103,12 @@ export class GeminiOrchestrator {
   private readonly client: GoogleGenAI | GenAiClientLike | null = null;
   private readonly model: string;
   private readonly rateLimiter: RateLimiter;
+  private readonly maxOutputTokens: number;
 
   constructor(options: GeminiOrchestratorOptions = {}) {
     this.model = options.model ?? 'gemini-2.5-flash';
     this.rateLimiter = options.rateLimiter ?? new RateLimiter();
+    this.maxOutputTokens = resolveMaxOutputTokens(options.maxOutputTokens);
 
     if (options.genAiClient) {
       this.client = options.genAiClient;
@@ -125,6 +144,7 @@ export class GeminiOrchestrator {
             systemInstruction: SYSTEM_INSTRUCTION,
             responseMimeType: 'application/json',
             responseSchema: GEMINI_TASK_SCHEMA,
+            maxOutputTokens: this.maxOutputTokens,
             abortSignal: signal,
           },
         });

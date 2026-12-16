@@ -1,0 +1,123 @@
+import type { RequestHandler } from 'express';
+import { getApps, initializeApp, type App } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
+import { logger } from '../utils/logger.js';
+
+export interface DecodedIdTokenLike {
+  uid: string;
+}
+
+export type VerifyIdTokenFn = (token: string) => Promise<DecodedIdTokenLike>;
+
+export interface FirebaseAuthOptions {
+  allowedUid?: string;
+  verifyIdToken?: VerifyIdTokenFn;
+  nodeEnv?: string;
+}
+
+function getAdminApp(): App {
+  const apps = getApps();
+  if (apps.length > 0) {
+    return apps[0] as App;
+  }
+  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  return projectId ? initializeApp({ projectId }) : initializeApp();
+}
+
+const defaultVerifyIdToken: VerifyIdTokenFn = async (token: string) => {
+  const decoded = await getAuth(getAdminApp()).verifyIdToken(token);
+  return { uid: decoded.uid };
+};
+
+/**
+ * Creates an Express middleware enforcing single-user Firebase ID token verification
+ * against the configured `ALLOWED_USER_UID` allowlist.
+ *
+ * - In production (`NODE_ENV === 'production'`), fails closed if `ALLOWED_USER_UID` is unset/empty.
+ * - Outside production, bypasses auth when `ALLOWED_USER_UID` is unset/empty to preserve local dev/E2E workflows.
+ * - When `ALLOWED_USER_UID` is set (or in production), requires `Authorization: Bearer <token>`,
+ *   verifies the token via `firebase-admin/auth`, and enforces `decodedToken.uid === ALLOWED_USER_UID`.
+ */
+export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}): RequestHandler {
+  const verifyIdToken = options.verifyIdToken ?? defaultVerifyIdToken;
+
+  return async (req, res, next) => {
+    const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV;
+    const allowedUid = (options.allowedUid ?? process.env.ALLOWED_USER_UID ?? '').trim();
+
+    if (allowedUid.length === 0) {
+      if (nodeEnv === 'production') {
+        logger.error('Auth', 'ALLOWED_USER_UID is not configured in production', {
+          method: req.method,
+          path: req.path,
+        });
+        res.status(500).json({
+          error: 'Internal server error',
+          code: 'AUTH_MISCONFIGURED',
+          message: 'Authentication is not properly configured',
+        });
+        return;
+      }
+
+      // Local dev / test bypass when ALLOWED_USER_UID is unset outside production
+      next();
+      return;
+    }
+
+    const authHeader = req.headers.authorization;
+    if (typeof authHeader !== 'string' || !authHeader.startsWith('Bearer ')) {
+      res.status(401).json({
+        error: 'Unauthorized',
+        code: 'UNAUTHORIZED',
+        message: 'Missing or malformed Authorization header',
+      });
+      return;
+    }
+
+    const token = authHeader.slice('Bearer '.length).trim();
+    if (token.length === 0) {
+      res.status(401).json({
+        error: 'Unauthorized',
+        code: 'UNAUTHORIZED',
+        message: 'Missing or malformed Authorization header',
+      });
+      return;
+    }
+
+    let decoded: DecodedIdTokenLike;
+    try {
+      decoded = await verifyIdToken(token);
+    } catch (err: unknown) {
+      const errorName = err instanceof Error ? err.name : 'UnknownError';
+      logger.warn('Auth', 'Firebase ID token verification failed', {
+        name: errorName,
+        method: req.method,
+        path: req.path,
+      });
+      res.status(401).json({
+        error: 'Unauthorized',
+        code: 'UNAUTHORIZED',
+        message: 'Invalid or expired authentication token',
+      });
+      return;
+    }
+
+    if (decoded.uid !== allowedUid) {
+      logger.warn('Auth', 'Authenticated user UID does not match ALLOWED_USER_UID', {
+        method: req.method,
+        path: req.path,
+      });
+      res.status(403).json({
+        error: 'Forbidden',
+        code: 'FORBIDDEN',
+        message: 'Access denied for this user',
+      });
+      return;
+    }
+
+    res.locals.userUid = decoded.uid;
+    next();
+  };
+}
+
+export const firebaseAuth = createFirebaseAuthMiddleware();
