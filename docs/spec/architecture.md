@@ -28,8 +28,9 @@ flowchart TD
 
     subgraph ServerGateway ["Backend Gateway & Orchestrator (Node.js / TypeScript)"]
         API["Express 5 Gateway"]
+        HTTP_RL["Inbound HTTP Rate Limiter\n(express-rate-limit: 100 req / 60s)"]
         FB_AUTH["firebaseAuth Middleware\n(firebase-admin + ALLOWED_USER_UID)"]
-        RATE_LIMIT["Token-Bucket Rate Limiter (12 RPM, Max 2 Retries)"]
+        RATE_LIMIT["Outbound Token-Bucket Limiter\n(12 RPM Gemini, Max 2 Retries)"]
         PG["Privacy Guard Engine (ECMAScript Regex Masker / Re-hydrator)"]
         TOKEN_STORE[("Ephemeral In-Memory Token Map\n(Request Scope)")]
         ORCH["AI Agent Orchestrator (@google/genai)\n(8000ms AbortSignal, maxOutputTokens: 2048)"]
@@ -47,9 +48,10 @@ flowchart TD
 
     AUTH_GATE --> UI
     UI -->|"1. Submit confidential memo"| API
-    API -->|"2. Verify Bearer ID token & UID"| FB_AUTH
-    FB_AUTH -->|"3. Rate check & Token-Bucket verify"| RATE_LIMIT
-    RATE_LIMIT -->|"4. Pass raw text to Privacy Guard"| PG
+    API -->|"2. Inbound HTTP rate limit (429 on >100/60s)"| HTTP_RL
+    HTTP_RL -->|"3. Verify Bearer ID token & UID"| FB_AUTH
+    FB_AUTH -->|"4. Outbound Gemini token-bucket check"| RATE_LIMIT
+    RATE_LIMIT -->|"5. Pass raw text to Privacy Guard"| PG
     PG <-->|"4. Ephemeral token mapping"| TOKEN_STORE
     PG -->|"5. Sanitized XML-escaped prompt"| ORCH
     ORCH -->|"6a. Structured inference (8000ms timeout)"| GEMINI
@@ -88,7 +90,7 @@ flowchart TD
 ### 3.2 Backend Gateway & Orchestrator
 * **Core Technology:** Node.js (`>= 22.0.0`) running TypeScript with compiler configuration set to `strict: true`.
 * **Primary Responsibilities:**
-  1. **Single-User Authentication & Allowlist Enforcement (`firebaseAuth`):** Protected `/api/*` routes (`/api/memos`, `/api/tasks`) require `Authorization: Bearer <Firebase ID Token>`, verified server-side via `firebase-admin` in `server/src/middleware/firebaseAuth.ts`. Requests must satisfy `decodedToken.uid === ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset). Public endpoints `/api/health` and `/api/docs` remain unauthenticated.
+  1. **Inbound HTTP Rate Limiting & Single-User Authentication (`rateLimit` + `firebaseAuth`):** Protected `/api/*` routes (`/api/memos`, `/api/tasks`) first pass through `express-rate-limit` (`server/src/middleware/rateLimit.ts`: `windowMs: 60_000`, `limit: 100`, returning HTTP `429` with `RATE_LIMIT_EXCEEDED`), mounted before `firebaseAuth`. `server/src/middleware/firebaseAuth.ts` then requires `Authorization: Bearer <Firebase ID Token>` verified server-side via `firebase-admin` and enforces `decodedToken.uid === ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset). Public endpoints `/api/health` and `/api/docs` remain unauthenticated.
   2. **Confidentiality Guarding:** Intercepts every inbound prompt, extracts PII tokens using the deterministic algorithmic + regex NER `PrivacyGuard` engine (with multilingual PL/DE/EN morphological lemmatization and an optional Tier-2 ML extension point `maskAsync`, currently unused in production routes), and holds the replacement dictionary in request-scoped ephemeral memory.
   3. **AI Orchestration:** Communicates with the official `@google/genai` SDK using `generateContent` configured with native `systemInstruction`, `responseSchema` (structured outputs derived from Zod contracts), and an explicit `maxOutputTokens` FinOps safeguard (`default: 2048`, overridable via `GEMINI_MAX_OUTPUT_TOKENS`).
   4. **Atomic Re-hydration & Sanitization:** Traverses the returned structured JSON hierarchy, substituting synthetic tokens with original values using atomic single-pass regex replacement.
@@ -180,10 +182,11 @@ To support Confidentiality by Design and GDPR Article 25 (Privacy by Design), no
 4. **Session Key Transport & Lifecycle:** AES-256-GCM encrypted at rest; per-request session key supplied over TLS (single-user local/demo architecture; multi-tenant auth is on the v2.0 roadmap). The client generates a 256-bit random session key (`crypto.getRandomValues`) and persists it in tab-scoped `window.sessionStorage` (`oscar_session_key`) via `ClientCryptoService`, surviving `F5` reloads within the same browser tab and cleared on `logout()` or tab close (cross-tab/cross-device passphrase-derived keys and user auth remain on the v2.0 roadmap). The key is transmitted to the gateway via a strictly non-logged HTTP header `X-Oscar-Encryption-Key` over TLS/HTTPS (or configured via server environment variable `OSCAR_MASTER_KEY` in single-tenant self-hosted deployments). The gateway processes this key strictly in-memory within the request execution scope to encrypt document payloads before persistence, applying best-effort defense-in-depth memory zeroing (`fill(0)`, subject to JS runtime/GC semantics) on key buffers after cryptographic operations. The key is never logged, cached to disk by the server, or transmitted to any external service.
 
 ### 5.2 Rate Limiting, Timeouts & Graceful Degradation
-To protect against upstream provider outages, quota exhaustion, and Denial of Service:
-1. **Token-Bucket Rate Limiter:** The gateway enforces a strict **12 requests per minute (RPM)** cap per instance, safely remaining below the Google AI Studio Free Tier ceiling of 15 RPM. Requests exceeding the rate limit are held in an in-memory queue with jittered exponential backoff (initial delay: 1,000ms, multiplier: 2.0, max 2 retries).
-2. **Strict Request Timeouts:** External calls to Gemini API are wrapped with `AbortSignal.timeout(8000)`. End-to-end failover is bounded by this `8000ms` AbortSignal timeout (plus the global 12-RPM token-bucket rate limiter on Gemini API calls).
-3. **Deterministic Fallback Extractor (`server/src/agent/DeterministicFallbackExtractor.ts`):** If Gemini is unreachable, times out, or returns HTTP 429/503, the orchestrator runs the local rule-based engine (`< 5ms` execution, `provenance: 'DETERMINISTIC_FALLBACK'`, `modelVersion: 'rule-based-v1'`) without dropping the user memo:
+To protect against inbound request floods, upstream provider outages, quota exhaustion, and Denial of Service, OSCAR separates inbound HTTP rate limiting from outbound AI provider rate limiting:
+1. **Inbound Express HTTP Rate Limiter (`server/src/middleware/rateLimit.ts`):** Uses `express-rate-limit` (`windowMs: 60_000`, `limit: 100`) mounted before `firebaseAuth` on `/api/memos` and `/api/tasks`. Requests exceeding 100 requests per 60-second window are rejected with HTTP `429` (`RATE_LIMIT_EXCEEDED`) before token verification or AI orchestration. This inbound HTTP limiter is distinct from the outbound Gemini token-bucket limiter in `server/src/gateway/RateLimiter.ts`.
+2. **Outbound Gemini Token-Bucket Rate Limiter (`server/src/gateway/RateLimiter.ts`):** The gateway enforces a strict **12 requests per minute (RPM)** cap per instance on outbound Gemini API calls, safely remaining below the Google AI Studio Free Tier ceiling of 15 RPM. Requests exceeding the outbound rate limit are held in an in-memory queue with jittered exponential backoff (initial delay: 1,000ms, multiplier: 2.0, max 2 retries).
+3. **Strict Request Timeouts:** External calls to Gemini API are wrapped with `AbortSignal.timeout(8000)`. End-to-end failover is bounded by this `8000ms` AbortSignal timeout (plus the global 12-RPM token-bucket rate limiter on Gemini API calls).
+4. **Deterministic Fallback Extractor (`server/src/agent/DeterministicFallbackExtractor.ts`):** If Gemini is unreachable, times out, or returns HTTP 429/503, the orchestrator runs the local rule-based engine (`< 5ms` execution, `provenance: 'DETERMINISTIC_FALLBACK'`, `modelVersion: 'rule-based-v1'`) without dropping the user memo:
    - **Command-Prefix & Card-Marker Stripping:** `stripCommandPrefixes()` removes conversational greeting preambles and multilingual directive fillers (EN/PL/DE/FR, e.g., *"Remind me to..."*, *"Dodaj mi do listy..."*, *"Erinnere mich..."*, *"Rappelle-moi..."*), and strips structured card markers (`👤 Contact:`, `📍 Location:`, `💰 Amount:`, `⏰ Time:`, `📝 Notes:`) before synthesizing a clean title (3–120 chars).
    - **Metadata Bullet Deduplication:** `deduplicateSummaryMetadata()` ensures each structured card bullet (`Contact`, `Location`, `Amount`, `Time`, `Date`) appears at most once in the generated task summary.
    - **Shared Linguistic & Temporal Resolution (`@oscar/shared`):** Uses `LinguisticNormalizer` (`normalizePersonToNominative`, `normalizeAddressCasing`) for PL/DE/EN morphology normalization and `TemporalResolver` (`resolveRelativeDate`, `extractScheduledTime`, `TEMPORAL_STOP_WORDS`) for ISO/relative date and time extraction while avoiding currency/percentage false positives.

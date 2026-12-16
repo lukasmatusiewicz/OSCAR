@@ -76,7 +76,8 @@ OSCAR/
 │   │   │   └── RateLimiter.ts                    # 12-RPM token-bucket limiter, 8000ms timeout, backoff retries
 │   │   ├── middleware/                           # Express middleware
 │   │   │   ├── errorHandler.ts                   # Maps Zod, key, decryption, and HTTP errors without PII/stacks
-│   │   │   └── firebaseAuth.ts                   # firebase-admin ID token verification & ALLOWED_USER_UID allowlist enforcement
+│   │   │   ├── firebaseAuth.ts                   # firebase-admin ID token verification & ALLOWED_USER_UID allowlist enforcement
+│   │   │   └── rateLimit.ts                      # Inbound express-rate-limit middleware (windowMs: 60_000, limit: 100, 429 RATE_LIMIT_EXCEEDED)
 │   │   ├── privacy/                              # Server PII sanitization boundary
 │   │   │   └── PrivacyGuard.ts                   # Server wrapper delegating deterministic 10-category PII engine to @oscar/shared + Tier-2 NER hook
 │   │   ├── routes/                               # REST API route factories under /api
@@ -100,7 +101,8 @@ OSCAR/
 │       ├── e2e/                                  # Full-stack confidential roundtrip & GDPR draft editing specs
 │       ├── gateway/                              # RateLimiter token-bucket and timeout specs
 │       ├── helpers/                              # Shared test helper (inProcessApp.ts)
-│       ├── middleware/                           # errorHandler status-mapping and zero-leakage specs
+│       ├── middleware/                           # Middleware unit & integration specs (errorHandler, firebaseAuth, rateLimit)
+│       │   └── rateLimit.spec.ts                 # Inbound express-rate-limit 429 RATE_LIMIT_EXCEEDED and mounting specs
 │       ├── privacy/                              # PrivacyGuard, LinguisticNormalizer, chaotic multilingual specs
 │       ├── routes/                               # Express route integration specs (docs, health, memos, tasks)
 │       ├── security/                             # EncryptionService and requestKey specs
@@ -163,13 +165,13 @@ OSCAR/
 
 | Engineering Task | Start Here (Exact Minimal Files) |
 | :--- | :--- |
-| Add/modify REST API routes or middleware | `server/src/app.ts`, `server/src/routes/memos.ts`, `server/src/routes/tasks.ts`, `server/src/routes/health.ts`, `server/src/routes/docs.ts`, `server/src/middleware/firebaseAuth.ts`, `server/src/middleware/errorHandler.ts`, `server/src/gateway/RateLimiter.ts` |
+| Add/modify REST API routes or middleware | `server/src/app.ts`, `server/src/routes/memos.ts`, `server/src/routes/tasks.ts`, `server/src/routes/health.ts`, `server/src/routes/docs.ts`, `server/src/middleware/rateLimit.ts`, `server/src/middleware/firebaseAuth.ts`, `server/src/middleware/errorHandler.ts`, `server/src/gateway/RateLimiter.ts` |
 | Modify `PrivacyGuard`, `PiiDetector`, `LinguisticNormalizer`, or `TemporalResolver` | `shared/src/PiiDetector.ts`, `server/src/privacy/PrivacyGuard.ts`, `shared/src/LinguisticNormalizer.ts`, `shared/src/TemporalResolver.ts`, `client/src/utils/clientPiiMasker.ts` |
 | Modify `GeminiOrchestrator` or `DeterministicFallbackExtractor` | `shared/src/DeterministicFallbackExtractor.ts`, `server/src/agent/GeminiOrchestrator.ts`, `server/src/agent/DeterministicFallbackExtractor.ts`, `server/src/gateway/RateLimiter.ts`, `client/src/hooks/useMemos.ts` |
 | Modify `AES-256-GCM` encryption, key handling, or `FirestoreTaskStore` / `TaskStore` | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts`, `firestore.rules`, `tests/firestore/firestore.rules.spec.ts` |
 | Modify shared Zod/TypeScript contracts or shared engines (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/PiiDetector.ts`, `shared/src/DeterministicFallbackExtractor.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/` |
 | Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Auth/Gateway services | `client/src/components/atoms/`, `client/src/components/molecules/`, `client/src/components/organisms/` (incl. `AuthGate.tsx`), `client/src/views/Dashboard.tsx`, `client/src/views/TaskBoard.tsx`, `client/src/hooks/`, `client/src/services/ClientCryptoService.ts`, `client/src/services/firebaseAuth.ts`, `client/src/services/GatewayClient.ts` |
-| Run or add unit, E2E, or isolated holdout tests | `package.json`, `playwright.config.ts`, `e2e/oscar.e2e.spec.ts`, `server/vitest.config.ts`, `server/tests/`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
+| Run or add unit, E2E, or isolated holdout tests | `package.json`, `playwright.config.ts`, `e2e/oscar.e2e.spec.ts`, `server/vitest.config.ts`, `server/tests/`, `server/tests/middleware/rateLimit.spec.ts`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
 | Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `.github/workflows/codeql.yml`, `package.json`, `playwright.config.ts`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
 | Update specifications or OpenAPI contract | `docs/spec/architecture.md`, `docs/spec/contracts.md`, `docs/spec/privacy-guard-spec.md`, `docs/spec/openapi.yaml`, `docs/spec/multi-agent-system.md`, `docs/spec/release-audit-checklist.md`, `docs/spec/codebase-map.md` |
 
@@ -177,7 +179,7 @@ OSCAR/
 
 ## 4. Entry Points & Architecture Wiring
 
-- **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In `NODE_ENV=production`, it validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000`). `server/src/app.ts` (`createApp`) wires CORS (allowing `Authorization` and `X-Oscar-Encryption-Key`), `express.json()`, request-duration logging, selects `FirestoreTaskStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore`, mounts public `/api/health` and `/api/docs` routes, enforces `firebaseAuth` (`server/src/middleware/firebaseAuth.ts`) on protected `/api/memos` and `/api/tasks` routes, and registers `errorHandler` last.
+- **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In `NODE_ENV=production`, it validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000`). `server/src/app.ts` (`createApp`) wires CORS (allowing `Authorization` and `X-Oscar-Encryption-Key`), `express.json()`, request-duration logging, selects `FirestoreTaskStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore`, mounts public `/api/health` and `/api/docs` routes, enforces inbound `express-rate-limit` (`server/src/middleware/rateLimit.ts`, 100 req / 60s) before `firebaseAuth` (`server/src/middleware/firebaseAuth.ts`) on protected `/api/memos` and `/api/tasks` routes, and registers `errorHandler` last.
 - **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. When `VITE_FIREBASE_API_KEY` is configured, `AuthGate` (`client/src/components/organisms/AuthGate.tsx`) gates access behind Firebase Auth `Google Sign-In` (`client/src/services/firebaseAuth.ts`). On mount, `App.tsx` initializes or restores the 256-bit session key in `ClientCryptoService` (persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab and cleared on `logout()` or tab close; via `usePrivacyShield`), fetches tasks through `useTasks`, and renders `InstallPrompt`, the `Dashboard`/`TaskBoard` view switcher, and offline/key-control state.
 - **Request, Privacy, Encryption & Persistence Flow:**
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. On memo submission, `useMemos` (`client/src/hooks/useMemos.ts`) invokes `GatewayClient` and handles `simulateOffline` or unreachable-gateway fallback locally using `client/src/utils/clientPiiMasker.ts`, `DeterministicFallbackExtractor` (`@oscar/shared`), and `ClientCryptoService` WebCrypto encryption.

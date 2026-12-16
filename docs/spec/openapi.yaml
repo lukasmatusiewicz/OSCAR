@@ -80,6 +80,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error (zero PII, zero stack trace leaked)
           content:
@@ -113,6 +119,12 @@ paths:
                 $ref: '#/components/schemas/ServerError'
         '403':
           description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
           content:
             application/json:
               schema:
@@ -171,6 +183,12 @@ paths:
                 $ref: '#/components/schemas/ServerError'
         '415':
           description: Unsupported media type (UnsupportedMediaTypeError)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
           content:
             application/json:
               schema:
@@ -255,6 +273,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
@@ -316,6 +340,12 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
           content:
