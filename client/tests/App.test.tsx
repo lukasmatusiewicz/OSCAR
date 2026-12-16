@@ -3,7 +3,9 @@ import { render, screen, fireEvent, waitFor, act, within } from '@testing-librar
 import { App } from '../src/App';
 import { ClientCryptoService } from '../src/services/ClientCryptoService';
 import { gatewayClient } from '../src/services/GatewayClient';
+import * as firebaseAuth from '../src/services/firebaseAuth';
 import { TaskEntity } from '@oscar/shared';
+import { User } from 'firebase/auth';
 
 describe('App Root Component', () => {
   beforeEach(() => {
@@ -345,5 +347,45 @@ describe('App Root Component', () => {
     expect(
       screen.queryByText(/cannot decrypt: encrypted with a previous session key/i),
     ).not.toBeInTheDocument();
+  });
+
+  describe('Firebase AuthGate integration', () => {
+    it('gates App behind Google Sign-In when Firebase Auth is configured and user is unauthenticated', () => {
+      vi.spyOn(firebaseAuth, 'isFirebaseAuthConfigured').mockReturnValue(true);
+      vi.spyOn(firebaseAuth, 'subscribeToAuthState').mockImplementation((cb) => {
+        cb(null);
+        return () => {};
+      });
+
+      render(<App />);
+
+      expect(screen.getByRole('button', { name: /sign in with google/i })).toBeInTheDocument();
+      expect(gatewayClient.fetchTasks).not.toHaveBeenCalled();
+    });
+
+    it('renders main App and Sign Out button in header when Firebase Auth is configured and user is authenticated', async () => {
+      vi.spyOn(firebaseAuth, 'isFirebaseAuthConfigured').mockReturnValue(true);
+      vi.spyOn(firebaseAuth, 'subscribeToAuthState').mockImplementation((cb) => {
+        cb({ uid: 'allowed-user-uid' } as User);
+        return () => {};
+      });
+      const signOutSpy = vi.spyOn(firebaseAuth, 'signOutUser').mockResolvedValue(undefined);
+
+      render(<App />);
+
+      await waitFor(() => {
+        expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
+      });
+
+      const header = screen.getByRole('banner');
+      const signOutBtn = within(header).getByRole('button', { name: /sign out/i });
+      expect(signOutBtn).toHaveAttribute('type', 'button');
+
+      fireEvent.click(signOutBtn);
+
+      await waitFor(() => {
+        expect(signOutSpy).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 });

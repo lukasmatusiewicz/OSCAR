@@ -4,9 +4,11 @@ import { TaskBoard } from './views/TaskBoard';
 import { useTasks } from './hooks/useTasks';
 import { usePrivacyShield } from './hooks/usePrivacyShield';
 import { InstallPrompt } from './components/atoms/InstallPrompt';
+import { AuthGate } from './components/organisms/AuthGate';
 import { ClientCryptoService } from './services/ClientCryptoService';
+import { isFirebaseAuthConfigured, signOutUser } from './services/firebaseAuth';
 
-export const App: React.FC = () => {
+const AuthenticatedApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<'dashboard' | 'board'>('dashboard');
   const [simulateOffline, setSimulateOffline] = useState(false);
 
@@ -133,6 +135,25 @@ export const App: React.FC = () => {
         {/* Header Actions */}
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
           <InstallPrompt />
+          {isFirebaseAuthConfigured() && (
+            <button
+              type="button"
+              onClick={() => void signOutUser()}
+              aria-label="Sign Out"
+              style={{
+                padding: '0.4rem 0.85rem',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                color: '#1e293b',
+                backgroundColor: '#f1f5f9',
+                border: '1px solid #cbd5e1',
+                borderRadius: '6px',
+                cursor: 'pointer',
+              }}
+            >
+              Sign Out
+            </button>
+          )}
         </div>
       </header>
 
@@ -233,5 +254,11 @@ export const App: React.FC = () => {
     </div>
   );
 };
+
+export const App: React.FC = () => (
+  <AuthGate>
+    <AuthenticatedApp />
+  </AuthGate>
+);
 
 export default App;

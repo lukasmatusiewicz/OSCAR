@@ -14,6 +14,7 @@ import {
   UpdateTaskInputSchema,
 } from '@oscar/shared';
 import { ClientCryptoService } from './ClientCryptoService';
+import { getCurrentIdToken } from './firebaseAuth';
 import { logger } from '../utils/logger';
 import { z } from 'zod';
 
@@ -23,6 +24,7 @@ export { HEADER_ENCRYPTION_KEY };
 export interface GatewayClientOptions {
   baseUrl?: string;
   fetchFn?: typeof fetch;
+  getIdToken?: () => Promise<string | null>;
 }
 
 export interface GatewayIssue {
@@ -54,6 +56,7 @@ export class GatewayError extends Error {
 export class GatewayClient {
   public readonly baseUrl: string;
   private readonly fetchImpl: typeof fetch;
+  private readonly getIdToken: () => Promise<string | null>;
 
   constructor(options: GatewayClientOptions = {}) {
     const isBrowser = typeof window !== 'undefined';
@@ -67,6 +70,7 @@ export class GatewayClient {
 
     this.fetchImpl =
       options.fetchFn ?? (isBrowser && window.fetch ? window.fetch.bind(window) : globalThis.fetch);
+    this.getIdToken = options.getIdToken ?? getCurrentIdToken;
   }
 
   /**
@@ -98,9 +102,12 @@ export class GatewayClient {
 
   /**
    * Prepares standard HTTP request headers, injecting ephemeral encryption key
-   * if active in the ClientCryptoService session store.
+   * if active in the ClientCryptoService session store and Bearer ID token
+   * when Firebase Auth is active.
    */
-  private buildHeaders(customHeaders: Record<string, string> = {}): Record<string, string> {
+  private async buildHeaders(
+    customHeaders: Record<string, string> = {},
+  ): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...customHeaders,
@@ -112,6 +119,15 @@ export class GatewayClient {
       } catch {
         // Continue without header if key cannot be exported
       }
+    }
+
+    try {
+      const idToken = await this.getIdToken();
+      if (idToken) {
+        headers['Authorization'] = `Bearer ${idToken}`;
+      }
+    } catch {
+      // Continue without Authorization header if token retrieval fails
     }
 
     return headers;
@@ -156,7 +172,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -193,7 +209,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'GET',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {
@@ -231,7 +247,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -275,7 +291,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'PATCH',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -329,7 +345,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'DELETE',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {
@@ -364,7 +380,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'GET',
-        headers: this.buildHeaders(),
+        headers: await this.buildHeaders(),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {
