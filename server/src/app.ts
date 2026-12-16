@@ -6,6 +6,7 @@ import { createTaskRouter } from './routes/tasks.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createFirebaseAuthMiddleware, type VerifyIdTokenFn } from './middleware/firebaseAuth.js';
+import { createApiRateLimiter, type ApiRateLimitOptions } from './middleware/rateLimit.js';
 import { GeminiOrchestrator } from './agent/GeminiOrchestrator.js';
 import { taskStore as defaultTaskStore } from './store/TaskStore.js';
 import type { ITaskRepository } from './store/ITaskRepository.js';
@@ -22,6 +23,7 @@ export interface AppOptions {
   specPath?: string;
   authMiddleware?: RequestHandler;
   verifyIdToken?: VerifyIdTokenFn;
+  rateLimit?: ApiRateLimitOptions;
 }
 
 /**
@@ -65,6 +67,8 @@ export function createApp(options: AppOptions = {}): Express {
       : defaultTaskStore);
   app.locals.taskStore = store;
 
+  const apiRateLimiter = createApiRateLimiter(options.rateLimit);
+
   const authMiddleware =
     options.authMiddleware ??
     createFirebaseAuthMiddleware(
@@ -75,9 +79,9 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/api', createHealthRouter());
   app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
 
-  // Protected API routers (require Firebase Auth when ALLOWED_USER_UID is set or in production)
-  app.use('/api/memos', authMiddleware);
-  app.use('/api/tasks', authMiddleware);
+  // Protected API routers (rate-limited prior to Firebase Auth)
+  app.use('/api/memos', apiRateLimiter, authMiddleware);
+  app.use('/api/tasks', apiRateLimiter, authMiddleware);
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
 
