@@ -17,6 +17,7 @@ OSCAR/
 ├── .firebaserc                                   # Firebase CLI default project alias
 ├── .gitattributes                                # Git line-ending normalization rules
 ├── .gitignore                                    # Secret, credential, dependency, and build exclusions
+├── AGENTS.md                                     # Session bootstrap: required spec reads and core MAS non-negotiables
 ├── firebase.json                                 # Firebase Hosting config (client/dist SPA rewrites)
 ├── LICENSE                                       # MIT license notice
 ├── package.json                                  # Root script orchestrator (dev, build, test, test:e2e:browser, lint, format:check, eval:holdout)
