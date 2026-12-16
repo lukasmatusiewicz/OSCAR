@@ -311,3 +311,317 @@ describe('Adversarial Holdout — PrivacyGuard & Linguistic Normalization', () =
     });
   });
 });
+
+describe('Adversarial Holdout — HEALTH_DATA & CUSTOMER_ID (spec-derived, black-box)', () => {
+  const ZWSP = '\u200B';
+  const ZWNJ = '\u200C';
+  const BOM = '\uFEFF';
+
+  const types = (text: string) => PrivacyGuard.mask(text).tokens.map((t) => t.type);
+  const hasType = (text: string, type: string) => types(text).includes(type as never);
+
+  describe('Prefix-free HEALTH_DATA on unseen PL/DE/EN clinical terms', () => {
+    const positives: Array<[string, string]> = [
+      ['PL specialty', 'Wizyta u laryngologa w przyszłym tygodniu'],
+      ['PL specialty 2', 'Umów konsultację z reumatologiem'],
+      ['PL specialty 3', 'Zapisz się do okulisty i gastrologa'],
+      ['PL pathology', 'Mam skierowanie z powodu padaczki'],
+      ['PL pathology 2', 'Kontrola po zawale serca'],
+      ['PL procedure', 'Badanie USG jamy brzusznej'],
+      ['PL procedure 2', 'Zaplanuj kolonoskopię na wtorek'],
+      ['DE specialty', 'Termin beim Neurologen am Montag'],
+      ['DE specialty 2', 'Überweisung zum Kardiologen'],
+      ['DE pathology', 'Er leidet an Bluthochdruck'],
+      ['DE pathology 2', 'Verdacht auf Lungenentzündung'],
+      ['DE procedure', 'MRI Untersuchung nächste Woche'],
+      ['EN specialty', 'Book an appointment with a dermatologist'],
+      ['EN specialty 2', 'Follow up with the oncologist'],
+      ['EN pathology', 'Patient was diagnosed with leukemia'],
+      ['EN pathology 2', 'History of pneumonia and asthma'],
+      ['EN procedure', 'Schedule a biopsy and an EKG'],
+      ['Lab biomarker', 'HbA1c 7.4 % at last check'],
+      ['Vital sign', 'RR 140/90 mmHg this morning'],
+      ['Medication dose', 'Take Metformin 500 mg twice daily'],
+      ['ICD-10 decimal', 'Code E11.9 recorded'],
+      ['ICD-10 contextual', 'ICD-10 J45 noted in the file'],
+      ['KVNR', 'Insurance holder A123456789 registered'],
+    ];
+
+    it.each(positives)('masks %s as HEALTH_DATA with HIGH risk', (_label, text) => {
+      const parsed = SanitizationResultSchema.parse(PrivacyGuard.mask(text));
+      expect(parsed.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+      expect(parsed.riskLevel).toBe('HIGH');
+      expect(parsed.sanitizedText).toMatch(/\[HEALTH_DATA_\d+\]/);
+    });
+
+    it('removes the clinical term text from the sanitized output', () => {
+      const res = PrivacyGuard.mask('Umów konsultację z reumatologiem');
+      const health = res.tokens.filter((t) => t.type === 'HEALTH_DATA');
+      expect(health.length).toBeGreaterThan(0);
+      expect(res.sanitizedText.toLowerCase()).not.toContain('reumatolog');
+    });
+
+    it('detects health terms obfuscated with zero-width / BOM characters', () => {
+      const cases = [
+        `Wizyta u on${ZWSP}kolo${ZWNJ}ga`,
+        `Termin beim Kar${ZWSP}dio${BOM}logen`,
+        `Diagnosed with dia${ZWSP}be${ZWNJ}tes`,
+        `Schedule a bi${ZWSP}opsy`,
+        `Code E${ZWSP}11.${ZWNJ}9 recorded`,
+      ];
+      for (const text of cases) {
+        const res = PrivacyGuard.mask(text);
+        expect(res.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+        expect(res.sanitizedText).toContain('[HEALTH_DATA_');
+      }
+    });
+
+    it('detects fullwidth (NFKC-equivalent) health terms and codes', () => {
+      const fullwidthIcd = '\uFF25\uFF11\uFF11\uFF0E\uFF19'; // Ｅ１１．９
+      const res1 = PrivacyGuard.mask(`Code ${fullwidthIcd} recorded`);
+      expect(res1.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+      expect(res1.sanitizedText).not.toContain(fullwidthIcd);
+
+      const fullwidthWord = '\uFF44\uFF49\uFF41\uFF42\uFF45\uFF54\uFF45\uFF53'; // ｄｉａｂｅｔｅｓ
+      const res2 = PrivacyGuard.mask(`History of ${fullwidthWord}`);
+      expect(res2.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+      expect(res2.sanitizedText).not.toContain(fullwidthWord);
+    });
+
+    it('rehydrates health tokens back to the exact original text (roundtrip)', () => {
+      const text = 'Termin beim Neurologen, Code E11.9, HbA1c 7.4 % und USG';
+      const res = PrivacyGuard.mask(text);
+      expect(res.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+      expect(rehydrate(res.sanitizedText, res.tokens)).toBe(text);
+    });
+  });
+
+  describe('ICD-10 validation and false-positive traps', () => {
+    it('masks standalone decimal ICD-10 codes', () => {
+      for (const code of ['E11.9', 'I10.0', 'C50.9', 'J45.2']) {
+        const res = PrivacyGuard.mask(`Entry ${code} filed`);
+        expect(res.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
+        expect(res.sanitizedText).not.toContain(code);
+      }
+    });
+
+    it('masks 3-character ICD-10 codes only with clinical context', () => {
+      for (const text of [
+        'Diagnose I10 bestätigt',
+        'diagnoza E11 potwierdzona',
+        'Befund K35 liegt vor',
+        'ICD-10 C50 documented',
+      ]) {
+        expect(hasType(text, 'HEALTH_DATA')).toBe(true);
+      }
+      expect(hasType('Ticket reference I10 closed', 'HEALTH_DATA')).toBe(false);
+    });
+
+    it('does not tag non-medical alphanumeric codes as HEALTH_DATA', () => {
+      const traps = [
+        'Drive on Autobahn A10 to the venue',
+        'Meet in Room B12 at noon',
+        'Print on DIN A4 paper',
+        'Upgrade to v10.2 of the tool',
+        'Bring paper to Room B12 near Autobahn A10',
+      ];
+      for (const text of traps) {
+        const res = PrivacyGuard.mask(text);
+        expect(res.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(false);
+        expect(res.sanitizedText).toBe(text);
+      }
+    });
+
+    it('does not tag everyday non-medical idioms as HEALTH_DATA', () => {
+      const idioms = [
+        'My Cancer zodiac sign is the crab',
+        'Znak zodiaku rak pasuje do horoskopu',
+        'Ugotuj zupa z raków na obiad',
+        'The economic depression hurt exports',
+        'Depresja gospodarcza trwa od lat',
+        'Zawał pracy w biurze',
+        'Remove the computer virus from the laptop',
+        'Fix the software bug in the login form',
+        'Operacja bankowa zakończona',
+        'We keep a healthy margin on sales',
+        'Zdrowy rozsądek podpowiada ostrożność',
+        'Add 2 mg of salt is silly, use 5 ml of water',
+        'Wymieszaj cukier 20 mg z mlekiem',
+      ];
+      for (const text of idioms) {
+        const res = PrivacyGuard.mask(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `false positive: ${text}`,
+        ).toBe(false);
+      }
+    });
+  });
+
+  describe('CUSTOMER_ID multilingual identifiers', () => {
+    const cases: Array<[string, string, string]> = [
+      ['Kundennummer', 'Bitte Kundennummer 482910 prüfen', '482910'],
+      ['Kd-Nr.', 'Kd-Nr. 77120934 aktualisieren', '77120934'],
+      ['Nr klienta', 'Sprawdź Nr klienta 5530021', '5530021'],
+      ['Numer klienta', 'Numer klienta 9081726 w systemie', '9081726'],
+      ['Vertragsnummer', 'Vertragsnummer 55120387 kündigen', '55120387'],
+      ['Numer umowy', 'Numer umowy 2026/08/19 do archiwum', '2026/08/19'],
+      ['Nr umowy', 'Nr umowy 4471230 wygasa', '4471230'],
+      ['Policennummer', 'Policennummer 33019287 ändern', '33019287'],
+      ['Aktenzeichen', 'Aktenzeichen 4012938 ablegen', '4012938'],
+      ['Nr sprawy', 'Nr sprawy 8821734 zamknąć', '8821734'],
+      ['Mitgliedsnummer', 'Mitgliedsnummer 6610293 erneuern', '6610293'],
+      ['Auftragsnummer', 'Auftragsnummer 2210948 prüfen', '2210948'],
+      ['Rechnungsnummer', 'Rechnungsnummer 9920183 begleichen', '9920183'],
+      ['Customer ID', 'Update Customer ID 8830021 today', '8830021'],
+      ['Contract Number', 'Renew Contract Number 7710294', '7710294'],
+      ['Case ID', 'Escalate Case ID 6620183 now', '6620183'],
+      ['Account Number', 'Verify Account Number 5510293 please', '5510293'],
+      ['Member ID', 'Lookup Member ID 4410928 later', '4410928'],
+    ];
+
+    it.each(cases)('masks %s identifiers as CUSTOMER_ID (MEDIUM)', (_label, text, id) => {
+      const parsed = SanitizationResultSchema.parse(PrivacyGuard.mask(text));
+      expect(parsed.tokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(true);
+      expect(parsed.sanitizedText).not.toContain(id);
+      expect(parsed.sanitizedText).toContain('[CUSTOMER_ID_1]');
+      expect(parsed.riskLevel).toBe('MEDIUM');
+    });
+
+    it('masks structured prefixed codes', () => {
+      for (const code of [
+        'KD-482910',
+        'CUST-90312',
+        'VN-2026-4412',
+        'AZ-44190',
+        'CTR-7781203',
+        'ACC-5520391',
+      ]) {
+        const parsed = SanitizationResultSchema.parse(PrivacyGuard.mask(`Ref ${code} open`));
+        expect(parsed.tokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(true);
+        expect(parsed.sanitizedText).not.toContain(code);
+        expect(parsed.riskLevel).toBe('MEDIUM');
+      }
+    });
+
+    it('masks identifiers obfuscated with zero-width characters', () => {
+      const text = `Kunden${ZWSP}nummer 48${ZWNJ}29${BOM}10 prüfen und CUST${ZWSP}-90${ZWNJ}312`;
+      const res = PrivacyGuard.mask(text);
+      expect(res.tokens.filter((t) => t.type === 'CUSTOMER_ID').length).toBeGreaterThanOrEqual(2);
+      expect(res.sanitizedText).not.toContain('482910');
+      expect(res.sanitizedText).not.toContain('90312');
+    });
+
+    it('roundtrips CUSTOMER_ID text via rehydrate and deduplicates repeats', () => {
+      const text = 'Kundennummer 482910 prüfen, dann CUST-90312 und erneut Kundennummer 482910';
+      const res = PrivacyGuard.mask(text);
+      expect(res.tokens.every((t) => t.type === 'CUSTOMER_ID')).toBe(true);
+      expect(res.tokens.length).toBeGreaterThanOrEqual(3);
+      expect(rehydrate(res.sanitizedText, res.tokens)).toBe(text);
+
+      const uniqueTokens = new Set(res.tokens.map((t) => t.token));
+      expect(uniqueTokens.size).toBeLessThan(res.tokens.length);
+    });
+
+    it('rehydrates CUSTOMER_ID tokens inside structured task metadata', () => {
+      const res = PrivacyGuard.mask('Nr klienta 5530021 oraz Aktenzeichen 4012938');
+      const [first, second] = res.tokens.filter((t) => t.type === 'CUSTOMER_ID');
+      expect(first).toBeDefined();
+      expect(second).toBeDefined();
+      const task = rehydrate(
+        { title: `Zadzwoń w sprawie ${first.token}`, summary: `Akta ${second.token}` },
+        res.tokens,
+      );
+      expect(task.title).toContain(first.originalValue);
+      expect(task.summary).toContain(second.originalValue);
+      expect(task.title).not.toMatch(TOKEN_PATTERN);
+    });
+  });
+
+  describe('Priority hierarchy and boundary traps', () => {
+    it('keeps health-insurance contexts as HEALTH_DATA, not CUSTOMER_ID', () => {
+      const texts = [
+        'polisa 83726194',
+        'Numer polisa ubezpieczenie 83726194 zdrowotnego',
+        'Krankenkasse Versicherung Nummer 83726194',
+        'health insurance policy 83726194 renewal',
+        'recepta 83726194 do realizacji',
+      ];
+      for (const text of texts) {
+        const res = PrivacyGuard.mask(text);
+        expect(res.tokens.some((t) => t.type === 'HEALTH_DATA'), text).toBe(true);
+        expect(res.tokens.some((t) => t.type === 'CUSTOMER_ID'), text).toBe(false);
+        expect(res.sanitizedText).not.toContain('83726194');
+      }
+    });
+
+    it('does not let CUSTOMER_ID shadow IBAN', () => {
+      const res = PrivacyGuard.mask('Kundennummer 482910 Konto DE89 3704 0044 0532 0130 00');
+      expect(res.tokens.some((t) => t.type === 'IBAN')).toBe(true);
+      expect(res.tokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(true);
+      expect(res.sanitizedText).not.toContain('0532');
+      expect(res.tokens.find((t) => t.type === 'IBAN')?.originalValue).toContain('DE89');
+    });
+
+    it('does not let CUSTOMER_ID shadow a valid PESEL / NATIONAL_ID', () => {
+      const res = PrivacyGuard.mask('Nr klienta 5530021 PESEL 90010112349');
+      expect(res.tokens.some((t) => t.type === 'NATIONAL_ID')).toBe(true);
+      expect(res.tokens.find((t) => t.type === 'NATIONAL_ID')?.originalValue).toContain(
+        '90010112349',
+      );
+      expect(res.sanitizedText).not.toContain('90010112349');
+    });
+
+    it('does not let CUSTOMER_ID shadow SECRET_KEY assignments', () => {
+      const secret = ['vault', 'Token', 'Gamma', '77120'].join('');
+      const text = `Customer ID 8830021 ${['api', 'key'].join('_')}=${secret}`;
+      const res = PrivacyGuard.mask(text);
+      expect(res.tokens.some((t) => t.type === 'SECRET_KEY')).toBe(true);
+      expect(res.sanitizedText).not.toContain(secret);
+      expect(res.riskLevel).toBe('HIGH');
+    });
+
+    it('does not let CUSTOMER_ID shadow HEALTH_DATA codes in the same text', () => {
+      const res = PrivacyGuard.mask('Kundennummer 482910, Diagnose I10, KVNR A123456789');
+      const kinds = new Set(res.tokens.map((t) => t.type));
+      expect(kinds.has('CUSTOMER_ID')).toBe(true);
+      expect(kinds.has('HEALTH_DATA')).toBe(true);
+      expect(res.riskLevel).toBe('HIGH');
+      expect(res.sanitizedText).not.toContain('A123456789');
+    });
+
+    it('does not tag ISO dates, clock times, or currency amounts as CUSTOMER_ID', () => {
+      const texts = [
+        'Meeting on 2026-08-19 at 14:30',
+        'Deadline 2027-01-05 09:15',
+        'Pay 1500 EUR by Friday',
+        'Budget $450.00 approved',
+        'Kosten 25 tys. PLN geplant',
+        'Call at 08:00 or 17:45 sharp',
+      ];
+      for (const text of texts) {
+        const res = PrivacyGuard.mask(text);
+        expect(res.tokens.some((t) => t.type === 'CUSTOMER_ID'), text).toBe(false);
+      }
+    });
+
+    it('does not tag a trigger-less alphanumeric string as CUSTOMER_ID', () => {
+      const res = PrivacyGuard.mask('The weather in spring was lovely and long');
+      expect(res.tokens).toHaveLength(0);
+      expect(res.riskLevel).toBe('NONE');
+    });
+  });
+
+  describe('Synthetic-fixture hygiene', () => {
+    it('uses only example.com mailboxes alongside the new categories', () => {
+      const text = 'Mail alice.newman@example.com re Kundennummer 482910 and Diagnose I10';
+      const res = PrivacyGuard.mask(text);
+      const kinds = new Set(res.tokens.map((t) => t.type));
+      expect(kinds.has('EMAIL')).toBe(true);
+      expect(kinds.has('CUSTOMER_ID')).toBe(true);
+      expect(kinds.has('HEALTH_DATA')).toBe(true);
+      expect(res.sanitizedText).not.toContain('example.com');
+      expect(rehydrate(res.sanitizedText, res.tokens)).toBe(text);
+    });
+  });
+});
