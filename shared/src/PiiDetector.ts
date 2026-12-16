@@ -254,6 +254,11 @@ const EXCLUDED_NAME_WORDS = new Set([
   'klinik',
   'hospital',
   'szpital',
+  'szpitala',
+  'szpitalu',
+  'szpitalem',
+  'szpitale',
+  'szpitali',
   'krankenhaus',
   'krankenkasse',
   'versicherung',
@@ -690,7 +695,7 @@ export const KNOWN_SINGLE_NAMES = new Set([
 const MEDICAL_SPECIALTY_ROOTS =
   'kardi|cardi|onk|onc|neur|dermat|endokryn|endokrin|endocrin|ginek|gynäk|gynec|ur|hemat|hämat|haemat|pulmon|pulm|pneum|reumat|rheumat|nefr|nephr|gastroenter|gastr|hepat|oftalm|ophthalm|otolaryng|laryng|alerg|allerg|diabet|geront|neonat|andr|prokt|proct|fleb|phleb|anestezj|anästhesi|anesthesi|radi|pat|path|histopat|histopath|immun|wirus|vir|bakteri|bacteri|mikrobi|microbi|toksyk|toxik|toxic|seksu|sex|epidemi|farmak|pharmak|pharmac|embri|embry|angi|audi|traumat|balne|wener|vener|trych|trich|transplant|stomat|periodont|parodont|sen|somn|psych|alg';
 
-const MEDICAL_SPECIALTY_CORE = `(?:(?:${MEDICAL_SPECIALTY_ROOTS})olog\\p{L}*|(?:ped|pädi|paedi|psych|ger|bar|pod|fon|phon|phys|fysj)iatr\\p{L}*|(?:neuro|kardio|cardio|orto|ortho|onk|onc|plastyczn|plastic|naczyniow|vascular|dziecięc|pediatric|paediatric|szczękow|maxillofacial|viszeral|gefäß|unfall|kinder|herz|thorax)?chirurg\\p{L}*|surgeon\\p{L}*|surger(?:y|ies)|surgical\\p{L}*|(?:fizjo|physio|psycho|ergo|radio|chemo|chemio|immuno|hormono|kinezy|hipo|neuro|strahlen)?(?:therap(?:eut|ist|y|ie|ies)|terap(?:eut|i[aąęię]|ii|yj))\\p{L}*|ortoped\\p{L}*|orthop(?:ae|ä|e)d\\p{L}*|ortodont\\p{L}*|orthodont\\p{L}*|kieferorthopäd\\p{L}*|okulist\\p{L}*|augenärzt\\p{L}*|augenarzt\\p{L}*|optometr\\p{L}*|dentyst\\p{L}*|zahnärzt\\p{L}*|zahnarzt\\p{L}*|dentist\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)ärzt\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)arzt\\p{L}*|lekarz\\p{L}*|lekark\\p{L}*|lekarsk\\p{L}*|internist\\p{L}*|physician\\p{L}*|allergist\\p{L}*|anästhesist\\p{L}*|anesthetist\\p{L}*|anaesthetist\\p{L}*|położn\\p{L}*|hebamme\\p{L}*|midwi(?:fe|ves)|pielęgniar\\p{L}*|krankenschwester\\p{L}*|krankenpfleg\\p{L}*|neuropat\\p{L}*|neuropath\\p{L}*|kardiopat\\p{L}*|cardiopath\\p{L}*|kardiomiopat\\p{L}*|cardiomyopath\\p{L}*|retinopat\\p{L}*|retinopath\\p{L}*|nefropat\\p{L}*|nephropath\\p{L}*|osteopat\\p{L}*|osteopath\\p{L}*|homeopat\\p{L}*|homeopath\\p{L}*|miopat\\p{L}*|myopath\\p{L}*|patomorfolog\\p{L}*)`;
+const MEDICAL_SPECIALTY_CORE = `(?:(?:${MEDICAL_SPECIALTY_ROOTS})olo(?:g\\p{L}*|dz\\p{L}*)|(?:ped|pädi|paedi|psych|ger|bar|pod|fon|phon|phys|fysj)iatr\\p{L}*|(?:neuro|kardio|cardio|orto|ortho|onk|onc|plastyczn|plastic|naczyniow|vascular|dziecięc|pediatric|paediatric|szczękow|maxillofacial|viszeral|gefäß|unfall|kinder|herz|thorax)?chirur(?:g\\p{L}*|dz\\p{L}*)|surgeon\\p{L}*|surger(?:y|ies)|surgical\\p{L}*|(?:fizjo|physio|psycho|ergo|radio|chemo|chemio|immuno|hormono|kinezy|hipo|neuro|strahlen)?(?:therap(?:eut|ist|y|ie|ies)|terap(?:eu(?:t\\p{L}*|ci\\p{L}*)|(?:i[aąęię]|ii|yj)\\p{L}*))|ortoped\\p{L}*|orthop(?:ae|ä|e)d\\p{L}*|ortodon(?:t\\p{L}*|ci\\p{L}*)|orthodont\\p{L}*|kieferorthopäd\\p{L}*|okuli(?:st\\p{L}*|ści\\p{L}*)|augenärzt\\p{L}*|augenarzt\\p{L}*|optometr\\p{L}*|denty(?:st\\p{L}*|ści\\p{L}*)|zahnärzt\\p{L}*|zahnarzt\\p{L}*|dentist\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)ärzt\\p{L}*|(?:haus|kinder|frauen|haut|hno-?|fach|chef|ober|not|zahn|augen)arzt\\p{L}*|lekarz\\p{L}*|lekar(?:k\\p{L}*|ce)|lekarsk\\p{L}*|interni(?:st\\p{L}*|ści\\p{L}*)|physician\\p{L}*|allergist\\p{L}*|anästhesist\\p{L}*|anesthetist\\p{L}*|anaesthetist\\p{L}*|położn\\p{L}*|hebamme\\p{L}*|midwi(?:fe|ves)|pielęgniar\\p{L}*|krankenschwester\\p{L}*|krankenpfleg\\p{L}*|neuropat\\p{L}*|neuropath\\p{L}*|kardiopat\\p{L}*|cardiopath\\p{L}*|kardiomiopat\\p{L}*|cardiomyopath\\p{L}*|retinopat\\p{L}*|retinopath\\p{L}*|nefropat\\p{L}*|nephropath\\p{L}*|osteopat\\p{L}*|osteopath\\p{L}*|homeopat\\p{L}*|homeopath\\p{L}*|miopat\\p{L}*|myopath\\p{L}*|patomorfolo(?:g\\p{L}*|dz\\p{L}*))`;
 
 const MEDICAL_SPECIALTY_REGEX = new RegExp(`^${MEDICAL_SPECIALTY_CORE}$`, 'iu');
 
@@ -1511,7 +1516,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const icd10ShortContextRegex =
-    /\b(?:icd[- ]?10|icd|diagnosis|diagnose|diagnoza|rozpoznanie|befund|krankheit|choroba|epikryza|anamneza|wypis|symptome|objawy|kod(?:\s+choroby)?|patient|pacjent|arzt|lekarz|klinik|szpital|hospital|doctor|medical|medyczn\p{L}*|klinicz\p{L}*|zdrowotn\p{L}*|therap\p{L}*|terap\p{L}*|rezept|recepta|skierowanie|überweisung|kvnr|kranken\p{L}*)\b/iu;
+    /\b(?:icd[- ]?10|icd|diagnosis|diagnose|diagnoz\p{L}*|rozpoznani\p{L}*|befund|krankheit|chorob\p{L}*|epikryza|anamneza|wypis\p{L}*|symptome|objawy|kod(?:\s+choroby)?|patient|pacjen(?:t\p{L}*|ci\p{L}*)|arzt|lekarz\p{L}*|doktor\p{L}*|klini(?:k\p{L}*|c[ey]\p{L}*)|szpital\p{L}*|hospital|gabine(?:t\p{L}*|cie)|oddzia[łl]\p{L}*|doctor|medical|medyczn\p{L}*|klinicz\p{L}*|zdrowotn\p{L}*|therap\p{L}*|terap\p{L}*|rezept|recep(?:t\p{L}*|cie)|skierowani\p{L}*|überweisung|kvnr|kranken\p{L}*)\b/iu;
   const icd10ShortRegex = /(?<![\p{L}\p{N}.])[A-TV-Z]\d{2}(?![\p{L}\p{N}.])/gu;
   for (const m of normalized.matchAll(icd10ShortRegex)) {
     if (m.index !== undefined) {
@@ -1562,7 +1567,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const procedureMorphRegex = new RegExp(
-    `${U_LEFT}(?:biops\\p{L}*|endoskop\\p{L}*|endoscop\\p{L}*|kolonoskop\\p{L}*|colonoscop\\p{L}*|koloskop\\p{L}*|gastroskop\\p{L}*|gastroscop\\p{L}*|bronchoskop\\p{L}*|bronchoscop\\p{L}*|artroskop\\p{L}*|arthroscop\\p{L}*|laparoskop\\p{L}*|laparoscop\\p{L}*|cystoskop\\p{L}*|cystoscop\\p{L}*|mammograf\\p{L}*|mammograph\\p{L}*|tomograf\\p{L}*|tomograph\\p{L}*|scyntygraf\\p{L}*|scintigraph\\p{L}*|szintigraph\\p{L}*|angiograf\\p{L}*|angiograph\\p{L}*|koronarograf\\p{L}*|echokardiograf\\p{L}*|echocardiograph\\p{L}*|elektrokardiograf\\p{L}*|electrocardiograph\\p{L}*|rezonans\\p{L}*\\s+magnetyczn\\p{L}*|magnetic\\s+resonance|kernspintomograph\\p{L}*|magnetresonanztomograph\\p{L}*|ultrasonograf\\p{L}*|ultrasonograph\\p{L}*|ultraschall\\p{L}*|radioterap\\p{L}*|radiotherap\\p{L}*|strahlentherap\\p{L}*|chemioterap\\p{L}*|chemotherap\\p{L}*|immunoterap\\p{L}*|immunotherap\\p{L}*|dializ\\p{L}*|dialys\\p{L}*|hospitaliz\\p{L}*|hospitalis\\p{L}*|szczepien\\p{L}*|szczepionk\\p{L}*|impfung\\p{L}*|vaccinat\\p{L}*|transfuz\\p{L}*|transfus\\p{L}*|transplantac\\p{L}*|transplantation\\p{L}*|intubac\\p{L}*|intubat\\p{L}*|resekcj\\p{L}*|resektion\\p{L}*|resection|amputac\\p{L}*|amputat\\p{L}*|morfologi\\p{L}*\\s+krwi|blood\\s+test|blutbild|blutabnahme)${U_RIGHT}`,
+    `${U_LEFT}(?:biops\\p{L}*|endoskop\\p{L}*|endoscop\\p{L}*|kolonoskop\\p{L}*|colonoscop\\p{L}*|koloskop\\p{L}*|gastroskop\\p{L}*|gastroscop\\p{L}*|bronchoskop\\p{L}*|bronchoscop\\p{L}*|artroskop\\p{L}*|arthroscop\\p{L}*|laparoskop\\p{L}*|laparoscop\\p{L}*|cystoskop\\p{L}*|cystoscop\\p{L}*|mammograf\\p{L}*|mammograph\\p{L}*|tomograf\\p{L}*|tomograph\\p{L}*|scyntygraf\\p{L}*|scintigraph\\p{L}*|szintigraph\\p{L}*|angiograf\\p{L}*|angiograph\\p{L}*|koronarograf\\p{L}*|echokardiograf\\p{L}*|echocardiograph\\p{L}*|elektrokardiograf\\p{L}*|electrocardiograph\\p{L}*|rezonans\\p{L}*\\s+magnetyczn\\p{L}*|magnetic\\s+resonance|kernspintomograph\\p{L}*|magnetresonanztomograph\\p{L}*|ultrasonograf\\p{L}*|ultrasonograph\\p{L}*|ultraschall\\p{L}*|radioterap\\p{L}*|radiotherap\\p{L}*|strahlentherap\\p{L}*|chemioterap\\p{L}*|chemotherap\\p{L}*|immunoterap\\p{L}*|immunotherap\\p{L}*|dializ\\p{L}*|dialys\\p{L}*|hospitaliz\\p{L}*|hospitalis\\p{L}*|szczepie[nń]\\p{L}*|szczepion(?:k\\p{L}*|ce)|impfung\\p{L}*|vaccinat\\p{L}*|transfuz\\p{L}*|transfus\\p{L}*|transplantac\\p{L}*|transplantation\\p{L}*|intubac\\p{L}*|intubat\\p{L}*|resekcj\\p{L}*|resektion\\p{L}*|resection|amputac\\p{L}*|amputat\\p{L}*|morfologi\\p{L}*\\s+krwi|blood\\s+test|blutbild|blutabnahme)${U_RIGHT}`,
     'giu',
   );
   for (const m of normalized.matchAll(procedureMorphRegex)) {
@@ -1595,15 +1600,15 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'nadciśnien\\p{L}*',
     'niedociśnien\\p{L}*',
     'nowotw\\p{L}*',
-    'zapalen\\p{L}*',
+    'zapale[nń]\\p{L}*',
     'depresj\\p{L}*',
-    'zawał\\p{L}*',
-    'udar(?:u|em|ze|y|ów|owy\\p{L}*)?',
+    'zawa(?:ł\\p{L}*|le)',
+    'udar(?:u|owi|em|ze|y|ów|om|ami|ach|ow[aeyio]\\p{L}*)?',
     'astm\\p{L}*',
     'alergi\\p{L}*',
     'alergiczn\\p{L}*',
     'anemi\\p{L}*',
-    'niedokrwistoś\\p{L}*',
+    'niedokrwisto[śs](?:ć|ci\\p{L}*)',
     'hashimoto',
     'endometrioz\\p{L}*',
     'osteoporoz\\p{L}*',
@@ -1612,22 +1617,22 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'artretyzm\\p{L}*',
     'reumatyzm\\p{L}*',
     'chorob\\p{L}*',
-    'padaczk\\p{L}*',
+    'padacz(?:k\\p{L}*|ce)',
     'gruźlic\\p{L}*',
-    'żółtaczk\\p{L}*',
-    'białaczk\\p{L}*',
-    'czerniak\\p{L}*',
-    'chłoniak\\p{L}*',
-    'szpiczak\\p{L}*',
+    'żółtacz(?:k\\p{L}*|ce)',
+    'białacz(?:k\\p{L}*|ce)',
+    'czernia(?:k\\p{L}*|c[ey]\\p{L}*)',
+    'chłonia(?:k\\p{L}*|c[ey]\\p{L}*)',
+    'szpicza(?:k\\p{L}*|c[ey]\\p{L}*)',
     'tarczyc\\p{L}*',
-    'niedoczynnoś\\p{L}*',
-    'nadczynnoś\\p{L}*',
-    'insulinoopornoś\\p{L}*',
+    'niedoczynno[śs](?:ć|ci\\p{L}*)',
+    'nadczynno[śs](?:ć|ci\\p{L}*)',
+    'insulinooporno[śs](?:ć|ci\\p{L}*)',
     'zakrzepic\\p{L}*',
     'arytmi\\p{L}*',
     'miażdżyc\\p{L}*',
-    'niewydolnoś\\p{L}*',
-    'wrzod\\p{L}*',
+    'niewydolno[śs](?:ć|ci\\p{L}*)',
+    'wrz[oó]d\\p{L}*',
     'refluks\\p{L}*',
     'celiaki\\p{L}*',
     'łuszczyc\\p{L}*',
@@ -1636,19 +1641,20 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'zaćm\\p{L}*',
     'skolioz\\p{L}*',
     'dyskopati\\p{L}*',
-    'rwa\\s+kulszow\\p{L}*',
-    'złamani\\p{L}*',
-    'gorączk\\p{L}*',
+    'rw(?:a|y|ie|ę|ą)\\s+kulszow\\p{L}*',
+    'złama(?:ni\\p{L}*|ń)',
+    'gorącz(?:k\\p{L}*|ce)',
     'infekcj\\p{L}*',
-    'zakażen\\p{L}*',
+    'zakaże[nń]\\p{L}*',
     'seps\\p{L}*',
     'gryp\\p{L}*',
-    'bezsennoś\\p{L}*',
+    'bezsenno[śs](?:ć|ci\\p{L}*)',
     'autyzm\\p{L}*',
     'demencj\\p{L}*',
     'borelioz\\p{L}*',
     'stwardnien\\p{L}*\\s+rozsian\\p{L}*',
-    '(?:rak(?:a|u|iem)?\\s+(?:płuc|piersi|jelit\\p{L}*|prostat\\p{L}*|trzustk\\p{L}*|żołądk\\p{L}*|skóry|szyjki|wątroby|nerk\\p{L}*|tarczycy|pęcherza|mózgu|jajnik\\p{L}*|gardła|krtani|przełyku)|(?:zdiagnozowano|podejrzenie|leczenie|operacj[aęi]|przerzuty)\\s+raka?)',
+    'por[oó]d\\p{L}*',
+    '(?:rak(?:a|u|owi|iem)?\\s+(?:płuc|piersi|jelit\\p{L}*|prostat\\p{L}*|trzustk\\p{L}*|żołądk\\p{L}*|skóry|szyjki|wątroby|ner(?:k\\p{L}*|ce)|tarczycy|pęcherza|mózgu|jajnik\\p{L}*|gardła|krtani|przełyku)|(?:zdiagnozowano|podejrzenie|leczeni[aeu]|operacj[aąęi]|przerzut\\p{L}*)\\s+raka?)',
     // German pathologies
     '\\p{L}*entzündung\\p{L}*',
     '\\p{L}*krebs\\p{L}*',
@@ -1800,13 +1806,13 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
         continue;
       }
       if (
-        valLower.startsWith('zawał') &&
+        /^zawa[łl]/iu.test(valLower) &&
         /\b(?:pracy|obowiązk\p{L}*|zadań|roboty|termin\p{L}*|maili)\b/iu.test(windowText)
       ) {
         continue;
       }
       if (
-        valLower.startsWith('zapalen') &&
+        /^zapale[nń]/iu.test(valLower) &&
         /\b(?:światła|lamp\p{L}*|ognia|papieros\p{L}*|świec\p{L}*|silnika|gazu|znicz\p{L}*)\b/iu.test(
           windowText,
         )
@@ -1814,15 +1820,15 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
         continue;
       }
       if (
-        (valLower.startsWith('złamani') || valLower === 'fracture') &&
-        /\b(?:prawa|hasła|hasł|zasad|regulamin|szyfr|kod|rekord|przepis|umow|password|law|rule|code|encryption)\b/iu.test(
+        (/^złama(?:ni|ń)/iu.test(valLower) || valLower === 'fracture') &&
+        /\b(?:prawa|hasła|haseł|hasł\p{L}*|zasad\p{L}*|regulamin\p{L}*|szyfr\p{L}*|kod\p{L}*|rekord\p{L}*|przepis\p{L}*|umow\p{L}*|password|law|rule|code|encryption)\b/iu.test(
           windowText,
         )
       ) {
         continue;
       }
       if (
-        (valLower.startsWith('gorączk') || valLower === 'fever' || valLower === 'fieber') &&
+        (/^gorącz(?:k|ce)/iu.test(valLower) || valLower === 'fever' || valLower === 'fieber') &&
         /\b(?:złota|zakupów|sobotniej|gold\s+fever|cabin\s+fever|goldrausch|kaufrausch)\b/iu.test(
           windowText,
         )
@@ -2393,7 +2399,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   // Scan candidate 6-16 character alphanumeric tokens within +-30 chars of trigger keywords
   const candidateIdRegex = /(?<![\p{L}\p{N}])[A-Za-z0-9\-_]{6,16}(?![\p{L}\p{N}])/gu;
   const healthContextKeywords =
-    /\b(?:polisa|ubezpieczenie|ubezpieczenia|ubezpieczeniowa|ubezpieczeniowej|versichert|versicherung|polizze|krankenkasse|insurance|policy|health\s+card|recepta)\b/iu;
+    /\b(?:polis(?:a|y|ie|ę|ą)|ubezpieczenie|ubezpieczenia|ubezpieczeniowa|ubezpieczeniowej|versichert|versicherung|polizze|krankenkasse|insurance|policy|health\s+card|recep(?:t\p{L}*|cie)|szpital\p{L}*)\b/iu;
   const nationalContextKeywords =
     /\b(?:dowód|dowodu|ausweis|personalausweis|reisepass|paszport|national\s+id|citizen\s+id|id\s+card|identity\s+card|steuer)\b/iu;
   const customerContextKeywords =
