@@ -46,6 +46,10 @@ export function inProcessApp(app: Express) {
         return new Promise<InProcessResponse<T>>((resolve, reject) => {
           try {
             const socket = new Socket();
+            Object.defineProperty(socket, 'remoteAddress', {
+              value: '127.0.0.1',
+              configurable: true,
+            });
             const req = new http.IncomingMessage(socket);
             req.method = method;
             req.url = url;
