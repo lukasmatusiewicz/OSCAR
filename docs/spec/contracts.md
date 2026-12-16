@@ -431,6 +431,13 @@ export type PrivacyAuditLog = z.infer<typeof PrivacyAuditLogSchema>;
 
 The Express REST Gateway validates all inbound HTTP payloads and serializes responses using these authoritative Zod schemas (synchronized with `docs/spec/openapi.yaml`):
 
+### 7.1 Authentication & Endpoint Access Posture (v1.5a)
+- **Protected Endpoints (`/api/memos`, `/api/tasks`, `/api/tasks/{id}`):** Require `Authorization: Bearer <Firebase ID Token>` (`BearerAuth` security scheme in `docs/spec/openapi.yaml`), verified server-side by `firebaseAuth` middleware (`firebase-admin`) against `ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset). Routes that encrypt or decrypt payloads (`POST /api/memos`, `POST /api/tasks`, `PATCH /api/tasks/{id}`) also require `X-Oscar-Encryption-Key` (`OscarSessionKey`).
+  - `401 Unauthorized`: Missing, malformed, invalid, or expired Firebase ID token.
+  - `403 Forbidden`: Authenticated token UID does not match `ALLOWED_USER_UID`.
+  - `500 AUTH_MISCONFIGURED`: `ALLOWED_USER_UID` is unset/empty in `NODE_ENV=production` (and `startServer()` throws at startup).
+- **Public Endpoints (`/api/health`, `/api/docs`, `/api/docs/openapi.yaml`):** Remain publicly accessible (`security: []` in `docs/spec/openapi.yaml`) without `BearerAuth` or `OscarSessionKey`.
+
 ```typescript
 export const MemoInputSchema = z.object({
   content: z.string().min(1).max(10000).describe('Raw user memo text for privacy masking and extraction'),
