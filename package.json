@@ -13,11 +13,13 @@
     "test:coverage": "npm --prefix server run test:coverage && npm --prefix client run test:coverage",
     "test:e2e": "npm --prefix server run test:e2e",
     "test:e2e:browser": "playwright test",
+    "test:rules": "npx -y firebase-tools emulators:exec --only firestore \"npx --prefix server vitest run --config tests/firestore/vitest.config.ts\"",
     "eval:holdout": "npm --prefix server exec -- vitest run --config .eval-harness/vitest.config.ts",
     "lint": "npm --prefix shared run lint && npm --prefix server run lint && npm --prefix client run lint",
     "format:check": "npm --prefix shared run format:check && npm --prefix server run format:check && npm --prefix client run format:check"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.66.0",
     "concurrently": "^9.2.5"
   }
