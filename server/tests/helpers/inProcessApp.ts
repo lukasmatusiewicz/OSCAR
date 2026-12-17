@@ -24,7 +24,7 @@ export interface InProcessRequestBuilder<T = Record<string, unknown>> extends Pr
  */
 export function inProcessApp(app: Express) {
   function createBuilder<T = Record<string, unknown>>(
-    method: 'GET' | 'POST' | 'PATCH' | 'DELETE' | 'OPTIONS',
+    method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS',
     url: string,
   ): InProcessRequestBuilder<T> {
     const headers: Record<string, string> = {};
@@ -118,6 +118,7 @@ export function inProcessApp(app: Express) {
   return {
     get: <T = Record<string, unknown>>(url: string) => createBuilder<T>('GET', url),
     post: <T = Record<string, unknown>>(url: string) => createBuilder<T>('POST', url),
+    put: <T = Record<string, unknown>>(url: string) => createBuilder<T>('PUT', url),
     patch: <T = Record<string, unknown>>(url: string) => createBuilder<T>('PATCH', url),
     delete: <T = Record<string, unknown>>(url: string) => createBuilder<T>('DELETE', url),
     options: <T = Record<string, unknown>>(url: string) => createBuilder<T>('OPTIONS', url),

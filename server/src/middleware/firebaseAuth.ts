@@ -3,6 +3,18 @@ import { getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getAuth } from 'firebase-admin/auth';
 import { logger } from '../utils/logger.js';
 
+export const LOCAL_DEV_USER_UID = 'local-dev-user';
+
+export interface AuthContext {
+  uid: string;
+}
+
+declare module 'express-serve-static-core' {
+  interface Request {
+    auth?: AuthContext;
+  }
+}
+
 export interface DecodedIdTokenLike {
   uid: string;
 }
@@ -60,6 +72,8 @@ export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}):
       }
 
       // Local dev / test bypass when ALLOWED_USER_UID is unset outside production
+      req.auth = { uid: LOCAL_DEV_USER_UID };
+      res.locals.userUid = LOCAL_DEV_USER_UID;
       next();
       return;
     }
@@ -115,6 +129,7 @@ export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}):
       return;
     }
 
+    req.auth = { uid: decoded.uid };
     res.locals.userUid = decoded.uid;
     next();
   };
