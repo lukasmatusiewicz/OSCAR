@@ -515,3 +515,57 @@ export const HealthResponseSchema = z.object({
 });
 
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+
+// ==========================================
+// 6. Vault Key Bundle & Recovery Contracts (v1.5b)
+// ==========================================
+
+export const TRUST_DEVICE_DEFAULT_TTL_DAYS = 30;
+export const PBKDF2_MIN_ITERATIONS = 600_000;
+
+export const WebAuthnPrfKeySlotSchema = z.object({
+  id: z.string().min(1).max(64),
+  type: z.literal('webauthn-prf'),
+  label: z.string().trim().min(1).max(80),
+  credentialId: z.string().min(1),
+  prfSalt: z.string().min(1),
+  wrappedDek: z.string().min(1),
+  iv: z.string().min(1),
+  createdAt: z.iso.datetime(),
+});
+
+export type WebAuthnPrfKeySlot = z.infer<typeof WebAuthnPrfKeySlotSchema>;
+
+export const Pbkdf2RecoveryKeySlotSchema = z.object({
+  id: z.string().min(1).max(64),
+  type: z.literal('pbkdf2-recovery'),
+  label: z.string().trim().min(1).max(80),
+  salt: z.string().min(1),
+  iterations: z.number().int().min(PBKDF2_MIN_ITERATIONS),
+  wrappedDek: z.string().min(1),
+  iv: z.string().min(1),
+  createdAt: z.iso.datetime(),
+});
+
+export type Pbkdf2RecoveryKeySlot = z.infer<typeof Pbkdf2RecoveryKeySlotSchema>;
+
+export const VaultKeySlotSchema = z.discriminatedUnion('type', [
+  WebAuthnPrfKeySlotSchema,
+  Pbkdf2RecoveryKeySlotSchema,
+]);
+
+export type VaultKeySlot = z.infer<typeof VaultKeySlotSchema>;
+
+export const VaultKeyBundleSchema = z.object({
+  version: z.literal(1),
+  slots: z.array(VaultKeySlotSchema).min(1),
+  updatedAt: z.iso.datetime(),
+});
+
+export type VaultKeyBundle = z.infer<typeof VaultKeyBundleSchema>;
+
+export const VaultKeyBundleResponseSchema = z.object({
+  bundle: VaultKeyBundleSchema.nullable(),
+});
+
+export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;

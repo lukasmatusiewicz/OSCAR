@@ -17,6 +17,13 @@ import {
   PIITypeSchema,
   PIITokenMapSchema,
   MemoPIIStatsSchema,
+  TRUST_DEVICE_DEFAULT_TTL_DAYS,
+  PBKDF2_MIN_ITERATIONS,
+  WebAuthnPrfKeySlotSchema,
+  Pbkdf2RecoveryKeySlotSchema,
+  VaultKeySlotSchema,
+  VaultKeyBundleSchema,
+  VaultKeyBundleResponseSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -171,6 +178,129 @@ describe('Shared Domain Contracts Suite', () => {
           riskLevel: 'MEDIUM',
         }).success,
       ).toBe(true);
+    });
+  });
+
+  describe('Vault Key Bundle & Recovery Contracts (v1.5b)', () => {
+    const validWebAuthnSlot = {
+      id: 'slot_webauthn_01',
+      type: 'webauthn-prf' as const,
+      label: '  Primary Passkey  ',
+      credentialId: 'Y3JlZGVudGlhbC1pZC0x',
+      prfSalt: 'cHJmLXNhbHQtMDE=',
+      wrappedDek: 'd3JhcHBlZC1kZWstMDE=',
+      iv: 'aXYtOTYtYml0LTAx',
+      createdAt: '2026-12-17T07:40:00.000Z',
+    };
+
+    const validPbkdf2Slot = {
+      id: 'slot_recovery_01',
+      type: 'pbkdf2-recovery' as const,
+      label: 'Recovery Passphrase',
+      salt: 'c2FsdC1wYmtkZjItMDE=',
+      iterations: PBKDF2_MIN_ITERATIONS,
+      wrappedDek: 'd3JhcHBlZC1kZWstMDI=',
+      iv: 'aXYtOTYtYml0LTAy',
+      createdAt: '2026-12-17T07:41:00.000Z',
+    };
+
+    it('exports expected security and TTL constants', () => {
+      expect(TRUST_DEVICE_DEFAULT_TTL_DAYS).toBe(30);
+      expect(PBKDF2_MIN_ITERATIONS).toBe(600_000);
+    });
+
+    it('validates WebAuthnPrfKeySlotSchema and trims label whitespace', () => {
+      const parsed = WebAuthnPrfKeySlotSchema.parse(validWebAuthnSlot);
+      expect(parsed.label).toBe('Primary Passkey');
+
+      expect(
+        WebAuthnPrfKeySlotSchema.safeParse({
+          ...validWebAuthnSlot,
+          label: '   ',
+        }).success,
+      ).toBe(false);
+
+      expect(
+        WebAuthnPrfKeySlotSchema.safeParse({
+          ...validWebAuthnSlot,
+          createdAt: 'not-a-datetime',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates Pbkdf2RecoveryKeySlotSchema and enforces PBKDF2_MIN_ITERATIONS', () => {
+      expect(Pbkdf2RecoveryKeySlotSchema.safeParse(validPbkdf2Slot).success).toBe(true);
+      expect(
+        Pbkdf2RecoveryKeySlotSchema.safeParse({
+          ...validPbkdf2Slot,
+          iterations: 750_000,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        Pbkdf2RecoveryKeySlotSchema.safeParse({
+          ...validPbkdf2Slot,
+          iterations: PBKDF2_MIN_ITERATIONS - 1,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        Pbkdf2RecoveryKeySlotSchema.safeParse({
+          ...validPbkdf2Slot,
+          iterations: 600_000.5,
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates VaultKeySlotSchema discriminated union and rejects unknown slot types', () => {
+      expect(VaultKeySlotSchema.safeParse(validWebAuthnSlot).success).toBe(true);
+      expect(VaultKeySlotSchema.safeParse(validPbkdf2Slot).success).toBe(true);
+      expect(
+        VaultKeySlotSchema.safeParse({
+          ...validWebAuthnSlot,
+          type: 'unknown-slot',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates VaultKeyBundleSchema with mixed slots and rejects empty slots array', () => {
+      const validBundle = {
+        version: 1 as const,
+        slots: [validWebAuthnSlot, validPbkdf2Slot],
+        updatedAt: '2026-12-17T07:42:00.000Z',
+      };
+
+      const parsed = VaultKeyBundleSchema.parse(validBundle);
+      expect(parsed.slots).toHaveLength(2);
+      expect(parsed.slots[0]?.label).toBe('Primary Passkey');
+
+      expect(
+        VaultKeyBundleSchema.safeParse({
+          ...validBundle,
+          slots: [],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        VaultKeyBundleSchema.safeParse({
+          ...validBundle,
+          version: 2,
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates VaultKeyBundleResponseSchema for both null and populated bundle', () => {
+      expect(VaultKeyBundleResponseSchema.safeParse({ bundle: null }).success).toBe(true);
+      expect(
+        VaultKeyBundleResponseSchema.safeParse({
+          bundle: {
+            version: 1,
+            slots: [validPbkdf2Slot],
+            updatedAt: '2026-12-17T07:42:00.000Z',
+          },
+        }).success,
+      ).toBe(true);
+      expect(VaultKeyBundleResponseSchema.safeParse({}).success).toBe(false);
     });
   });
 });
