@@ -1,16 +1,23 @@
 import React, { useState, useEffect } from 'react';
+import { VaultKeyBundle } from '@oscar/shared';
 import { Dashboard } from './views/Dashboard';
 import { TaskBoard } from './views/TaskBoard';
+import { SettingsView } from './views/SettingsView';
 import { useTasks } from './hooks/useTasks';
 import { usePrivacyShield } from './hooks/usePrivacyShield';
 import { InstallPrompt } from './components/atoms/InstallPrompt';
 import { AuthGate } from './components/organisms/AuthGate';
+import { VaultUnlockModal } from './components/organisms/VaultUnlockModal';
 import { ClientCryptoService } from './services/ClientCryptoService';
+import { DeviceTrustStorage } from './services/DeviceTrustStorage';
+import { gatewayClient } from './services/GatewayClient';
 import { isFirebaseAuthConfigured, signOutUser } from './services/firebaseAuth';
 
 const AuthenticatedApp: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'board'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'board' | 'settings'>('dashboard');
   const [simulateOffline, setSimulateOffline] = useState(false);
+  const [vaultBundle, setVaultBundle] = useState<VaultKeyBundle | null>(null);
+  const [needsVaultUnlock, setNeedsVaultUnlock] = useState(false);
 
   const {
     hasActiveKey,
@@ -44,11 +51,48 @@ const AuthenticatedApp: React.FC = () => {
 
   useEffect(() => {
     let cancelled = false;
-    // Ensure ephemeral session key is initialized BEFORE fetching tasks on mount (F5 reload)
+    // Restore trusted DEK or initialize ephemeral session key BEFORE fetching tasks on mount
     const initializeAndHydrate = async () => {
-      if (!ClientCryptoService.hasSessionKey()) {
-        await initializeKey();
+      if (ClientCryptoService.hasSessionKey()) {
+        setNeedsVaultUnlock(false);
+        void fetchTasks();
+        try {
+          const bundle = await gatewayClient.getVaultKeyBundle();
+          if (!cancelled) {
+            setVaultBundle(bundle);
+          }
+        } catch {
+          // Ignore vault bundle fetch error in offline / local test mode
+        }
+        return;
       }
+
+      let bundle: VaultKeyBundle | null = null;
+      try {
+        bundle = await gatewayClient.getVaultKeyBundle();
+      } catch {
+        // Fallback to ephemeral session mode when vault endpoint is unavailable (e.g., offline / local dev)
+        bundle = null;
+      }
+
+      if (cancelled) return;
+      setVaultBundle(bundle);
+
+      if (bundle !== null) {
+        const restored = await DeviceTrustStorage.restoreTrustedDek();
+        if (cancelled) return;
+        if (restored) {
+          initializeKey(restored.dek);
+          setNeedsVaultUnlock(false);
+        } else {
+          setNeedsVaultUnlock(true);
+          return;
+        }
+      } else {
+        initializeKey();
+        setNeedsVaultUnlock(false);
+      }
+
       if (!cancelled) {
         await fetchTasks();
       }
@@ -62,6 +106,20 @@ const AuthenticatedApp: React.FC = () => {
   const handleLockAndZero = () => {
     logoutAndZeroKey();
     clearDecryptedPayloads();
+    if (vaultBundle !== null) {
+      setNeedsVaultUnlock(true);
+    }
+  };
+
+  const handleForgetDeviceAndLock = async () => {
+    await DeviceTrustStorage.forgetDevice();
+    handleLockAndZero();
+  };
+
+  const handleVaultUnlocked = (dek: Uint8Array) => {
+    initializeKey(dek);
+    setNeedsVaultUnlock(false);
+    void fetchTasks();
   };
 
   const handleInitKey = () => {
@@ -177,6 +235,14 @@ const AuthenticatedApp: React.FC = () => {
             >
               Task Board
             </button>
+            <button
+              type="button"
+              aria-current={activeTab === 'settings' ? 'page' : undefined}
+              onClick={() => setActiveTab('settings')}
+              className={`oscar-nav-pill${activeTab === 'settings' ? ' oscar-nav-pill--active' : ''}`}
+            >
+              Settings
+            </button>
           </nav>
         </div>
       </div>
@@ -218,7 +284,7 @@ const AuthenticatedApp: React.FC = () => {
             simulateOffline={simulateOffline}
             onToggleSimulateOffline={() => setSimulateOffline((prev) => !prev)}
           />
-        ) : (
+        ) : activeTab === 'board' ? (
           <TaskBoard
             tasks={tasks}
             decryptedPayloads={decryptedPayloads}
@@ -231,8 +297,20 @@ const AuthenticatedApp: React.FC = () => {
             onTaskUpdate={updateTaskPayload}
             onDelete={deleteTask}
           />
+        ) : (
+          <SettingsView
+            bundle={vaultBundle}
+            hasActiveKey={hasActiveKey}
+            onBundleUpdated={setVaultBundle}
+            onForgetDeviceAndLock={handleForgetDeviceAndLock}
+            onKeyInitialized={(dek) => initializeKey(dek)}
+          />
         )}
       </div>
+
+      {vaultBundle !== null && needsVaultUnlock && !hasActiveKey && (
+        <VaultUnlockModal bundle={vaultBundle} onUnlocked={handleVaultUnlocked} />
+      )}
 
       {/* Footer */}
       <footer

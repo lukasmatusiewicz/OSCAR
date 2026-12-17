@@ -12,6 +12,9 @@ import {
   TaskEntitySchema,
   UpdateTaskInput,
   UpdateTaskInputSchema,
+  VaultKeyBundle,
+  VaultKeyBundleResponseSchema,
+  VaultKeyBundleSchema,
 } from '@oscar/shared';
 import { ClientCryptoService } from './ClientCryptoService';
 import { getCurrentIdToken } from './firebaseAuth';
@@ -400,6 +403,84 @@ export class GatewayClient {
 
     const data = await response.json();
     return HealthResponseSchema.parse(data);
+  }
+
+  /**
+   * Fetches the user's enrolled VaultKeyBundle from the gateway, or null if not yet enrolled.
+   */
+  public async getVaultKeyBundle(signal?: AbortSignal): Promise<VaultKeyBundle | null> {
+    const url = this.formatUrl('/api/vault/keys');
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound GET ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: await this.buildHeaders(),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while fetching vault key bundle',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming GET ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const data = await response.json();
+    const parsed = VaultKeyBundleResponseSchema.parse(data);
+    return parsed.bundle;
+  }
+
+  /**
+   * Persists the user's VaultKeyBundle (wrapped key slots only; never plaintext DEK) to the gateway.
+   */
+  public async saveVaultKeyBundle(
+    bundle: VaultKeyBundle,
+    signal?: AbortSignal,
+  ): Promise<VaultKeyBundle> {
+    const payload = VaultKeyBundleSchema.parse(bundle);
+    const url = this.formatUrl('/api/vault/keys');
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound PUT ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'PUT',
+        headers: await this.buildHeaders(),
+        body: JSON.stringify(payload),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while saving vault key bundle',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming PUT ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const data = await response.json();
+    const parsed = VaultKeyBundleResponseSchema.parse(data);
+    if (!parsed.bundle) {
+      throw new GatewayError('Gateway returned empty vault key bundle after save', 500);
+    }
+    return parsed.bundle;
   }
 }
 

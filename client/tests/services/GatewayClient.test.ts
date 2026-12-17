@@ -430,4 +430,90 @@ describe('GatewayClient', () => {
       expect(mockFetch.mock.calls[1][1].headers['Authorization']).toBeUndefined();
     });
   });
+
+  describe('Vault Key Bundle endpoints (/api/vault/keys)', () => {
+    const sampleBundle = {
+      version: 1 as const,
+      slots: [
+        {
+          id: 'slot_rec_1',
+          type: 'pbkdf2-recovery' as const,
+          label: 'Recovery Passphrase',
+          salt: 'c2FsdA==',
+          iterations: 600_000,
+          wrappedDek: 'd3JhcA==',
+          iv: 'aXY=',
+          createdAt: '2026-12-01T00:00:00.000Z',
+        },
+      ],
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    };
+
+    it('fetches null or enrolled VaultKeyBundle via getVaultKeyBundle()', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ bundle: null }),
+      });
+      expect(await client.getVaultKeyBundle()).toBeNull();
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ bundle: sampleBundle }),
+      });
+      const fetched = await client.getVaultKeyBundle();
+      expect(fetched).toEqual(sampleBundle);
+      expect(mockFetch.mock.calls[1][0]).toBe(`${DEFAULT_GATEWAY_URL}/api/vault/keys`);
+    });
+
+    it('saves and validates VaultKeyBundle via saveVaultKeyBundle()', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ bundle: sampleBundle }),
+      });
+
+      const saved = await client.saveVaultKeyBundle(sampleBundle);
+      expect(saved).toEqual(sampleBundle);
+      expect(mockFetch.mock.calls[0][1].method).toBe('PUT');
+    });
+
+    it('throws GatewayError on network failure or non-OK response for vault endpoints', async () => {
+      mockFetch.mockRejectedValueOnce(new Error('Vault unreachable'));
+      await expect(client.getVaultKeyBundle()).rejects.toThrow('Vault unreachable');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 401,
+        json: async () => ({ message: 'Unauthorized' }),
+      });
+      await expect(client.getVaultKeyBundle()).rejects.toMatchObject({
+        status: 401,
+        message: 'Unauthorized',
+      });
+
+      mockFetch.mockRejectedValueOnce(new Error('Save network error'));
+      await expect(client.saveVaultKeyBundle(sampleBundle)).rejects.toThrow('Save network error');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 403,
+        json: async () => ({ message: 'Forbidden' }),
+      });
+      await expect(client.saveVaultKeyBundle(sampleBundle)).rejects.toMatchObject({
+        status: 403,
+        message: 'Forbidden',
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ bundle: null }),
+      });
+      await expect(client.saveVaultKeyBundle(sampleBundle)).rejects.toMatchObject({
+        status: 500,
+      });
+    });
+  });
 });

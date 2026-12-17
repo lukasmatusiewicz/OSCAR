@@ -2,6 +2,8 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, waitFor, act, within } from '@testing-library/react';
 import { App } from '../src/App';
 import { ClientCryptoService } from '../src/services/ClientCryptoService';
+import { DeviceTrustStorage } from '../src/services/DeviceTrustStorage';
+import { VaultKeyService } from '../src/services/VaultKeyService';
 import { gatewayClient } from '../src/services/GatewayClient';
 import * as firebaseAuth from '../src/services/firebaseAuth';
 import { TaskEntity } from '@oscar/shared';
@@ -386,6 +388,142 @@ describe('App Root Component', () => {
       await waitFor(() => {
         expect(signOutSpy).toHaveBeenCalledTimes(1);
       });
+    });
+  });
+
+  describe('Vault Key Bundle & Settings tab (v1.5b)', () => {
+    it('navigates to Settings tab and renders Vault & Device Trust Settings', async () => {
+      vi.spyOn(gatewayClient, 'getVaultKeyBundle').mockResolvedValueOnce(null);
+      render(<App />);
+
+      await waitFor(() => {
+        expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
+      });
+
+      const settingsBtn = screen.getByRole('button', { name: /^settings$/i });
+      fireEvent.click(settingsBtn);
+
+      expect(settingsBtn).toHaveAttribute('aria-current', 'page');
+      expect(screen.getByRole('heading', { name: /vault & device trust settings/i })).toBeInTheDocument();
+    });
+
+    it('shows VaultUnlockModal when a VaultKeyBundle is enrolled and device is not trusted', async () => {
+      const dek = ClientCryptoService.generateKey();
+      vi.spyOn(gatewayClient, 'getVaultKeyBundle').mockResolvedValueOnce({
+        version: 1,
+        slots: [
+          {
+            id: 'slot_rec_1',
+            type: 'pbkdf2-recovery',
+            label: 'Recovery Passphrase',
+            salt: 'c2FsdA==',
+            iterations: 600_000,
+            wrappedDek: 'd3JhcA==',
+            iv: 'aXY=',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+      vi.spyOn(DeviceTrustStorage, 'restoreTrustedDek').mockResolvedValueOnce(null);
+      vi.spyOn(VaultKeyService, 'unwrapWithRecoveryPassphrase').mockResolvedValueOnce(dek);
+      vi.spyOn(DeviceTrustStorage, 'trustDevice').mockResolvedValueOnce(null);
+
+      render(<App />);
+
+      const dialog = await screen.findByRole('dialog');
+      expect(dialog).toBeInTheDocument();
+      expect(gatewayClient.fetchTasks).not.toHaveBeenCalled();
+
+      fireEvent.change(within(dialog).getByLabelText(/recovery passphrase/i), {
+        target: { value: 'my-passphrase' },
+      });
+      fireEvent.click(within(dialog).getByRole('button', { name: /unlock with recovery passphrase/i }));
+
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      });
+      await waitFor(() => {
+        expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
+      });
+      expect(ClientCryptoService.hasSessionKey()).toBe(true);
+    });
+
+    it('auto-restores DEK from DeviceTrustStorage when device is trusted', async () => {
+      const dek = ClientCryptoService.generateKey();
+      vi.spyOn(gatewayClient, 'getVaultKeyBundle').mockResolvedValueOnce({
+        version: 1,
+        slots: [
+          {
+            id: 'slot_rec_1',
+            type: 'pbkdf2-recovery',
+            label: 'Recovery Passphrase',
+            salt: 'c2FsdA==',
+            iterations: 600_000,
+            wrappedDek: 'd3JhcA==',
+            iv: 'aXY=',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+      vi.spyOn(DeviceTrustStorage, 'restoreTrustedDek').mockResolvedValueOnce({
+        dek,
+        expiresAt: '2027-01-01T00:00:00.000Z',
+        ttlDays: 30,
+      });
+
+      render(<App />);
+
+      await waitFor(() => {
+        expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
+      });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(ClientCryptoService.getSessionKey()).toEqual(dek);
+
+      // Navigate to Settings and click Forget This Device / Lock Vault
+      const forgetSpy = vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValueOnce(undefined);
+      fireEvent.click(screen.getByRole('button', { name: /^settings$/i }));
+      fireEvent.click(screen.getByRole('button', { name: /forget this device \/ lock vault/i }));
+
+      await waitFor(() => {
+        expect(forgetSpy).toHaveBeenCalledTimes(1);
+      });
+      expect(ClientCryptoService.hasSessionKey()).toBe(false);
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
+    });
+
+    it('populates vaultBundle when session key is already active on mount', async () => {
+      ClientCryptoService.initializeSessionKey();
+      vi.spyOn(gatewayClient, 'getVaultKeyBundle').mockResolvedValueOnce({
+        version: 1,
+        slots: [
+          {
+            id: 'slot_rec_1',
+            type: 'pbkdf2-recovery',
+            label: 'Recovery Passphrase',
+            salt: 'c2FsdA==',
+            iterations: 600_000,
+            wrappedDek: 'd3JhcA==',
+            iv: 'aXY=',
+            createdAt: '2026-12-01T00:00:00.000Z',
+          },
+        ],
+        updatedAt: '2026-12-01T00:00:00.000Z',
+      });
+
+      render(<App />);
+      await waitFor(() => {
+        expect(gatewayClient.getVaultKeyBundle).toHaveBeenCalledTimes(1);
+      });
+      fireEvent.click(screen.getByRole('button', { name: /^settings$/i }));
+      expect(await screen.findByTestId('vault-slot-slot_rec_1')).toBeInTheDocument();
+
+      // Locking on Dashboard when vaultBundle is enrolled re-opens VaultUnlockModal
+      fireEvent.click(screen.getByRole('button', { name: /^dashboard$/i }));
+      fireEvent.click(screen.getByTestId('logout-zero-key-btn'));
+      fireEvent.click(screen.getByTestId('confirm-lock-key-btn'));
+      expect(await screen.findByRole('dialog')).toBeInTheDocument();
     });
   });
 });
