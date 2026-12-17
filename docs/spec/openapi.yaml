@@ -21,6 +21,8 @@ tags:
     description: Ingestion and processing of confidential memos with automatic PII sanitization and task extraction
   - name: Tasks
     description: Encrypted task persistence, lifecycle management, and metadata updates
+  - name: VaultKeys
+    description: Zero-knowledge wrapped vault key bundle persistence (wrapped DEK slots only; never plaintext keys or passphrases)
   - name: System
     description: Operational health and diagnostic probes
   - name: Documentation
@@ -340,6 +342,109 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/vault/keys:
+    get:
+      tags:
+        - VaultKeys
+      summary: Retrieve wrapped vault key bundle
+      description: Retrieves the authenticated user's zero-knowledge VaultKeyBundle from users/{uid}/vault/keyBundle (wrapped DEK ciphertexts, IVs, salts, and public credential IDs/labels only), or null when no bundle is enrolled. Scoped to req.auth.uid (with deterministic non-prod local dev UID fallback only when NODE_ENV !== 'production' and ALLOWED_USER_UID is unset).
+      operationId: getVaultKeys
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: Vault key bundle response (bundle is null if not yet enrolled)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultKeyBundleResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+    put:
+      tags:
+        - VaultKeys
+      summary: Store or update wrapped vault key bundle
+      description: Validates and persists the authenticated user's zero-knowledge VaultKeyBundle (requiring at least one wrapped key slot) at users/{uid}/vault/keyBundle. Never accepts or stores plaintext DEK, passphrases, or WebAuthn PRF outputs.
+      operationId: putVaultKeys
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: Validated VaultKeyBundle containing at least one wrapped key slot
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VaultKeyBundle'
+      responses:
+        '200':
+          description: Vault key bundle stored or updated successfully
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VaultKeyBundleResponse'
+        '400':
+          description: Validation failure (e.g. empty slots array or iterations below 600,000) or malformed JSON payload
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
         '429':
           description: Too many requests / rate limit exceeded
           content:
@@ -1161,3 +1266,146 @@ components:
           format: date-time
           description: Audit timestamp
       description: Zero-PII compliance audit log record
+
+    WebAuthnPrfKeySlot:
+      type: object
+      required:
+        - id
+        - type
+        - label
+        - credentialId
+        - prfSalt
+        - wrappedDek
+        - iv
+        - createdAt
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Unique slot identifier
+        type:
+          type: string
+          enum:
+            - webauthn-prf
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Human-readable hardware key label (e.g. Primary YubiKey)
+        credentialId:
+          type: string
+          minLength: 1
+          description: Public WebAuthn credential identifier (Base64url/Base64)
+        prfSalt:
+          type: string
+          minLength: 1
+          description: Base64-encoded 32-byte salt for WebAuthn PRF + HKDF-SHA256
+        wrappedDek:
+          type: string
+          minLength: 1
+          description: Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext
+        iv:
+          type: string
+          minLength: 1
+          description: Base64-encoded 96-bit (12-byte) AES-GCM initialization vector
+        createdAt:
+          type: string
+          format: date-time
+          description: Slot creation timestamp
+      description: Hardware security key slot wrapping the 256-bit DEK via WebAuthn PRF + HKDF-SHA256
+
+    Pbkdf2RecoveryKeySlot:
+      type: object
+      required:
+        - id
+        - type
+        - label
+        - salt
+        - iterations
+        - wrappedDek
+        - iv
+        - createdAt
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+          description: Unique slot identifier
+        type:
+          type: string
+          enum:
+            - pbkdf2-recovery
+        label:
+          type: string
+          minLength: 1
+          maxLength: 80
+          description: Human-readable recovery slot label
+        salt:
+          type: string
+          minLength: 1
+          description: Base64-encoded random 16-byte PBKDF2 salt
+        iterations:
+          type: integer
+          minimum: 600000
+          description: PBKDF2-SHA256 iteration count (>= 600,000)
+        wrappedDek:
+          type: string
+          minLength: 1
+          description: Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext
+        iv:
+          type: string
+          minLength: 1
+          description: Base64-encoded 96-bit (12-byte) AES-GCM initialization vector
+        createdAt:
+          type: string
+          format: date-time
+          description: Slot creation timestamp
+      description: Passphrase recovery slot wrapping the 256-bit DEK via PBKDF2-SHA256
+
+    VaultKeySlot:
+      oneOf:
+        - $ref: '#/components/schemas/WebAuthnPrfKeySlot'
+        - $ref: '#/components/schemas/Pbkdf2RecoveryKeySlot'
+      discriminator:
+        propertyName: type
+        mapping:
+          webauthn-prf: '#/components/schemas/WebAuthnPrfKeySlot'
+          pbkdf2-recovery: '#/components/schemas/Pbkdf2RecoveryKeySlot'
+      description: Key-wrapping slot union for WebAuthn PRF hardware keys or PBKDF2 recovery passphrases
+
+    VaultKeyBundle:
+      type: object
+      required:
+        - version
+        - slots
+        - updatedAt
+      properties:
+        version:
+          type: integer
+          enum:
+            - 1
+          description: Vault key bundle schema version
+        slots:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/VaultKeySlot'
+          description: Enrolled key-wrapping slots (at least one slot required)
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last bundle update timestamp
+      description: Zero-knowledge wrapped key bundle stored at users/{uid}/vault/keyBundle
+
+    VaultKeyBundleResponse:
+      type: object
+      required:
+        - bundle
+      properties:
+        bundle:
+          oneOf:
+            - $ref: '#/components/schemas/VaultKeyBundle'
+            - type: 'null'
+          description: Enrolled VaultKeyBundle or null when not yet enrolled
+      description: Response payload for GET and PUT /api/vault/keys

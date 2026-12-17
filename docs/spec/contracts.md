@@ -431,10 +431,13 @@ export type PrivacyAuditLog = z.infer<typeof PrivacyAuditLogSchema>;
 
 The Express REST Gateway validates all inbound HTTP payloads and serializes responses using these authoritative Zod schemas (synchronized with `docs/spec/openapi.yaml`):
 
-### 7.1 Authentication & Endpoint Access Posture (v1.5a)
-- **Protected Endpoints (`/api/memos`, `/api/tasks`, `/api/tasks/{id}`):** Require `Authorization: Bearer <Firebase ID Token>` (`BearerAuth` security scheme in `docs/spec/openapi.yaml`), verified server-side by `firebaseAuth` middleware (`firebase-admin`) against `ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset). Routes that encrypt or decrypt payloads (`POST /api/memos`, `POST /api/tasks`, `PATCH /api/tasks/{id}`) also require `X-Oscar-Encryption-Key` (`OscarSessionKey`).
+### 7.1 Authentication & Endpoint Access Posture (v1.5a + v1.5b)
+- **Protected Endpoints (`/api/memos`, `/api/tasks`, `/api/tasks/{id}`, `/api/vault/keys`):** Require `Authorization: Bearer <Firebase ID Token>` (`BearerAuth` security scheme in `docs/spec/openapi.yaml`), verified server-side by `firebaseAuth` middleware (`firebase-admin`) against `ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset).
+  - Routes that encrypt or decrypt task/memo payloads (`POST /api/memos`, `POST /api/tasks`, `PATCH /api/tasks/{id}`) also require `X-Oscar-Encryption-Key` (`OscarSessionKey`).
+  - `GET /api/vault/keys` and `PUT /api/vault/keys` require `BearerAuth` only (no `OscarSessionKey`) and are `uid`-scoped to `req.auth.uid`, with a deterministic non-prod local dev UID fallback only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset.
   - `401 Unauthorized`: Missing, malformed, invalid, or expired Firebase ID token.
   - `403 Forbidden`: Authenticated token UID does not match `ALLOWED_USER_UID`.
+  - `429 Too Many Requests`: Inbound HTTP rate limit (`RATE_LIMIT_EXCEEDED`) exceeded.
   - `500 AUTH_MISCONFIGURED`: `ALLOWED_USER_UID` is unset/empty in `NODE_ENV=production` (and `startServer()` throws at startup).
 - **Public Endpoints (`/api/health`, `/api/docs`, `/api/docs/openapi.yaml`):** Remain publicly accessible (`security: []` in `docs/spec/openapi.yaml`) without `BearerAuth` or `OscarSessionKey`.
 
@@ -519,6 +522,56 @@ export const HealthResponseSchema = z.object({
   timestamp: z.string()
 });
 export type HealthResponse = z.infer<typeof HealthResponseSchema>;
+```
+
+### 7.2 Cross-Device Zero-Knowledge Key Wrapping Contracts (v1.5b)
+Stored at `users/{uid}/vault/keyBundle` and exchanged via `GET /api/vault/keys` (returns `{ bundle: VaultKeyBundle | null }`) and `PUT /api/vault/keys` (accepts `VaultKeyBundle` with `slots.min(1)` and returns `{ bundle }`). The server and Firestore store **only** wrapped key ciphertexts, IVs, salts, and public `credentialId`s/labels—never plaintext `DEK`, passphrases, or WebAuthn PRF outputs:
+
+```typescript
+export const TRUST_DEVICE_DEFAULT_TTL_DAYS = 30;
+export const PBKDF2_MIN_ITERATIONS = 600_000;
+
+export const WebAuthnPrfKeySlotSchema = z.object({
+  id: z.string().min(1).max(64).describe('Unique slot identifier'),
+  type: z.literal('webauthn-prf'),
+  label: z.string().min(1).max(80).describe('Human-readable hardware key label (e.g. Primary YubiKey)'),
+  credentialId: z.string().min(1).describe('Public WebAuthn credential identifier (Base64url/Base64)'),
+  prfSalt: z.string().min(1).describe('Base64-encoded 32-byte salt for WebAuthn PRF + HKDF-SHA256'),
+  wrappedDek: z.string().min(1).describe('Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext'),
+  iv: z.string().min(1).describe('Base64-encoded 96-bit (12-byte) AES-GCM initialization vector'),
+  createdAt: FirestoreTimestampSchema.describe('Slot creation timestamp')
+});
+export type WebAuthnPrfKeySlot = z.infer<typeof WebAuthnPrfKeySlotSchema>;
+
+export const Pbkdf2RecoveryKeySlotSchema = z.object({
+  id: z.string().min(1).max(64).describe('Unique slot identifier'),
+  type: z.literal('pbkdf2-recovery'),
+  label: z.string().min(1).max(80).describe('Human-readable recovery slot label'),
+  salt: z.string().min(1).describe('Base64-encoded random 16-byte PBKDF2 salt'),
+  iterations: z.number().int().min(PBKDF2_MIN_ITERATIONS).describe('PBKDF2-SHA256 iteration count (>= 600,000)'),
+  wrappedDek: z.string().min(1).describe('Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext'),
+  iv: z.string().min(1).describe('Base64-encoded 96-bit (12-byte) AES-GCM initialization vector'),
+  createdAt: FirestoreTimestampSchema.describe('Slot creation timestamp')
+});
+export type Pbkdf2RecoveryKeySlot = z.infer<typeof Pbkdf2RecoveryKeySlotSchema>;
+
+export const VaultKeySlotSchema = z.discriminatedUnion('type', [
+  WebAuthnPrfKeySlotSchema,
+  Pbkdf2RecoveryKeySlotSchema
+]);
+export type VaultKeySlot = z.infer<typeof VaultKeySlotSchema>;
+
+export const VaultKeyBundleSchema = z.object({
+  version: z.literal(1).describe('Vault key bundle schema version'),
+  slots: z.array(VaultKeySlotSchema).min(1).describe('At least one enrolled key-wrapping slot'),
+  updatedAt: FirestoreTimestampSchema.describe('Last bundle update timestamp')
+});
+export type VaultKeyBundle = z.infer<typeof VaultKeyBundleSchema>;
+
+export const VaultKeyBundleResponseSchema = z.object({
+  bundle: VaultKeyBundleSchema.nullable().describe('Enrolled VaultKeyBundle or null when not yet enrolled')
+});
+export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
 ```
 
 ---
