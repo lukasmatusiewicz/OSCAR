@@ -3,6 +3,7 @@ import cors from 'cors';
 import { createHealthRouter } from './routes/health.js';
 import { createMemoRouter } from './routes/memos.js';
 import { createTaskRouter } from './routes/tasks.js';
+import { createVaultKeysRouter } from './routes/vaultKeys.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createFirebaseAuthMiddleware, type VerifyIdTokenFn } from './middleware/firebaseAuth.js';
@@ -11,6 +12,9 @@ import { GeminiOrchestrator } from './agent/GeminiOrchestrator.js';
 import { taskStore as defaultTaskStore } from './store/TaskStore.js';
 import type { ITaskRepository } from './store/ITaskRepository.js';
 import { FirestoreTaskStore } from './store/FirestoreTaskStore.js';
+import { vaultKeyStore as defaultVaultKeyStore } from './store/VaultKeyStore.js';
+import type { IVaultKeyRepository } from './store/IVaultKeyRepository.js';
+import { FirestoreVaultKeyStore } from './store/FirestoreVaultKeyStore.js';
 import { logger } from './utils/logger.js';
 
 export const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';
@@ -20,6 +24,7 @@ export interface AppOptions {
   corsOrigin?: string | string[];
   orchestrator?: GeminiOrchestrator;
   taskStore?: ITaskRepository;
+  vaultKeyStore?: IVaultKeyRepository;
   specPath?: string;
   authMiddleware?: RequestHandler;
   verifyIdToken?: VerifyIdTokenFn;
@@ -42,7 +47,7 @@ export function createApp(options: AppOptions = {}): Express {
     cors({
       origin: corsOrigin,
       credentials: true,
-      methods: ['GET', 'POST', 'PATCH', 'DELETE', 'OPTIONS'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Oscar-Encryption-Key'],
     }),
   );
@@ -67,6 +72,13 @@ export function createApp(options: AppOptions = {}): Express {
       : defaultTaskStore);
   app.locals.taskStore = store;
 
+  const vaultKeyStore =
+    options.vaultKeyStore ??
+    (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim().length > 0
+      ? new FirestoreVaultKeyStore()
+      : defaultVaultKeyStore);
+  app.locals.vaultKeyStore = vaultKeyStore;
+
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
 
   const authMiddleware =
@@ -82,8 +94,10 @@ export function createApp(options: AppOptions = {}): Express {
   // Protected API routers (rate-limited prior to Firebase Auth)
   app.use('/api/memos', apiRateLimiter, authMiddleware);
   app.use('/api/tasks', apiRateLimiter, authMiddleware);
+  app.use('/api/vault', apiRateLimiter, authMiddleware);
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
+  app.use('/api', createVaultKeysRouter({ vaultKeyStore }));
 
   // Centralized structured error handling middleware (must be registered after routes)
   app.use(errorHandler);
