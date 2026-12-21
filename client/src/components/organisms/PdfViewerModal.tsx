@@ -3,6 +3,7 @@ import React, { useEffect, useId, useState } from 'react';
 export interface PdfViewerModalProps {
   isOpen: boolean;
   title: string;
+  mimeType?: string;
   decryptedBytes: Uint8Array | null;
   isLoading?: boolean;
   error?: string | null;
@@ -11,13 +12,16 @@ export interface PdfViewerModalProps {
 }
 
 /**
- * Browser-RAM PDF Viewer modal (v1.5c).
- * Creates an ephemeral Blob URL strictly in browser memory and revokes it
- * immediately on close, unmount, or Vault Lock (`hasActiveKey === false`).
+ * Browser-RAM Document Viewer modal (v1.5c / v1.5d).
+ * - For `application/pdf`: creates an ephemeral Blob URL strictly in browser memory and
+ *   revokes it immediately on close, unmount, or Vault Lock (`hasActiveKey === false`).
+ * - For `text/plain` (OCR notes): decodes UTF-8 bytes safely in browser RAM and clears
+ *   the decoded text on close, unmount, or Vault Lock.
  */
 export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   isOpen,
   title,
+  mimeType = 'application/pdf',
   decryptedBytes,
   isLoading = false,
   error = null,
@@ -25,7 +29,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   onClose,
 }) => {
   const titleId = useId();
+  const isTextDocument = mimeType === 'text/plain';
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
+  const [decodedText, setDecodedText] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && !hasActiveKey) {
@@ -36,9 +42,20 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useEffect(() => {
     if (!isOpen || !hasActiveKey || !decryptedBytes) {
       setBlobUrl(null);
+      setDecodedText(null);
       return;
     }
 
+    if (isTextDocument) {
+      setBlobUrl(null);
+      const text = new TextDecoder().decode(decryptedBytes);
+      setDecodedText(text);
+      return () => {
+        setDecodedText(null);
+      };
+    }
+
+    setDecodedText(null);
     const blob = new Blob([decryptedBytes as BlobPart], { type: 'application/pdf' });
     const createdUrl = URL.createObjectURL(blob);
     setBlobUrl(createdUrl);
@@ -47,7 +64,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       URL.revokeObjectURL(createdUrl);
       setBlobUrl(null);
     };
-  }, [isOpen, hasActiveKey, decryptedBytes]);
+  }, [isOpen, hasActiveKey, decryptedBytes, isTextDocument]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -123,7 +140,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               {title}
             </h2>
             <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: '#475569' }}>
-              Decrypted in browser RAM only • Blob URL revoked on close or Vault Lock
+              {isTextDocument
+                ? 'Decrypted in browser RAM only • Cleared on close or Vault Lock'
+                : 'Decrypted in browser RAM only • Blob URL revoked on close or Vault Lock'}
             </p>
           </div>
           <button
@@ -160,7 +179,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         >
           {isLoading ? (
             <div role="status" style={{ fontSize: '0.9rem', color: '#334155', fontWeight: 500 }}>
-              Decrypting PDF in browser RAM...
+              {isTextDocument
+                ? 'Decrypting text note in browser RAM...'
+                : 'Decrypting PDF in browser RAM...'}
             </div>
           ) : error ? (
             <div
@@ -177,6 +198,26 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             >
               {error}
             </div>
+          ) : isTextDocument && decodedText !== null ? (
+            <pre
+              data-testid="ocr-text-preview"
+              style={{
+                width: '100%',
+                height: '100%',
+                margin: 0,
+                padding: '1.25rem',
+                boxSizing: 'border-box',
+                overflow: 'auto',
+                whiteSpace: 'pre-wrap',
+                wordBreak: 'break-word',
+                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+                fontSize: '0.875rem',
+                color: '#0f172a',
+                backgroundColor: '#ffffff',
+              }}
+            >
+              {decodedText}
+            </pre>
           ) : blobUrl ? (
             <iframe
               title={`PDF Preview: ${title}`}
@@ -185,7 +226,9 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               style={{ width: '100%', height: '100%', border: 'none' }}
             />
           ) : (
-            <div style={{ fontSize: '0.875rem', color: '#64748b' }}>No PDF content available.</div>
+            <div style={{ fontSize: '0.875rem', color: '#64748b' }}>
+              {isTextDocument ? 'No text content available.' : 'No PDF content available.'}
+            </div>
           )}
         </div>
       </div>

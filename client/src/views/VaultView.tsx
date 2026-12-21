@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useVaultDocuments } from '../hooks/useVaultDocuments';
 import { PdfViewerModal } from '../components/organisms/PdfViewerModal';
+import { OcrIntakeModal, type OcrSaveMetadata } from '../components/organisms/OcrIntakeModal';
 
 export interface VaultViewProps {
   hasActiveKey: boolean;
@@ -49,22 +50,30 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerTitle, setViewerTitle] = useState('');
+  const [viewerMimeType, setViewerMimeType] = useState('application/pdf');
   const [viewerBytes, setViewerBytes] = useState<Uint8Array | null>(null);
   const [viewerLoading, setViewerLoading] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
+  const [ocrModalOpen, setOcrModalOpen] = useState(false);
 
   const handleCloseViewer = useCallback(() => {
     setViewerOpen(false);
+    setViewerMimeType('application/pdf');
     setViewerBytes(null);
     setViewerError(null);
     setViewerLoading(false);
   }, []);
 
   useEffect(() => {
-    if (!hasActiveKey && viewerOpen) {
-      handleCloseViewer();
+    if (!hasActiveKey) {
+      if (viewerOpen) {
+        handleCloseViewer();
+      }
+      if (ocrModalOpen) {
+        setOcrModalOpen(false);
+      }
     }
-  }, [hasActiveKey, viewerOpen, handleCloseViewer]);
+  }, [hasActiveKey, viewerOpen, ocrModalOpen, handleCloseViewer]);
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -92,8 +101,26 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
     }
   };
 
-  const handleOpenViewer = async (docId: string, docTitle: string) => {
+  const handleOcrSave = useCallback(
+    async (file: File, metadata: OcrSaveMetadata): Promise<boolean> => {
+      const created = await uploadDocument({
+        file,
+        title: metadata.title,
+        collection: metadata.collection,
+        tags: metadata.tags,
+      });
+      return created !== null;
+    },
+    [uploadDocument],
+  );
+
+  const handleOpenViewer = async (
+    docId: string,
+    docTitle: string,
+    docMimeType = 'application/pdf',
+  ) => {
     setViewerTitle(docTitle);
+    setViewerMimeType(docMimeType);
     setViewerBytes(null);
     setViewerError(null);
     setViewerLoading(true);
@@ -104,7 +131,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
       setViewerBytes(bytes);
     } catch (err: unknown) {
       setViewerError(
-        err instanceof Error ? err.message : 'Failed to decrypt PDF document in browser RAM.',
+        err instanceof Error ? err.message : 'Failed to decrypt document in browser RAM.',
       );
     } finally {
       setViewerLoading(false);
@@ -159,14 +186,53 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
           boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
         }}
       >
-        <h2
-          style={{ margin: '0 0 0.25rem', fontSize: '1.15rem', fontWeight: 700, color: '#0f172a' }}
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'flex-start',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            marginBottom: '1rem',
+          }}
         >
-          Confidential Document Vault
-        </h2>
-        <p style={{ margin: '0 0 1rem', fontSize: '0.84rem', color: '#475569' }}>
-          PDFs and metadata are encrypted client-side with AES-256-GCM before leaving your browser.
-        </p>
+          <div>
+            <h2
+              style={{
+                margin: '0 0 0.25rem',
+                fontSize: '1.15rem',
+                fontWeight: 700,
+                color: '#0f172a',
+              }}
+            >
+              Confidential Document Vault
+            </h2>
+            <p style={{ margin: 0, fontSize: '0.84rem', color: '#475569' }}>
+              PDFs and OCR text notes are encrypted client-side with AES-256-GCM before leaving your
+              browser.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={!hasActiveKey}
+            data-testid="vault-scan-ocr-btn"
+            onClick={() => setOcrModalOpen(true)}
+            className="oscar-btn"
+            style={{
+              padding: '0.5rem 0.9rem',
+              borderRadius: '6px',
+              border: '1px solid #1d4ed8',
+              backgroundColor: hasActiveKey ? '#eff6ff' : '#f1f5f9',
+              color: hasActiveKey ? '#1d4ed8' : '#94a3b8',
+              fontWeight: 600,
+              fontSize: '0.84rem',
+              cursor: hasActiveKey ? 'pointer' : 'not-allowed',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            Scan Photo (OCR)
+          </button>
+        </div>
 
         {!hasActiveKey && (
           <div
@@ -595,6 +661,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                     </div>
 
                     <div style={{ fontSize: '0.78rem', color: '#475569' }}>
+                      {meta.mimeType === 'text/plain' ? 'OCR Note • ' : 'PDF • '}
                       {meta.fileName} • {formatBytes(meta.sizeBytes)}
                     </div>
 
@@ -632,7 +699,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                     <>
                       <button
                         type="button"
-                        onClick={() => void handleOpenViewer(doc.id, meta.title)}
+                        onClick={() => void handleOpenViewer(doc.id, meta.title, meta.mimeType)}
                         className="oscar-btn"
                         style={{
                           padding: '0.35rem 0.7rem',
@@ -693,11 +760,19 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
       <PdfViewerModal
         isOpen={viewerOpen}
         title={viewerTitle}
+        mimeType={viewerMimeType}
         decryptedBytes={viewerBytes}
         isLoading={viewerLoading}
         error={viewerError}
         hasActiveKey={hasActiveKey}
         onClose={handleCloseViewer}
+      />
+
+      <OcrIntakeModal
+        isOpen={ocrModalOpen}
+        hasActiveKey={hasActiveKey}
+        onClose={() => setOcrModalOpen(false)}
+        onSave={handleOcrSave}
       />
     </div>
   );

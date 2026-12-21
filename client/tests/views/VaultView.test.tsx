@@ -207,12 +207,14 @@ describe('VaultView', () => {
     });
     expect(screen.getByText(/cannot decrypt metadata with the active key/i)).toBeInTheDocument();
 
-    // Non-PDF file rejection
-    const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
-    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [txtFile] } });
+    // Unsupported file rejection (e.g., image/png directly in PDF uploader)
+    const pngFile = new File([new Uint8Array([1, 2, 3])], 'scan.png', { type: 'image/png' });
+    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [pngFile] } });
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/only pdf documents/i);
+      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(
+        /only pdf and plain text/i,
+      );
     });
 
     // Empty PDF file rejection
@@ -220,7 +222,7 @@ describe('VaultView', () => {
     fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [emptyPdf] } });
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
     await waitFor(() => {
-      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/empty pdf/i);
+      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/empty file/i);
     });
 
     // Upload failure triggers metadata rollback
@@ -256,5 +258,51 @@ describe('VaultView', () => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     });
     expect(screen.getAllByText(/unlock vault dek to decrypt metadata/i).length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('opens OCR Intake modal, labels text/plain OCR notes clearly, and previews decrypted text in RAM', async () => {
+    const ocrBytes = new TextEncoder().encode('Extracted receipt total: 250 EUR');
+    const encryptedOcrBytes = await ClientCryptoService.encryptBytes(ocrBytes);
+    const ocrMeta = await ClientCryptoService.encrypt({
+      title: 'Medical Receipt OCR',
+      collection: 'Scanned Notes',
+      tags: ['ocr'],
+      fileName: 'medical-receipt-ocr.txt',
+      mimeType: 'text/plain',
+      sizeBytes: ocrBytes.byteLength,
+      storagePath: 'users/local/vault/blobs/doc_ocrnote_0123456789a.enc',
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    });
+    const ocrDoc: EncryptedDocumentEntity = {
+      id: 'doc_ocrnote_0123456789a',
+      encryptedMetadata: ocrMeta,
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    };
+
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([ocrDoc]);
+    vi.spyOn(VaultStorageService, 'downloadBlob').mockResolvedValueOnce(encryptedOcrBytes);
+
+    render(<VaultView hasActiveKey={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Medical Receipt OCR')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/OCR Note • medical-receipt-ocr\.txt/i)).toBeInTheDocument();
+
+    // Open & close OCR intake modal
+    fireEvent.click(screen.getByTestId('vault-scan-ocr-btn'));
+    expect(screen.getByTestId('ocr-intake-modal')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('close-ocr-modal-btn'));
+    expect(screen.queryByTestId('ocr-intake-modal')).not.toBeInTheDocument();
+
+    // View OCR text note in RAM
+    fireEvent.click(screen.getByRole('button', { name: /view \(ram\)/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('ocr-text-preview')).toHaveTextContent(
+        'Extracted receipt total: 250 EUR',
+      );
+    });
   });
 });
