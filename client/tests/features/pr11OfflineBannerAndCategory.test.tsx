@@ -56,12 +56,14 @@ describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & C
 
   it('renders PrivacyShieldBadge ("No PII Detected") only inside PrivacyAuditPanel and not in MemoEditor', async () => {
     vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValueOnce([]);
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
 
     const { unmount } = render(<MemoEditor onSubmit={vi.fn()} />);
     expect(screen.queryByText(/no pii detected/i)).not.toBeInTheDocument();
     unmount();
 
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
     await waitFor(() => {
       expect(screen.getAllByText(/no pii detected/i)).toHaveLength(1);
     });
@@ -74,14 +76,13 @@ describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & C
 
   it('clears Offline Fallback Mode banner on Simulate Offline toggle-off and skips server sync for local-only tasks', async () => {
     vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValueOnce([]);
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
     const updateSpy = vi.spyOn(gatewayClient, 'updateTask');
     const patchSpy = vi.spyOn(gatewayClient, 'patchTask');
     const deleteSpy = vi.spyOn(gatewayClient, 'deleteTask');
 
     render(<App />);
-    await waitFor(() => {
-      expect(screen.queryByTestId('tasks-loading-indicator')).not.toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
 
     // Enable Simulate Offline and submit a memo
     const toggle = screen.getByRole('switch', { name: /simulate offline/i });
@@ -96,9 +97,6 @@ describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & C
     await waitFor(() => {
       expect(screen.getByTestId('memo-offline-warning')).toBeInTheDocument();
     });
-    expect(
-      screen.getByRole('heading', { name: /schedule quarterly review meeting tomorrow/i }),
-    ).toBeInTheDocument();
 
     // Toggle Simulate Offline OFF -> banner clears immediately
     fireEvent.click(toggle);
@@ -107,16 +105,25 @@ describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & C
       expect(screen.queryByTestId('memo-offline-warning')).not.toBeInTheDocument();
     });
 
+    // Switch to Tasks tab to inspect and edit the local-only task -> no PATCH/sync warning
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
+    await waitFor(() => {
+      expect(
+        screen.getByRole('heading', { name: /schedule quarterly review meeting tomorrow/i }),
+      ).toBeInTheDocument();
+    });
+
     // Edit the local-only task (title + category) -> no PATCH/sync warning
-    const editDraftBtn = await screen.findByRole('button', { name: /edit draft/i });
+    const taskCard = screen.getByRole('article');
+    const editDraftBtn = await within(taskCard).findByRole('button', { name: /edit draft/i });
     fireEvent.click(editDraftBtn);
-    fireEvent.change(screen.getByLabelText(/^title$/i), {
+    fireEvent.change(within(taskCard).getByLabelText(/^title$/i), {
       target: { value: 'Updated offline review' },
     });
-    fireEvent.change(screen.getByLabelText(/^category$/i), {
+    fireEvent.change(within(taskCard).getByLabelText(/^category$/i), {
       target: { value: 'FINANCE' },
     });
-    fireEvent.click(screen.getByRole('button', { name: /confirm & save task/i }));
+    fireEvent.click(within(taskCard).getByRole('button', { name: /confirm & save task/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Updated offline review')).toBeInTheDocument();

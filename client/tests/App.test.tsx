@@ -14,6 +14,7 @@ describe('App Root Component', () => {
     window.sessionStorage.clear();
     ClientCryptoService.logout();
     vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValue([]);
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -44,17 +45,21 @@ describe('App Root Component', () => {
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab')).not.toBeInTheDocument();
 
-    const dashBtn = screen.getByRole('button', { name: /^dashboard$/i });
-    const boardBtn = screen.getByRole('button', { name: /^task board$/i });
-    expect(dashBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
-    expect(boardBtn).toHaveClass('oscar-nav-pill');
-    expect(boardBtn).not.toHaveClass('oscar-nav-pill--active');
-    expect(dashBtn).toHaveAttribute('aria-current', 'page');
-    expect(boardBtn).not.toHaveAttribute('aria-current');
+    const vaultBtn = screen.getByRole('button', { name: /^vault$/i });
+    const tasksBtn = screen.getByRole('button', { name: /^tasks$/i });
+    const privacyLabBtn = screen.getByRole('button', { name: /^privacy lab$/i });
+    const settingsBtn = screen.getByRole('button', { name: /^settings$/i });
+    expect(vaultBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
+    expect(tasksBtn).toHaveClass('oscar-nav-pill');
+    expect(tasksBtn).not.toHaveClass('oscar-nav-pill--active');
+    expect(privacyLabBtn).toHaveClass('oscar-nav-pill');
+    expect(settingsBtn).toHaveClass('oscar-nav-pill');
+    expect(vaultBtn).toHaveAttribute('aria-current', 'page');
+    expect(tasksBtn).not.toHaveAttribute('aria-current');
 
-    // Verify session key initialized automatically and initial task hydration triggered
+    // Verify session key initialized automatically and VaultView is rendered by default
     expect(ClientCryptoService.hasSessionKey()).toBe(true);
-    expect(screen.getByRole('button', { name: /zero session key & logout/i })).toBeInTheDocument();
+    expect(screen.getByTestId('vault-view')).toBeInTheDocument();
 
     // Verify top header is clean (privacy badge, offline toggle, and lock/key button moved to PrivacyAuditPanel)
     expect(within(header).queryByTestId('simulate-offline-toggle')).not.toBeInTheDocument();
@@ -93,13 +98,15 @@ describe('App Root Component', () => {
 
     expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
 
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
+
     await waitFor(() => {
       expect(screen.getByText('Hydrated Firestore Review Task')).toBeInTheDocument();
     });
     expect(screen.getByText('#hydrated-tag')).toBeInTheDocument();
   });
 
-  it('switches between Dashboard and Task Board tabs', async () => {
+  it('switches between Vault, Tasks (List & Board), Privacy Lab, and Settings tabs', async () => {
     render(<App />);
     await waitFor(() => {
       expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
@@ -112,30 +119,23 @@ describe('App Root Component', () => {
     expect(switcherInner).toHaveClass('oscar-view-switcher-inner');
     expect(nav).toHaveClass('oscar-nav-switcher');
 
-    const boardBtn = screen.getByRole('button', { name: /^task board$/i });
-    const dashBtn = screen.getByRole('button', { name: /^dashboard$/i });
-    expect(dashBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
-    expect(dashBtn).toHaveAttribute('aria-current', 'page');
-    expect(boardBtn).toHaveClass('oscar-nav-pill');
-    expect(boardBtn).not.toHaveClass('oscar-nav-pill--active');
-    expect(boardBtn).not.toHaveAttribute('aria-current');
+    const vaultBtn = screen.getByRole('button', { name: /^vault$/i });
+    const tasksBtn = screen.getByRole('button', { name: /^tasks$/i });
+    const privacyLabBtn = screen.getByRole('button', { name: /^privacy lab$/i });
+    expect(vaultBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
+    expect(vaultBtn).toHaveAttribute('aria-current', 'page');
 
-    fireEvent.click(boardBtn);
+    fireEvent.click(tasksBtn);
+    expect(tasksBtn).toHaveAttribute('aria-current', 'page');
+    expect(tasksBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
+    expect(vaultBtn).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('tasks-view')).toBeInTheDocument();
 
-    expect(boardBtn).toHaveAttribute('aria-current', 'page');
-    expect(boardBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
-    expect(dashBtn).not.toHaveAttribute('aria-current');
-    expect(dashBtn).toHaveClass('oscar-nav-pill');
-    expect(dashBtn).not.toHaveClass('oscar-nav-pill--active');
+    fireEvent.click(screen.getByRole('button', { name: /board view/i }));
     expect(screen.getByTestId('taskboard-column-draft')).toBeInTheDocument();
 
-    fireEvent.click(dashBtn);
-
-    expect(dashBtn).toHaveAttribute('aria-current', 'page');
-    expect(dashBtn).toHaveClass('oscar-nav-pill', 'oscar-nav-pill--active');
-    expect(boardBtn).not.toHaveAttribute('aria-current');
-    expect(boardBtn).toHaveClass('oscar-nav-pill');
-    expect(boardBtn).not.toHaveClass('oscar-nav-pill--active');
+    fireEvent.click(privacyLabBtn);
+    expect(privacyLabBtn).toHaveAttribute('aria-current', 'page');
     expect(screen.getByText(/new confidential voice\/text memo/i)).toBeInTheDocument();
   });
 
@@ -145,6 +145,7 @@ describe('App Root Component', () => {
       expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
     });
 
+    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
     const auditPanel = screen.getByRole('complementary', {
       name: /privacy and security audit panel/i,
     });
@@ -176,13 +177,14 @@ describe('App Root Component', () => {
     expect(window.sessionStorage.getItem('oscar_session_key')).toBeTruthy();
   });
 
-  it('persists created tasks across tabs and displays them in Task Board', async () => {
+  it('persists created tasks across tabs and displays them in Tasks Board View', async () => {
     render(<App />);
     await waitFor(() => {
       expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
     });
 
-    // In Dashboard, submit a new memo
+    // In Privacy Lab, submit a new memo
+    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
     const textarea = screen.getByLabelText(/confidential memo input/i);
     fireEvent.change(textarea, {
       target: { value: 'Launch project kickoff meeting with team' },
@@ -191,28 +193,25 @@ describe('App Root Component', () => {
     const submitBtn = screen.getByRole('button', { name: /encrypt & process/i });
     fireEvent.click(submitBtn);
 
-    // Wait for task creation to complete and render on Dashboard
+    // Switch to Tasks tab and Board View
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
     await waitFor(() => {
       expect(screen.getByText('#voice-memo')).toBeInTheDocument();
     });
-
-    // Switch to Task Board view
-    const boardBtn = screen.getByRole('button', { name: /^task board$/i });
-    fireEvent.click(boardBtn);
+    fireEvent.click(screen.getByRole('button', { name: /board view/i }));
 
     // Verify task is present on the Task Board immediately without re-fetching
     expect(screen.getAllByText('Launch project kickoff meeting with team').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('#voice-memo')).toBeInTheDocument();
 
-    // Switch back to Dashboard to lock & zero key via PrivacyAuditPanel, then return to Task Board
-    const dashBtn = screen.getByRole('button', { name: /^dashboard$/i });
-    fireEvent.click(dashBtn);
+    // Switch to Privacy Lab to lock & zero key via PrivacyAuditPanel, then return to Tasks
+    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
 
     const lockBtn = screen.getByTestId('logout-zero-key-btn');
     fireEvent.click(lockBtn);
     fireEvent.click(screen.getByTestId('confirm-lock-key-btn'));
 
-    fireEvent.click(screen.getByRole('button', { name: /^task board$/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
 
     // Once locked and zeroed, cleartext payload is cleared
     expect(ClientCryptoService.hasSessionKey()).toBe(false);
@@ -287,6 +286,7 @@ describe('App Root Component', () => {
     });
 
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
 
     await waitFor(() => {
       expect(
@@ -341,6 +341,7 @@ describe('App Root Component', () => {
     });
 
     render(<App />);
+    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
 
     await waitFor(() => {
       expect(screen.getByText('Survived Tab Reload Task')).toBeInTheDocument();
@@ -519,8 +520,8 @@ describe('App Root Component', () => {
       fireEvent.click(screen.getByRole('button', { name: /^settings$/i }));
       expect(await screen.findByTestId('vault-slot-slot_rec_1')).toBeInTheDocument();
 
-      // Locking on Dashboard when vaultBundle is enrolled re-opens VaultUnlockModal
-      fireEvent.click(screen.getByRole('button', { name: /^dashboard$/i }));
+      // Locking on Privacy Lab when vaultBundle is enrolled re-opens VaultUnlockModal
+      fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
       fireEvent.click(screen.getByTestId('logout-zero-key-btn'));
       fireEvent.click(screen.getByTestId('confirm-lock-key-btn'));
       expect(await screen.findByRole('dialog')).toBeInTheDocument();

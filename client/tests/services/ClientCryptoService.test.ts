@@ -278,8 +278,61 @@ describe('ClientCryptoService', () => {
       const dec = await clientCryptoService.decrypt<{ msg: string }>(enc);
       expect(dec.msg).toBe('hello');
 
+      const raw = new TextEncoder().encode('%PDF-1.4 binary-bridge');
+      const encBytes = await clientCryptoService.encryptBytes(raw);
+      const decBytes = await clientCryptoService.decryptBytes(encBytes);
+      expect(Array.from(decBytes)).toEqual(Array.from(raw));
+
       clientCryptoService.logout();
       expect(clientCryptoService.hasSessionKey()).toBe(false);
+    });
+  });
+
+  describe('Binary E2EE (encryptBytes & decryptBytes)', () => {
+    it('packs [12-byte IV | ciphertext + 16-byte tag] and roundtrips binary payloads', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const plainBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
+      const packed = await ClientCryptoService.encryptBytes(plainBytes);
+
+      // 12B IV + plainBytes.length + 16B GCM authTag
+      expect(packed.byteLength).toBe(12 + plainBytes.byteLength + 16);
+
+      const decrypted = await ClientCryptoService.decryptBytes(packed);
+      expect(decrypted).toEqual(plainBytes);
+    });
+
+    it('throws NoActiveKeyError when encrypting or decrypting bytes without an active key', async () => {
+      expect(ClientCryptoService.hasSessionKey()).toBe(false);
+      await expect(ClientCryptoService.encryptBytes(new Uint8Array([1, 2, 3]))).rejects.toThrow(
+        NoActiveKeyError,
+      );
+      await expect(ClientCryptoService.decryptBytes(new Uint8Array(32))).rejects.toThrow(
+        NoActiveKeyError,
+      );
+    });
+
+    it('throws DecryptionError when binary payload is shorter than IV + authTag (28 bytes)', async () => {
+      ClientCryptoService.initializeSessionKey();
+      await expect(ClientCryptoService.decryptBytes(new Uint8Array(27))).rejects.toThrow(
+        DecryptionError,
+      );
+    });
+
+    it('throws DecryptionError when binary ciphertext or authTag is tampered', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const packed = await ClientCryptoService.encryptBytes(new Uint8Array([10, 20, 30, 40]));
+      const tampered = new Uint8Array(packed);
+      tampered[tampered.byteLength - 1] ^= 0xff;
+
+      await expect(ClientCryptoService.decryptBytes(tampered)).rejects.toThrow(DecryptionError);
+    });
+
+    it('supports explicit key parameter for encryptBytes and decryptBytes', async () => {
+      const customKey = ClientCryptoService.generateKey();
+      const plain = new Uint8Array([5, 6, 7, 8]);
+      const packed = await ClientCryptoService.encryptBytes(plain, customKey);
+      const dec = await ClientCryptoService.decryptBytes(packed, customKey);
+      expect(Array.from(dec)).toEqual(Array.from(plain));
     });
   });
 });

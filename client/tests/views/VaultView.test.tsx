@@ -1,0 +1,260 @@
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { EncryptedDocumentEntity } from '@oscar/shared';
+import { VaultView } from '../../src/views/VaultView';
+import { ClientCryptoService } from '../../src/services/ClientCryptoService';
+import { gatewayClient } from '../../src/services/GatewayClient';
+import { VaultStorageService } from '../../src/services/VaultStorageService';
+
+describe('VaultView', () => {
+  const createObjectURLMock = vi.fn(() => 'blob:https://oscar.local/vault-preview-1');
+  const revokeObjectURLMock = vi.fn();
+
+  beforeEach(() => {
+    window.sessionStorage.clear();
+    ClientCryptoService.logout();
+    ClientCryptoService.initializeSessionKey();
+    createObjectURLMock.mockClear();
+    revokeObjectURLMock.mockClear();
+    vi.stubGlobal('URL', {
+      ...URL,
+      createObjectURL: createObjectURLMock,
+      revokeObjectURL: revokeObjectURLMock,
+    });
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    window.sessionStorage.clear();
+    ClientCryptoService.logout();
+  });
+
+  it('encrypts PDF + metadata, uploads, filters by collection & search, previews in RAM, renames, and deletes', async () => {
+    const store: EncryptedDocumentEntity[] = [];
+    const blobStore = new Map<string, Uint8Array>();
+
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockImplementation(async () => [...store]);
+    vi.spyOn(gatewayClient, 'createVaultDocument').mockImplementation(async (input) => {
+      const entity: EncryptedDocumentEntity = {
+        id: input.id ?? 'doc_0123456789abcdef0123',
+        encryptedMetadata: input.encryptedMetadata,
+        createdAt: '2026-12-21T10:00:00.000Z',
+        updatedAt: '2026-12-21T10:00:00.000Z',
+      };
+      store.unshift(entity);
+      return entity;
+    });
+    vi.spyOn(gatewayClient, 'updateVaultDocument').mockImplementation(async (id, input) => {
+      const idx = store.findIndex((d) => d.id === id);
+      const updated: EncryptedDocumentEntity = {
+        ...store[idx],
+        encryptedMetadata: input.encryptedMetadata,
+        updatedAt: '2026-12-21T10:05:00.000Z',
+      };
+      store[idx] = updated;
+      return updated;
+    });
+    vi.spyOn(gatewayClient, 'deleteVaultDocument').mockImplementation(async (id) => {
+      const idx = store.findIndex((d) => d.id === id);
+      if (idx >= 0) store.splice(idx, 1);
+      return true;
+    });
+    vi.spyOn(VaultStorageService, 'uploadBlob').mockImplementation(async (id, bytes) => {
+      blobStore.set(id, bytes);
+      return `users/local/vault/blobs/${id}.enc`;
+    });
+    vi.spyOn(VaultStorageService, 'downloadBlob').mockImplementation(async (id) => {
+      return blobStore.get(id)!;
+    });
+    vi.spyOn(VaultStorageService, 'deleteBlob').mockImplementation(async (id) => {
+      blobStore.delete(id);
+    });
+
+    render(<VaultView hasActiveKey={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('vault-empty-state')).toBeInTheDocument();
+    });
+
+    const pdfBytes = new Uint8Array(2048);
+    pdfBytes.set(
+      new TextEncoder().encode('%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF'),
+    );
+    const pdfFile = new File([pdfBytes], 'tax-return-2025.pdf', { type: 'application/pdf' });
+    Object.defineProperty(pdfFile, 'arrayBuffer', {
+      value: async () => pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength),
+    });
+
+    fireEvent.change(screen.getByLabelText(/pdf document/i), {
+      target: { files: [pdfFile] },
+    });
+    fireEvent.change(screen.getByLabelText(/^title$/i), {
+      target: { value: 'Tax Return 2025' },
+    });
+    fireEvent.change(screen.getByLabelText(/^collection$/i), {
+      target: { value: 'Finance' },
+    });
+    fireEvent.change(screen.getByLabelText(/tags/i), {
+      target: { value: 'tax, 2025' },
+    });
+
+    fireEvent.click(screen.getByTestId('vault-upload-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+    });
+    expect(screen.getByText('#tax')).toBeInTheDocument();
+    expect(screen.getByText('#2025')).toBeInTheDocument();
+
+    // Filter by Finance collection pill
+    fireEvent.click(screen.getByRole('button', { name: 'Finance' }));
+    expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+
+    // Filter by General -> hidden
+    fireEvent.click(screen.getByRole('button', { name: 'General' }));
+    expect(screen.queryByText('Tax Return 2025')).not.toBeInTheDocument();
+
+    // Reset to All & search
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    fireEvent.change(screen.getByLabelText(/search vault documents/i), {
+      target: { value: 'Tax Return' },
+    });
+    expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+
+    // View (RAM) -> opens PdfViewerModal and revokes URL on close
+    fireEvent.click(screen.getByRole('button', { name: /view \(ram\)/i }));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toBeInTheDocument();
+    await waitFor(() => {
+      expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+    });
+
+    fireEvent.click(screen.getByTestId('close-pdf-viewer-btn'));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:https://oscar.local/vault-preview-1');
+
+    // Move / Rename
+    fireEvent.click(screen.getByRole('button', { name: /move \/ rename/i }));
+    fireEvent.change(screen.getByLabelText(/edit document title/i), {
+      target: { value: 'Tax Return 2025 (Final)' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+    await waitFor(() => {
+      expect(screen.getByText('Tax Return 2025 (Final)')).toBeInTheDocument();
+    });
+
+    // Delete
+    fireEvent.click(screen.getByRole('button', { name: /^delete$/i }));
+    await waitFor(() => {
+      expect(screen.getByTestId('vault-empty-state')).toBeInTheDocument();
+    });
+  });
+
+  it('shows locked banner when hasActiveKey is false', () => {
+    ClientCryptoService.logout();
+    render(<VaultView hasActiveKey={false} />);
+    expect(screen.getByTestId('vault-locked-banner')).toBeInTheDocument();
+    expect(screen.getByTestId('vault-upload-btn')).toBeDisabled();
+  });
+
+  it('handles non-PDF rejection, empty file rejection, upload rollback, undecryptable docs, viewer error, and Vault Lock while viewing', async () => {
+    const undecryptableDoc: EncryptedDocumentEntity = {
+      id: 'doc_undecryptable_0123456',
+      encryptedMetadata: {
+        ciphertext: 'AAAA',
+        iv: 'AAAAAAAAAAAAAAAA',
+        authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+        keyId: 'v1',
+      },
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    };
+
+    const validMeta = await ClientCryptoService.encrypt({
+      title: 'Contract PDF',
+      collection: 'Legal',
+      tags: [],
+      fileName: 'contract.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 2 * 1024 * 1024,
+      storagePath: 'users/local/vault/blobs/doc_valid_0123456789abc.enc',
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    });
+    const validDoc: EncryptedDocumentEntity = {
+      id: 'doc_valid_0123456789abc',
+      encryptedMetadata: validMeta,
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    };
+
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([validDoc, undecryptableDoc]);
+    const deleteDocSpy = vi.spyOn(gatewayClient, 'deleteVaultDocument').mockResolvedValue(true);
+    vi.spyOn(gatewayClient, 'createVaultDocument').mockResolvedValue({
+      ...validDoc,
+      id: 'doc_rollback_0123456789',
+    });
+    vi.spyOn(VaultStorageService, 'uploadBlob').mockRejectedValueOnce(new Error('Blob upload failed'));
+    vi.spyOn(VaultStorageService, 'downloadBlob').mockRejectedValueOnce(new Error('Blob missing'));
+
+    const { rerender } = render(<VaultView hasActiveKey={true} />);
+
+    await waitFor(() => {
+      expect(screen.getByText('Contract PDF')).toBeInTheDocument();
+    });
+    expect(screen.getByText(/cannot decrypt metadata with the active key/i)).toBeInTheDocument();
+
+    // Non-PDF file rejection
+    const txtFile = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [txtFile] } });
+    fireEvent.click(screen.getByTestId('vault-upload-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/only pdf documents/i);
+    });
+
+    // Empty PDF file rejection
+    const emptyPdf = new File([], 'empty.pdf', { type: 'application/pdf' });
+    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [emptyPdf] } });
+    fireEvent.click(screen.getByTestId('vault-upload-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/empty pdf/i);
+    });
+
+    // Upload failure triggers metadata rollback
+    const goodBytes = new Uint8Array(2048);
+    goodBytes.set(new TextEncoder().encode('%PDF-1.4'));
+    const goodPdf = new File([goodBytes], 'good.pdf', { type: 'application/pdf' });
+    Object.defineProperty(goodPdf, 'arrayBuffer', {
+      value: async () => goodBytes.buffer.slice(goodBytes.byteOffset, goodBytes.byteOffset + goodBytes.byteLength),
+    });
+    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [goodPdf] } });
+    fireEvent.click(screen.getByTestId('vault-upload-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/blob upload failed/i);
+    });
+    expect(deleteDocSpy).toHaveBeenCalled();
+
+    // Cancel edit mode
+    fireEvent.click(screen.getByRole('button', { name: /move \/ rename/i }));
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }));
+    expect(screen.queryByLabelText(/edit document title/i)).not.toBeInTheDocument();
+
+    // Viewer error when downloadBlob fails, then Vault Lock closes viewer
+    fireEvent.click(screen.getByRole('button', { name: /view \(ram\)/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toBeInTheDocument();
+    });
+    await waitFor(() => {
+      expect(screen.getByRole('dialog')).toHaveTextContent(/blob missing/i);
+    });
+
+    rerender(<VaultView hasActiveKey={false} />);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    });
+    expect(screen.getAllByText(/unlock vault dek to decrypt metadata/i).length).toBeGreaterThanOrEqual(1);
+  });
+});

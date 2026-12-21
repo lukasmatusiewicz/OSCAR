@@ -1,8 +1,13 @@
 import {
+  CreateDocumentRequest,
+  CreateDocumentRequestSchema,
   CreateMemoResponse,
   CreateMemoResponseSchema,
   CreateTaskInput,
   CreateTaskInputSchema,
+  DocumentListResponseSchema,
+  DocumentResponseSchema,
+  EncryptedDocumentEntity,
   HEADER_ENCRYPTION_KEY,
   HealthResponse,
   HealthResponseSchema,
@@ -10,6 +15,8 @@ import {
   MemoInputSchema,
   TaskEntity,
   TaskEntitySchema,
+  UpdateDocumentRequest,
+  UpdateDocumentRequestSchema,
   UpdateTaskInput,
   UpdateTaskInputSchema,
   VaultKeyBundle,
@@ -481,6 +488,257 @@ export class GatewayClient {
       throw new GatewayError('Gateway returned empty vault key bundle after save', 500);
     }
     return parsed.bundle;
+  }
+
+  /**
+   * Lists encrypted document metadata records for the authenticated user.
+   */
+  public async listVaultDocuments(signal?: AbortSignal): Promise<EncryptedDocumentEntity[]> {
+    const url = this.formatUrl('/api/vault/documents');
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound GET ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: await this.buildHeaders(),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while listing vault documents',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming GET ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const data = await response.json();
+    return DocumentListResponseSchema.parse(data).documents;
+  }
+
+  /**
+   * Creates an encrypted document metadata record on the gateway.
+   */
+  public async createVaultDocument(
+    input: CreateDocumentRequest,
+    signal?: AbortSignal,
+  ): Promise<EncryptedDocumentEntity> {
+    const payload = CreateDocumentRequestSchema.parse(input);
+    const url = this.formatUrl('/api/vault/documents');
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound POST ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'POST',
+        headers: await this.buildHeaders(),
+        body: JSON.stringify(payload),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while creating vault document',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming POST ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const data = await response.json();
+    return DocumentResponseSchema.parse(data).document;
+  }
+
+  /**
+   * Updates an encrypted document metadata record on the gateway.
+   */
+  public async updateVaultDocument(
+    id: string,
+    input: UpdateDocumentRequest,
+    signal?: AbortSignal,
+  ): Promise<EncryptedDocumentEntity> {
+    const payload = UpdateDocumentRequestSchema.parse(input);
+    const url = this.formatUrl(`/api/vault/documents/${encodeURIComponent(id)}`);
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound PATCH ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'PATCH',
+        headers: await this.buildHeaders(),
+        body: JSON.stringify(payload),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while updating vault document',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming PATCH ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const data = await response.json();
+    return DocumentResponseSchema.parse(data).document;
+  }
+
+  /**
+   * Deletes an encrypted document metadata record (and any local fallback blob) on the gateway.
+   */
+  public async deleteVaultDocument(id: string, signal?: AbortSignal): Promise<boolean> {
+    const url = this.formatUrl(`/api/vault/documents/${encodeURIComponent(id)}`);
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound DELETE ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'DELETE',
+        headers: await this.buildHeaders(),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while deleting vault document',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming DELETE ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    return true;
+  }
+
+  /**
+   * Uploads encrypted document binary bytes to the local/dev gateway blob fallback endpoint.
+   */
+  public async uploadVaultDocumentBlob(
+    id: string,
+    bytes: Uint8Array,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const url = this.formatUrl(`/api/vault/documents/${encodeURIComponent(id)}/blob`);
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound PUT ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'PUT',
+        headers: await this.buildHeaders({ 'Content-Type': 'application/octet-stream' }),
+        body: bytes as unknown as BodyInit,
+        signal: this.createTimeoutSignal(signal, 60_000),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while uploading vault document blob',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming PUT ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+  }
+
+  /**
+   * Downloads encrypted document binary bytes from the local/dev gateway blob fallback endpoint.
+   */
+  public async downloadVaultDocumentBlob(id: string, signal?: AbortSignal): Promise<Uint8Array> {
+    const url = this.formatUrl(`/api/vault/documents/${encodeURIComponent(id)}/blob`);
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound GET ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'GET',
+        headers: await this.buildHeaders(),
+        signal: this.createTimeoutSignal(signal, 60_000),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error
+          ? err.message
+          : 'Network failure while downloading vault document blob',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming GET ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    const buffer = await response.arrayBuffer();
+    return new Uint8Array(buffer);
+  }
+
+  /**
+   * Deletes encrypted document binary bytes from the local/dev gateway blob fallback endpoint.
+   */
+  public async deleteVaultDocumentBlob(id: string, signal?: AbortSignal): Promise<boolean> {
+    const url = this.formatUrl(`/api/vault/documents/${encodeURIComponent(id)}/blob`);
+    const start = Date.now();
+    logger.info('GatewayClient', `Outbound DELETE ${url}`);
+
+    let response: Response;
+    try {
+      response = await this.fetchImpl(url, {
+        method: 'DELETE',
+        headers: await this.buildHeaders(),
+        signal: this.createTimeoutSignal(signal),
+      });
+    } catch (err: unknown) {
+      throw new GatewayError(
+        err instanceof Error ? err.message : 'Network failure while deleting vault document blob',
+        0,
+      );
+    }
+
+    const duration = Date.now() - start;
+    logger.info('GatewayClient', `Incoming DELETE ${url} -> ${response.status} (${duration}ms)`);
+
+    if (!response.ok) {
+      const { message, issues } = await this.parseErrorResponse(response);
+      throw new GatewayError(message, response.status, issues);
+    }
+
+    return true;
   }
 }
 
