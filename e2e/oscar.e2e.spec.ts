@@ -1,159 +1,157 @@
-import { test, expect, type APIRequestContext, type Locator, type Page } from '@playwright/test';
+import { test, expect, type APIRequestContext, type Page } from '@playwright/test';
 
 const SERVER_PORT = 3000;
 const APP_ROOT_PATH = '/';
-const MEMOS_API_PATH = '/api/memos';
 const TASKS_API_PATH = '/api/tasks';
-const TASKS_PATCH_PATH = '/api/tasks/';
+const VAULT_DOCS_API_PATH = '/api/vault/documents';
+const MEMOS_API_PATH = '/api/memos';
 const SERVER_TASKS_URL = `http://localhost:${SERVER_PORT}${TASKS_API_PATH}`;
+const SERVER_VAULT_DOCS_URL = `http://localhost:${SERVER_PORT}${VAULT_DOCS_API_PATH}`;
 
 const SESSION_STORAGE_KEY = 'oscar_session_key';
 const ACTIVE_KEY_STATUS_TEXT = 'WebCrypto AES-256-GCM Active';
 const ENCRYPTED_PLACEHOLDER_TEXT = '🔒 Encrypted Task Content';
-const DETERMINISTIC_PROVENANCE_TITLE = 'Inference Provenance: DETERMINISTIC_FALLBACK';
 const SIMULATED_OFFLINE_WARNING_TEXT = 'Simulated Offline mode active';
 
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
-const ZERO_REQUESTS = 0;
-const REQUEST_COUNT_INCREMENT = 1;
-
-const HTTP_METHOD_GET = 'GET';
-const HTTP_METHOD_POST = 'POST';
-const HTTP_METHOD_PATCH = 'PATCH';
-
-const SECURITY_STATUS_TEST_ID = 'security-status-box';
-const MEMO_PREVIEW_LIST_TEST_ID = 'memo-token-preview-list';
-const MEMO_OFFLINE_WARNING_TEST_ID = 'memo-offline-warning';
-const UNDECRYPTABLE_TASKS_BANNER_TEST_ID = 'undecryptable-tasks-banner';
-const FETCH_ERROR_BANNER_TEST_ID = 'fetch-error-banner';
-const SIMULATE_OFFLINE_TOGGLE_TEST_ID = 'simulate-offline-toggle';
-
-const TASK_CARD_SELECTOR = 'article[data-testid^="task-card-"]';
-const TASK_STATUS_BADGE_SELECTOR = '[data-testid^="task-status-badge-"]';
-const TASK_PROVENANCE_SELECTOR = '[data-testid^="task-provenance-"]';
-
-const ARIA_ROLE_BUTTON = 'button';
-const ARIA_ROLE_NOTE = 'note';
-const ARIA_CHECKED_ATTR = 'aria-checked';
-const ARIA_CHECKED_TRUE = 'true';
-const PROVENANCE_TITLE_ATTR = 'title';
-
-const MEMO_INPUT_LABEL = 'Confidential Memo Input';
-const ENCRYPT_PROCESS_BUTTON = 'Encrypt & Process';
-const CONFIRM_TASK_BUTTON = 'Confirm Task';
-
-const STATUS_DRAFT = 'DRAFT';
-const STATUS_PENDING = 'PENDING';
 
 const MEMO_CONFIDENTIAL_INTAKE =
   'Call Alice Newman at alice.newman@example.com or +49 30 12345678 regarding the 1500 EUR invoice tomorrow.';
-const ALICE_NAME = 'Alice Newman';
-const ALICE_AMOUNT = '1500 EUR';
 const TOKEN_PREVIEW_LABELS = ['Person', 'Email', 'Phone', 'Amount'] as const;
 
-const MEMO_RELOAD_PERSISTENCE =
-  'Review agreement with Bob Miller at bob.miller@example.com for 2400 USD.';
-const BOB_NAME = 'Bob Miller';
-
-const MEMO_OFFLINE_FALLBACK = 'Send budget of 950 EUR to Clara Novak at clara.novak@example.com.';
-const CLARA_NAME = 'Clara Novak';
-const CLARA_AMOUNT = '950 EUR';
-
-interface TaskRecordSummary {
+interface RecordSummary {
   id: string;
 }
 
-async function clearServerTasks(request: APIRequestContext): Promise<void> {
-  const listResponse = await request.get(SERVER_TASKS_URL);
-  expect(listResponse.status()).toBe(HTTP_OK);
-  const tasks = (await listResponse.json()) as TaskRecordSummary[];
+interface DocumentListSummary {
+  documents: RecordSummary[];
+}
+
+async function clearServerState(request: APIRequestContext): Promise<void> {
+  const tasksResponse = await request.get(SERVER_TASKS_URL);
+  expect(tasksResponse.status()).toBe(HTTP_OK);
+  const tasks = (await tasksResponse.json()) as RecordSummary[];
   for (const task of tasks) {
     const deleteResponse = await request.delete(`${SERVER_TASKS_URL}/${task.id}`);
     expect(deleteResponse.status()).toBe(HTTP_OK);
   }
-}
 
-async function openDashboardWithActiveKey(page: Page): Promise<void> {
-  await page.goto(APP_ROOT_PATH);
-  await expect(page.getByTestId(SECURITY_STATUS_TEST_ID)).toContainText(ACTIVE_KEY_STATUS_TEXT);
-}
-
-async function submitMemoAndWaitCreated(page: Page): Promise<void> {
-  const createMemoResponsePromise = page.waitForResponse(
-    (res) => res.url().includes(MEMOS_API_PATH) && res.request().method() === HTTP_METHOD_POST,
-  );
-  await page.getByRole(ARIA_ROLE_BUTTON, { name: ENCRYPT_PROCESS_BUTTON }).click();
-  const createMemoResponse = await createMemoResponsePromise;
-  expect(createMemoResponse.status()).toBe(HTTP_CREATED);
-}
-
-async function expectDecryptedTaskCard(
-  page: Page,
-  expectedTexts: readonly string[],
-): Promise<Locator> {
-  const taskCard = page.locator(TASK_CARD_SELECTOR).first();
-  await expect(taskCard).toBeVisible();
-  await expect(taskCard).not.toContainText(ENCRYPTED_PLACEHOLDER_TEXT);
-  for (const expectedText of expectedTexts) {
-    await expect(taskCard).toContainText(expectedText);
+  const docsResponse = await request.get(SERVER_VAULT_DOCS_URL);
+  expect(docsResponse.status()).toBe(HTTP_OK);
+  const docsBody = (await docsResponse.json()) as DocumentListSummary;
+  for (const doc of docsBody.documents) {
+    const deleteResponse = await request.delete(`${SERVER_VAULT_DOCS_URL}/${doc.id}`);
+    expect(deleteResponse.status()).toBe(HTTP_OK);
   }
-  return taskCard;
 }
 
-async function expectDraftDeterministicTaskCard(
-  page: Page,
-  expectedTexts: readonly string[],
-): Promise<Locator> {
-  const taskCard = await expectDecryptedTaskCard(page, expectedTexts);
-  await expect(taskCard.locator(TASK_STATUS_BADGE_SELECTOR)).toHaveText(STATUS_DRAFT);
-  await expect(taskCard.locator(TASK_PROVENANCE_SELECTOR)).toHaveAttribute(
-    PROVENANCE_TITLE_ATTR,
-    DETERMINISTIC_PROVENANCE_TITLE,
+async function openAppWithActiveSessionKey(page: Page): Promise<void> {
+  await page.goto(APP_ROOT_PATH);
+  await expect(page.getByTestId('vault-view')).toBeVisible();
+  const sessionKey = await page.evaluate(
+    (storageKey) => window.sessionStorage.getItem(storageKey),
+    SESSION_STORAGE_KEY,
   );
-  return taskCard;
+  expect(sessionKey).toBeTruthy();
 }
 
-test.describe('OSCAR Browser E2E Suite', () => {
+test.describe('OSCAR v1.5c Browser E2E Suite', () => {
   test.beforeEach(async ({ request }) => {
-    await clearServerTasks(request);
+    await clearServerState(request);
   });
 
   test.afterEach(async ({ request }) => {
-    await clearServerTasks(request);
+    await clearServerState(request);
   });
 
-  test('Local PII Shield Preview & Real Confidential Intake', async ({ page }) => {
-    await openDashboardWithActiveKey(page);
+  test('Vault: encrypted PDF upload, collection filter, and Browser-RAM PDF preview with Blob URL revocation', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      const created: string[] = [];
+      const revoked: string[] = [];
+      const origCreate = URL.createObjectURL.bind(URL);
+      const origRevoke = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (obj: Blob | MediaSource) => {
+        const url = origCreate(obj);
+        created.push(url);
+        return url;
+      };
+      URL.revokeObjectURL = (url: string) => {
+        revoked.push(url);
+        origRevoke(url);
+      };
+      (window as unknown as { __oscarBlobTracker: { created: string[]; revoked: string[] } }).__oscarBlobTracker = {
+        created,
+        revoked,
+      };
+    });
 
-    await page.getByLabel(MEMO_INPUT_LABEL).fill(MEMO_CONFIDENTIAL_INTAKE);
+    await openAppWithActiveSessionKey(page);
 
-    const previewList = page.getByTestId(MEMO_PREVIEW_LIST_TEST_ID);
-    await expect(previewList).toBeVisible();
-    for (const label of TOKEN_PREVIEW_LABELS) {
-      await expect(
-        previewList.getByRole(ARIA_ROLE_NOTE, { name: new RegExp(`\\(${label}\\)$`) }),
-      ).toBeVisible();
-    }
-
-    await submitMemoAndWaitCreated(page);
-
-    await expect(page.getByTestId(MEMO_OFFLINE_WARNING_TEST_ID)).toBeHidden();
-
-    const taskCard = await expectDraftDeterministicTaskCard(page, [ALICE_NAME, ALICE_AMOUNT]);
-
-    const patchTaskResponsePromise = page.waitForResponse(
-      (res) => res.url().includes(TASKS_PATCH_PATH) && res.request().method() === HTTP_METHOD_PATCH,
+    const pdfBytes = Buffer.from(
+      '%PDF-1.4\n1 0 obj\n<<>>\nendobj\ntrailer\n<<>>\n%%EOF',
+      'utf-8',
     );
-    await taskCard.getByRole(ARIA_ROLE_BUTTON, { name: CONFIRM_TASK_BUTTON }).click();
-    const patchTaskResponse = await patchTaskResponsePromise;
-    expect(patchTaskResponse.status()).toBe(HTTP_OK);
+    await page.getByLabel(/pdf document/i).setInputFiles({
+      name: 'q4-audit-2026.pdf',
+      mimeType: 'application/pdf',
+      buffer: pdfBytes,
+    });
+    await page.getByLabel(/^title$/i).fill('Q4 Audit Report');
+    await page.getByLabel(/^collection$/i).fill('Finance');
+    await page.getByLabel(/tags/i).fill('audit, q4');
 
-    await expect(taskCard.locator(TASK_STATUS_BADGE_SELECTOR)).toHaveText(STATUS_PENDING);
+    const createDocPromise = page.waitForResponse(
+      (res) => res.url().endsWith(VAULT_DOCS_API_PATH) && res.request().method() === 'POST',
+    );
+    const uploadBlobPromise = page.waitForResponse(
+      (res) => res.url().includes('/blob') && res.request().method() === 'PUT',
+    );
+
+    await page.getByTestId('vault-upload-btn').click();
+
+    expect((await createDocPromise).status()).toBe(HTTP_CREATED);
+    expect((await uploadBlobPromise).status()).toBe(HTTP_OK);
+
+    await expect(page.getByText('Q4 Audit Report')).toBeVisible();
+    await expect(page.getByText('#audit')).toBeVisible();
+
+    // Collection filter: General hides Finance doc, Finance/All shows it
+    await page.getByRole('button', { name: 'General', exact: true }).click();
+    await expect(page.getByText('Q4 Audit Report')).toBeHidden();
+    await page.getByRole('button', { name: 'Finance', exact: true }).click();
+    await expect(page.getByText('Q4 Audit Report')).toBeVisible();
+
+    // Browser-RAM PDF preview: creates Blob URL and revokes it on close
+    await page.getByRole('button', { name: /view \(ram\)/i }).click();
+    const dialog = page.getByRole('dialog');
+    await expect(dialog).toBeVisible();
+    await expect(page.getByTestId('pdf-viewer-iframe')).toHaveAttribute('src', /^blob:/);
+
+    const createdUrls = await page.evaluate(
+      () =>
+        (window as unknown as { __oscarBlobTracker: { created: string[]; revoked: string[] } })
+          .__oscarBlobTracker.created,
+    );
+    expect(createdUrls.length).toBeGreaterThanOrEqual(1);
+
+    await page.getByTestId('close-pdf-viewer-btn').click();
+    await expect(dialog).toBeHidden();
+
+    const tracker = await page.evaluate(
+      () =>
+        (window as unknown as { __oscarBlobTracker: { created: string[]; revoked: string[] } })
+          .__oscarBlobTracker,
+    );
+    expect(tracker.revoked).toContain(tracker.created[0]);
   });
 
-  test('Tab-Scoped Session Key Persistence Across F5 Reload', async ({ page }) => {
-    await openDashboardWithActiveKey(page);
+  test('Tasks: manual zero-AI E2EE task creation & F5 session-key reload persistence', async ({
+    page,
+  }) => {
+    await openAppWithActiveSessionKey(page);
 
     const initialSessionKey = await page.evaluate(
       (storageKey) => window.sessionStorage.getItem(storageKey),
@@ -161,17 +159,32 @@ test.describe('OSCAR Browser E2E Suite', () => {
     );
     expect(initialSessionKey).toBeTruthy();
 
-    await page.getByLabel(MEMO_INPUT_LABEL).fill(MEMO_RELOAD_PERSISTENCE);
-    await submitMemoAndWaitCreated(page);
+    await page.getByRole('button', { name: /^tasks$/i }).click();
+    await expect(page.getByTestId('tasks-view')).toBeVisible();
 
-    await expectDecryptedTaskCard(page, [BOB_NAME]);
+    const form = page.getByRole('form', { name: /create encrypted task/i });
+    await form.getByLabel(/task title/i).fill('Verify Hardware Key Backup');
+    await form.getByLabel(/priority/i).selectOption('HIGH');
+    await form.getByLabel(/category/i).selectOption('WORK');
+    await form.getByLabel(/summary/i).fill('Confirm secondary YubiKey slot in Settings.');
 
+    const createTaskPromise = page.waitForResponse(
+      (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === 'POST',
+    );
+    await page.getByTestId('create-manual-task-btn').click();
+    expect((await createTaskPromise).status()).toBe(HTTP_CREATED);
+
+    const taskCard = page.locator('article[data-testid^="task-card-"]').first();
+    await expect(taskCard).toBeVisible();
+    await expect(taskCard).not.toContainText(ENCRYPTED_PLACEHOLDER_TEXT);
+    await expect(taskCard).toContainText('Verify Hardware Key Backup');
+
+    // F5 reload persistence
     const fetchTasksPromise = page.waitForResponse(
-      (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === HTTP_METHOD_GET,
+      (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === 'GET',
     );
     await page.reload();
-    const fetchTasksResponse = await fetchTasksPromise;
-    expect(fetchTasksResponse.status()).toBe(HTTP_OK);
+    expect((await fetchTasksPromise).status()).toBe(HTTP_OK);
 
     const reloadedSessionKey = await page.evaluate(
       (storageKey) => window.sessionStorage.getItem(storageKey),
@@ -179,35 +192,49 @@ test.describe('OSCAR Browser E2E Suite', () => {
     );
     expect(reloadedSessionKey).toBe(initialSessionKey);
 
-    await expect(page.getByTestId(SECURITY_STATUS_TEST_ID)).toContainText(ACTIVE_KEY_STATUS_TEXT);
-
-    await expectDecryptedTaskCard(page, [BOB_NAME]);
-    await expect(page.getByTestId(UNDECRYPTABLE_TASKS_BANNER_TEST_ID)).toBeHidden();
-    await expect(page.getByTestId(FETCH_ERROR_BANNER_TEST_ID)).toBeHidden();
+    await page.getByRole('button', { name: /^tasks$/i }).click();
+    const persistedCard = page.locator('article[data-testid^="task-card-"]').first();
+    await expect(persistedCard).toBeVisible();
+    await expect(persistedCard).toContainText('Verify Hardware Key Backup');
+    await expect(page.getByTestId('undecryptable-tasks-banner')).toBeHidden();
+    await expect(page.getByTestId('fetch-error-banner')).toBeHidden();
   });
 
-  test('Simulate Offline Toggle & Local Fallback Flow', async ({ page }) => {
-    await openDashboardWithActiveKey(page);
+  test('Privacy Lab: local PII masking inspection & offline fallback without cleartext leakage', async ({
+    page,
+  }) => {
+    await openAppWithActiveSessionKey(page);
 
-    let postMemoRequestCount = ZERO_REQUESTS;
+    await page.getByRole('button', { name: /^privacy lab$/i }).click();
+    await expect(page.getByTestId('privacy-lab-view')).toBeVisible();
+    await expect(page.getByTestId('security-status-box')).toContainText(ACTIVE_KEY_STATUS_TEXT);
+
+    await page.getByLabel(/confidential memo input/i).fill(MEMO_CONFIDENTIAL_INTAKE);
+
+    const previewList = page.getByTestId('memo-token-preview-list');
+    await expect(previewList).toBeVisible();
+    for (const label of TOKEN_PREVIEW_LABELS) {
+      await expect(
+        previewList.getByRole('note', { name: new RegExp(`\\(${label}\\)$`) }),
+      ).toBeVisible();
+    }
+    await expect(previewList).not.toContainText('Alice Newman');
+    await expect(previewList).not.toContainText('alice.newman@example.com');
+
+    // Verify Simulate Offline toggle routes locally with 0 POST /api/memos requests
+    let postMemoRequests = 0;
     page.on('request', (req) => {
-      if (req.method() === HTTP_METHOD_POST && req.url().includes(MEMOS_API_PATH)) {
-        postMemoRequestCount += REQUEST_COUNT_INCREMENT;
+      if (req.method() === 'POST' && req.url().includes(MEMOS_API_PATH)) {
+        postMemoRequests += 1;
       }
     });
 
-    const offlineToggle = page.getByTestId(SIMULATE_OFFLINE_TOGGLE_TEST_ID);
-    await offlineToggle.click();
-    await expect(offlineToggle).toHaveAttribute(ARIA_CHECKED_ATTR, ARIA_CHECKED_TRUE);
+    await page.getByTestId('simulate-offline-toggle').click();
+    await page.getByRole('button', { name: /encrypt & process/i }).click();
 
-    await page.getByLabel(MEMO_INPUT_LABEL).fill(MEMO_OFFLINE_FALLBACK);
-    await page.getByRole(ARIA_ROLE_BUTTON, { name: ENCRYPT_PROCESS_BUTTON }).click();
-
-    const offlineWarning = page.getByTestId(MEMO_OFFLINE_WARNING_TEST_ID);
+    const offlineWarning = page.getByTestId('memo-offline-warning');
     await expect(offlineWarning).toBeVisible();
     await expect(offlineWarning).toContainText(SIMULATED_OFFLINE_WARNING_TEXT);
-
-    await expectDraftDeterministicTaskCard(page, [CLARA_NAME, CLARA_AMOUNT]);
-    expect(postMemoRequestCount).toBe(ZERO_REQUESTS);
+    expect(postMemoRequests).toBe(0);
   });
 });
