@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-21`
-- **Branch / Baseline:** `feat/v1.5c-document-vault` (branched from `ff62d93`)
+- **Branch / Baseline:** `feat/v1.5d-ocr-photo-intake` (branched from `df6cbbc`)
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=22.0.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -142,15 +142,16 @@ OSCAR/
     │   ├── components/
     │   │   ├── atoms/                            # Pure UI primitives (Badge, Button, Input, InstallPrompt, PrivacyShieldBadge)
     │   │   ├── molecules/                        # Composed UI units (CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge)
-    │   │   └── organisms/                        # Feature panels (AuthGate, MemoEditor, PdfViewerModal, PrivacyAuditPanel, TaskCard, TaskList, VaultUnlockModal)
+    │   │   └── organisms/                        # Feature panels (AuthGate, MemoEditor, OcrIntakeModal, PdfViewerModal, PrivacyAuditPanel, TaskCard, TaskList, VaultUnlockModal)
     │   ├── hooks/                                # Stateful client domain logic (useMemos, usePrivacyShield, useTasks, useVaultDocuments)
     │   ├── services/                             # Client crypto, auth, key-wrapping & HTTP transport
     │   │   ├── ClientCryptoService.ts            # WebCrypto 256-bit AES-GCM service (active DEK / tab-scoped window.sessionStorage fallback)
     │   │   ├── DeviceTrustStorage.ts             # Optional "Trust This Device" non-extractable CryptoKey in IndexedDB with configurable TTL
     │   │   ├── firebaseAuth.ts                   # Firebase Auth Google Sign-In (GoogleAuthProvider + signInWithPopup) & ID token provider
     │   │   ├── GatewayClient.ts                  # Typed fetch client attaching Bearer ID token & X-Oscar-Encryption-Key
+    │   │   ├── OcrService.ts                     # Local browser-side tesseract.js Web Worker OCR service (pol+deu+eng default, finally worker.terminate())
     │   │   ├── VaultKeyService.ts                # Cross-device DEK generation & WebAuthn PRF / PBKDF2-SHA256 key wrapping
-    │   │   └── VaultStorageService.ts            # Whole-PDF AES-256-GCM binary encryption & Firebase Cloud Storage / gateway blob transfer
+    │   │   └── VaultStorageService.ts            # Whole-PDF & text/plain AES-256-GCM binary encryption & Firebase Cloud Storage / gateway blob transfer
     │   ├── utils/                                # Client utilities
     │   │   ├── calendarExport.ts                 # RFC 5545-style .ics task calendar export
     │   │   ├── clientPiiMasker.ts                # Deterministic offline client PII preview/masker
@@ -166,11 +167,11 @@ OSCAR/
         ├── vitest-jest-dom.d.ts                  # Vitest v5 Matchers<R, T> type augmentation for jest-dom matchers
         ├── App.test.tsx                          # Root shell and navigation tests
         ├── main.test.ts                          # Entry bootstrap and unhandledrejection tests
-        ├── components/                           # Unit tests for atoms/, molecules/, and organisms/
+        ├── components/                           # Unit tests for atoms/, molecules/, and organisms/ (incl. organisms/OcrIntakeModal.test.tsx)
         ├── features/                             # Offline banner, key-loss recovery, and PWA manifest tests
         ├── hooks/                                # hooks.test.tsx covering useMemos, useTasks, usePrivacyShield
         ├── security/                             # zeroPiiLeakage.test.tsx DOM & network leakage verification
-        ├── services/                             # ClientCryptoService and GatewayClient tests
+        ├── services/                             # ClientCryptoService, GatewayClient, and OcrService.test.ts tests
         ├── utils/                                # calendarExport, clientPiiMasker, linguisticNormalizer, logger, temporalResolver tests
         └── views/                                # Dashboard and TaskBoard view tests
 ```
@@ -186,7 +187,7 @@ OSCAR/
 | Modify `GeminiOrchestrator` or `DeterministicFallbackExtractor` | `shared/src/DeterministicFallbackExtractor.ts`, `server/src/agent/GeminiOrchestrator.ts`, `server/src/agent/DeterministicFallbackExtractor.ts`, `server/src/gateway/RateLimiter.ts`, `client/src/hooks/useMemos.ts` |
 | Modify `AES-256-GCM` encryption, key wrapping, or `Firestore*Store` / security rules | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts`, `server/src/store/IVaultKeyRepository.ts`, `server/src/store/FirestoreVaultKeyStore.ts`, `server/src/store/VaultKeyStore.ts`, `server/src/store/IVaultDocumentRepository.ts`, `server/src/store/FirestoreVaultDocumentStore.ts`, `server/src/store/VaultDocumentStore.ts`, `firestore.rules`, `storage.rules`, `tests/firestore/firestore.rules.spec.ts`, `tests/firestore/storage.rules.spec.ts` |
 | Modify shared Zod/TypeScript contracts or shared engines (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/PiiDetector.ts`, `shared/src/DeterministicFallbackExtractor.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/` |
-| Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Auth/Vault/Gateway services | `client/src/components/atoms/`, `client/src/components/molecules/`, `client/src/components/organisms/` (incl. `AuthGate.tsx`, `PdfViewerModal.tsx`, `VaultUnlockModal.tsx`), `client/src/views/VaultView.tsx`, `client/src/views/TasksView.tsx`, `client/src/views/PrivacyLabView.tsx`, `client/src/views/SettingsView.tsx`, `client/src/hooks/` (incl. `useVaultDocuments.ts`), `client/src/services/ClientCryptoService.ts`, `client/src/services/VaultKeyService.ts`, `client/src/services/VaultStorageService.ts`, `client/src/services/DeviceTrustStorage.ts`, `client/src/services/firebaseAuth.ts`, `client/src/services/GatewayClient.ts` |
+| Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Auth/Vault/Gateway services | `client/src/components/atoms/`, `client/src/components/molecules/`, `client/src/components/organisms/` (incl. `AuthGate.tsx`, `OcrIntakeModal.tsx`, `PdfViewerModal.tsx`, `VaultUnlockModal.tsx`), `client/src/views/VaultView.tsx`, `client/src/views/TasksView.tsx`, `client/src/views/PrivacyLabView.tsx`, `client/src/views/SettingsView.tsx`, `client/src/hooks/` (incl. `useVaultDocuments.ts`), `client/src/services/ClientCryptoService.ts`, `client/src/services/OcrService.ts`, `client/src/services/VaultKeyService.ts`, `client/src/services/VaultStorageService.ts`, `client/src/services/DeviceTrustStorage.ts`, `client/src/services/firebaseAuth.ts`, `client/src/services/GatewayClient.ts` |
 | Run or add unit, E2E, or isolated holdout tests | `package.json`, `playwright.config.ts`, `e2e/oscar.e2e.spec.ts`, `server/vitest.config.ts`, `server/tests/`, `server/tests/middleware/rateLimit.spec.ts`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
 | Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `.github/workflows/codeql.yml`, `package.json`, `playwright.config.ts`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
 | Update specifications or OpenAPI contract | `docs/spec/architecture.md`, `docs/spec/contracts.md`, `docs/spec/privacy-guard-spec.md`, `docs/spec/openapi.yaml`, `docs/spec/multi-agent-system.md`, `docs/spec/release-audit-checklist.md`, `docs/spec/codebase-map.md` |
