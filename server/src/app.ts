@@ -4,6 +4,7 @@ import { createHealthRouter } from './routes/health.js';
 import { createMemoRouter } from './routes/memos.js';
 import { createTaskRouter } from './routes/tasks.js';
 import { createVaultKeysRouter } from './routes/vaultKeys.js';
+import { createVaultDocumentsRouter } from './routes/vaultDocuments.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import { createFirebaseAuthMiddleware, type VerifyIdTokenFn } from './middleware/firebaseAuth.js';
@@ -15,6 +16,9 @@ import { FirestoreTaskStore } from './store/FirestoreTaskStore.js';
 import { vaultKeyStore as defaultVaultKeyStore } from './store/VaultKeyStore.js';
 import type { IVaultKeyRepository } from './store/IVaultKeyRepository.js';
 import { FirestoreVaultKeyStore } from './store/FirestoreVaultKeyStore.js';
+import { vaultDocumentStore as defaultVaultDocumentStore } from './store/VaultDocumentStore.js';
+import type { IVaultDocumentRepository } from './store/IVaultDocumentRepository.js';
+import { FirestoreVaultDocumentStore } from './store/FirestoreVaultDocumentStore.js';
 import { logger } from './utils/logger.js';
 
 export const DEFAULT_CORS_ORIGIN = 'http://localhost:5173';
@@ -25,6 +29,7 @@ export interface AppOptions {
   orchestrator?: GeminiOrchestrator;
   taskStore?: ITaskRepository;
   vaultKeyStore?: IVaultKeyRepository;
+  vaultDocumentStore?: IVaultDocumentRepository;
   specPath?: string;
   authMiddleware?: RequestHandler;
   verifyIdToken?: VerifyIdTokenFn;
@@ -79,6 +84,13 @@ export function createApp(options: AppOptions = {}): Express {
       : defaultVaultKeyStore);
   app.locals.vaultKeyStore = vaultKeyStore;
 
+  const vaultDocumentStore =
+    options.vaultDocumentStore ??
+    (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim().length > 0
+      ? new FirestoreVaultDocumentStore()
+      : defaultVaultDocumentStore);
+  app.locals.vaultDocumentStore = vaultDocumentStore;
+
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
 
   const authMiddleware =
@@ -98,6 +110,7 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
   app.use('/api', createVaultKeysRouter({ vaultKeyStore }));
+  app.use('/api', createVaultDocumentsRouter({ vaultDocumentStore }));
 
   // Centralized structured error handling middleware (must be registered after routes)
   app.use(errorHandler);

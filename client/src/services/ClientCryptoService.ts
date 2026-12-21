@@ -386,6 +386,89 @@ export class ClientCryptoService {
     }
   }
 
+  /**
+   * Encrypts raw binary bytes using AES-256-GCM and packs [12-byte IV | ciphertext + 16-byte authTag].
+   * Uses KEY_STORE if key is not passed.
+   */
+  public static async encryptBytes(
+    plainBytes: Uint8Array,
+    key?: Uint8Array | string,
+  ): Promise<Uint8Array> {
+    const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
+    if (!rawKey || (!key && !this.hasSessionKey())) {
+      throw new NoActiveKeyError();
+    }
+
+    const cryptoKey = await this.importCryptoKey(rawKey, ['encrypt']);
+    const cryptoObj =
+      globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : undefined)!;
+
+    const iv = cryptoObj.getRandomValues(new Uint8Array(this.IV_LENGTH_BYTES));
+    const encryptedBuffer = await cryptoObj.subtle.encrypt(
+      {
+        name: this.ALGORITHM,
+        iv: iv as unknown as BufferSource,
+        tagLength: this.TAG_LENGTH_BITS,
+      },
+      cryptoKey,
+      plainBytes as unknown as BufferSource,
+    );
+
+    const cipherAndTag = new Uint8Array(encryptedBuffer);
+    const packed = new Uint8Array(this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
+    packed.set(iv, 0);
+    packed.set(cipherAndTag, this.IV_LENGTH_BYTES);
+    return packed;
+  }
+
+  /**
+   * Decrypts a packed binary AES-256-GCM payload formatted as [12-byte IV | ciphertext + 16-byte authTag].
+   * Uses KEY_STORE if key is not passed.
+   */
+  public static async decryptBytes(
+    encryptedBytes: Uint8Array,
+    key?: Uint8Array | string,
+  ): Promise<Uint8Array> {
+    const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
+    if (!rawKey || (!key && !this.hasSessionKey())) {
+      throw new NoActiveKeyError();
+    }
+
+    const tagLengthBytes = this.TAG_LENGTH_BITS / 8;
+    const minLength = this.IV_LENGTH_BYTES + tagLengthBytes;
+    if (encryptedBytes.byteLength < minLength) {
+      throw new DecryptionError(
+        `Invalid encrypted binary payload length: expected at least ${minLength} bytes`,
+      );
+    }
+
+    const cryptoKey = await this.importCryptoKey(rawKey, ['decrypt']);
+    const cryptoObj =
+      globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : undefined)!;
+
+    const iv = encryptedBytes.subarray(0, this.IV_LENGTH_BYTES);
+    const cipherAndTag = encryptedBytes.subarray(this.IV_LENGTH_BYTES);
+
+    try {
+      const decryptedBuffer = await cryptoObj.subtle.decrypt(
+        {
+          name: this.ALGORITHM,
+          iv: iv as unknown as BufferSource,
+          tagLength: this.TAG_LENGTH_BITS,
+        },
+        cryptoKey,
+        cipherAndTag as unknown as BufferSource,
+      );
+      return new Uint8Array(decryptedBuffer);
+    } catch (err: unknown) {
+      throw new DecryptionError(
+        err instanceof Error
+          ? err.message
+          : 'Binary decryption authentication tag verification failed',
+      );
+    }
+  }
+
   // Instance bridge methods for ergonomic dependency injection
   public initializeSessionKey(existingKey?: Uint8Array | string): Uint8Array {
     return ClientCryptoService.initializeSessionKey(existingKey);
@@ -420,6 +503,20 @@ export class ClientCryptoService {
     key?: Uint8Array | string,
   ): Promise<T> {
     return ClientCryptoService.decrypt<T>(payload, key);
+  }
+
+  public async encryptBytes(
+    plainBytes: Uint8Array,
+    key?: Uint8Array | string,
+  ): Promise<Uint8Array> {
+    return ClientCryptoService.encryptBytes(plainBytes, key);
+  }
+
+  public async decryptBytes(
+    encryptedBytes: Uint8Array,
+    key?: Uint8Array | string,
+  ): Promise<Uint8Array> {
+    return ClientCryptoService.decryptBytes(encryptedBytes, key);
   }
 }
 

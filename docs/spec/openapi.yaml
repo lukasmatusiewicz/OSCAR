@@ -23,6 +23,8 @@ tags:
     description: Encrypted task persistence, lifecycle management, and metadata updates
   - name: VaultKeys
     description: Zero-knowledge wrapped vault key bundle persistence (wrapped DEK slots only; never plaintext keys or passphrases)
+  - name: VaultDocuments
+    description: Confidential Document Vault encrypted metadata CRUD and local/dev/E2E binary blob fallback
   - name: System
     description: Operational health and diagnostic probes
   - name: Documentation
@@ -445,6 +447,462 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/vault/documents:
+    get:
+      tags:
+        - VaultDocuments
+      summary: List encrypted vault documents
+      description: Retrieves all encrypted document metadata records for the authenticated user from users/{uid}/vault_documents.
+      operationId: listVaultDocuments
+      security:
+        - BearerAuth: []
+      responses:
+        '200':
+          description: List of encrypted document metadata records
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentListResponse'
+        '400':
+          description: Bad request
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+    post:
+      tags:
+        - VaultDocuments
+      summary: Create encrypted vault document metadata
+      description: Persists a client-side AES-256-GCM encrypted document metadata record under users/{uid}/vault_documents/{docId}.
+      operationId: createVaultDocument
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: Client-encrypted document metadata payload and optional doc_ identifier
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateDocumentRequest'
+      responses:
+        '201':
+          description: Encrypted document metadata record created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+        '400':
+          description: Validation failure or malformed JSON payload
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/vault/documents/{id}:
+    patch:
+      tags:
+        - VaultDocuments
+      summary: Update encrypted vault document metadata
+      description: Replaces the client-side AES-256-GCM encrypted metadata payload for an existing document.
+      operationId: updateVaultDocument
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Document identifier prefixed with doc_
+          schema:
+            type: string
+            pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+      requestBody:
+        required: true
+        description: Updated client-encrypted document metadata payload
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateDocumentRequest'
+      responses:
+        '200':
+          description: Encrypted document metadata updated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DocumentResponse'
+        '400':
+          description: Invalid document ID or validation failure
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '404':
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+    delete:
+      tags:
+        - VaultDocuments
+      summary: Delete encrypted vault document metadata
+      description: Permanently removes a document metadata record (and any local fallback blob) for the authenticated user.
+      operationId: deleteVaultDocument
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Document identifier prefixed with doc_
+          schema:
+            type: string
+            pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+      responses:
+        '200':
+          description: Document metadata deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - deleted
+                  - id
+                properties:
+                  deleted:
+                    type: boolean
+                    example: true
+                  id:
+                    type: string
+                    example: doc_abc1234567890123
+        '400':
+          description: Invalid document ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '404':
+          description: Document not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/vault/documents/{id}/blob:
+    put:
+      tags:
+        - VaultDocuments
+      summary: Upload encrypted PDF blob (local/dev/E2E fallback)
+      description: Local/dev/E2E binary fallback storing client-encrypted [12B IV | ciphertext+tag] bytes (express.raw 32 MB limit) when VITE_FIREBASE_STORAGE_BUCKET is unset. Validates :id and verifies document metadata exists before storing the blob.
+      operationId: uploadVaultDocumentBlob
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Document identifier prefixed with doc_
+          schema:
+            type: string
+            pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+      requestBody:
+        required: true
+        description: Client-side AES-256-GCM encrypted binary payload ([12B IV | ciphertext+tag])
+        content:
+          application/octet-stream:
+            schema:
+              type: string
+              format: binary
+      responses:
+        '200':
+          description: Encrypted binary blob stored
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - id
+                  - sizeBytes
+                properties:
+                  id:
+                    type: string
+                    example: doc_abc1234567890123
+                  sizeBytes:
+                    type: integer
+                    minimum: 1
+        '400':
+          description: Invalid document ID or empty/invalid binary body
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '404':
+          description: Document metadata record not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+        '413':
+          description: Binary blob exceeds 32 MB local fallback limit
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+    get:
+      tags:
+        - VaultDocuments
+      summary: Download encrypted PDF blob (local/dev/E2E fallback)
+      description: Local/dev/E2E binary fallback returning client-encrypted [12B IV | ciphertext+tag] bytes when VITE_FIREBASE_STORAGE_BUCKET is unset.
+      operationId: downloadVaultDocumentBlob
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Document identifier prefixed with doc_
+          schema:
+            type: string
+            pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+      responses:
+        '200':
+          description: Client-encrypted binary blob ([12B IV | ciphertext+tag])
+          content:
+            application/octet-stream:
+              schema:
+                type: string
+                format: binary
+        '400':
+          description: Invalid document ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '404':
+          description: Document or binary blob not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+    delete:
+      tags:
+        - VaultDocuments
+      summary: Delete encrypted PDF blob (local/dev/E2E fallback)
+      description: Local/dev/E2E binary fallback removing the stored encrypted binary blob for a document.
+      operationId: deleteVaultDocumentBlob
+      security:
+        - BearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Document identifier prefixed with doc_
+          schema:
+            type: string
+            pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+      responses:
+        '200':
+          description: Encrypted binary blob deleted
+          content:
+            application/json:
+              schema:
+                type: object
+                required:
+                  - deleted
+                  - id
+                properties:
+                  deleted:
+                    type: boolean
+                    example: true
+                  id:
+                    type: string
+                    example: doc_abc1234567890123
+        '400':
+          description: Invalid document ID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '404':
+          description: Document or binary blob not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NotFoundError'
         '429':
           description: Too many requests / rate limit exceeded
           content:
@@ -1409,3 +1867,131 @@ components:
             - type: 'null'
           description: Enrolled VaultKeyBundle or null when not yet enrolled
       description: Response payload for GET and PUT /api/vault/keys
+
+    DocumentMetadataPayload:
+      type: object
+      required:
+        - title
+        - collection
+        - tags
+        - fileName
+        - mimeType
+        - sizeBytes
+        - storagePath
+        - createdAt
+        - updatedAt
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 200
+          description: Human-readable document title (encrypted at rest)
+        collection:
+          type: string
+          minLength: 1
+          maxLength: 80
+          default: General
+          description: Vault collection name
+        tags:
+          type: array
+          maxItems: 20
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          description: User-assigned document tags
+        fileName:
+          type: string
+          minLength: 1
+          maxLength: 255
+          description: Original PDF file name
+        mimeType:
+          type: string
+          minLength: 1
+          maxLength: 120
+          description: Document MIME type
+        sizeBytes:
+          type: integer
+          minimum: 1
+          description: Original plaintext PDF byte length
+        storagePath:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Encrypted blob path (users/{uid}/vault/blobs/{docId}.enc)
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+      description: Client-side decrypted document metadata payload
+
+    EncryptedDocumentEntity:
+      type: object
+      required:
+        - id
+        - encryptedMetadata
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+          description: Unique document identifier with doc_ prefix
+        encryptedMetadata:
+          $ref: '#/components/schemas/EncryptedPayload'
+        createdAt:
+          type: string
+          format: date-time
+          description: Creation timestamp
+        updatedAt:
+          type: string
+          format: date-time
+          description: Last update timestamp
+      description: Persisted vault document metadata entity with client-side AES-256-GCM encrypted metadata
+
+    CreateDocumentRequest:
+      type: object
+      required:
+        - encryptedMetadata
+      properties:
+        id:
+          type: string
+          pattern: '^doc_[a-zA-Z0-9_-]{16,32}$'
+          description: Optional client-generated doc_ identifier
+        encryptedMetadata:
+          $ref: '#/components/schemas/EncryptedPayload'
+      description: Request payload for POST /api/vault/documents
+
+    UpdateDocumentRequest:
+      type: object
+      required:
+        - encryptedMetadata
+      properties:
+        encryptedMetadata:
+          $ref: '#/components/schemas/EncryptedPayload'
+      description: Request payload for PATCH /api/vault/documents/{id}
+
+    DocumentListResponse:
+      type: object
+      required:
+        - documents
+      properties:
+        documents:
+          type: array
+          items:
+            $ref: '#/components/schemas/EncryptedDocumentEntity'
+          description: List of encrypted document metadata records
+      description: Response payload for GET /api/vault/documents
+
+    DocumentResponse:
+      type: object
+      required:
+        - document
+      properties:
+        document:
+          $ref: '#/components/schemas/EncryptedDocumentEntity'
+      description: Response payload for POST and PATCH /api/vault/documents

@@ -90,7 +90,7 @@ textarea {
 
 .oscar-nav-switcher {
   display: inline-grid;
-  grid-template-columns: repeat(3, minmax(112px, 1fr));
+  grid-template-columns: repeat(4, minmax(104px, 1fr));
   align-items: center;
   padding: 0.25rem;
   gap: 0.25rem;
@@ -324,7 +324,7 @@ textarea {
   .oscar-nav-switcher {
     display: grid;
     width: 100%;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .oscar-nav-pill {

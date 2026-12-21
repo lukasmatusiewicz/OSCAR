@@ -219,20 +219,13 @@ describe('PR 5: Key-Loss UX, Timeouts/Errors, Offline Simulation & F-12', () => 
         .spyOn(gatewayClient, 'fetchTasks')
         .mockRejectedValueOnce(new Error('503 Service Unavailable'))
         .mockResolvedValueOnce([]);
+      vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
       const submitSpy = vi.spyOn(gatewayClient, 'submitMemo');
 
       render(<App />);
 
-      // F-12: PrivacyAuditPanel PrivacyShieldBadge only (not duplicated in Header or MemoEditor), with "No PII Detected" (no "Zero Risk")
-      expect(screen.queryByText(/zero risk/i)).not.toBeInTheDocument();
-      expect(screen.getAllByText(/no pii detected/i)).toHaveLength(1);
-      const auditPanel = screen.getByRole('complementary', {
-        name: /privacy and security audit panel/i,
-      });
-      expect(within(auditPanel).getByText(/no pii detected/i)).toBeInTheDocument();
-      expect(within(auditPanel).getByTestId('simulate-offline-toggle')).toBeInTheDocument();
-
-      // R-34: fetchError alert + Retry button
+      // R-34: fetchError alert + Retry button in Tasks tab
+      fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
       await waitFor(() => {
         expect(screen.getByTestId('fetch-error-banner')).toHaveTextContent(
           /503 service unavailable/i,
@@ -244,6 +237,16 @@ describe('PR 5: Key-Loss UX, Timeouts/Errors, Offline Simulation & F-12', () => 
         expect(fetchSpy).toHaveBeenCalledTimes(2);
         expect(screen.queryByTestId('fetch-error-banner')).not.toBeInTheDocument();
       });
+
+      // F-12: PrivacyAuditPanel PrivacyShieldBadge only (not duplicated in Header or MemoEditor), with "No PII Detected" (no "Zero Risk")
+      fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
+      expect(screen.queryByText(/zero risk/i)).not.toBeInTheDocument();
+      expect(screen.getAllByText(/no pii detected/i)).toHaveLength(1);
+      const auditPanel = screen.getByRole('complementary', {
+        name: /privacy and security audit panel/i,
+      });
+      expect(within(auditPanel).getByText(/no pii detected/i)).toBeInTheDocument();
+      expect(within(auditPanel).getByTestId('simulate-offline-toggle')).toBeInTheDocument();
 
       // Demo feature: Simulate Offline toggle
       const toggle = screen.getByRole('switch', { name: /simulate offline/i });

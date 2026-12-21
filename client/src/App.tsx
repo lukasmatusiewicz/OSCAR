@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import { VaultKeyBundle } from '@oscar/shared';
-import { Dashboard } from './views/Dashboard';
-import { TaskBoard } from './views/TaskBoard';
+import { VaultView } from './views/VaultView';
+import { TasksView } from './views/TasksView';
+import { PrivacyLabView } from './views/PrivacyLabView';
 import { SettingsView } from './views/SettingsView';
 import { useTasks } from './hooks/useTasks';
 import { usePrivacyShield } from './hooks/usePrivacyShield';
@@ -13,8 +14,10 @@ import { DeviceTrustStorage } from './services/DeviceTrustStorage';
 import { gatewayClient } from './services/GatewayClient';
 import { isFirebaseAuthConfigured, signOutUser } from './services/firebaseAuth';
 
+export type AppTab = 'vault' | 'tasks' | 'privacy-lab' | 'settings';
+
 const AuthenticatedApp: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'board' | 'settings'>('dashboard');
+  const [activeTab, setActiveTab] = useState<AppTab>('vault');
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [vaultBundle, setVaultBundle] = useState<VaultKeyBundle | null>(null);
   const [needsVaultUnlock, setNeedsVaultUnlock] = useState(false);
@@ -221,19 +224,27 @@ const AuthenticatedApp: React.FC = () => {
           <nav aria-label="Primary navigation" className="oscar-nav-switcher">
             <button
               type="button"
-              aria-current={activeTab === 'dashboard' ? 'page' : undefined}
-              onClick={() => setActiveTab('dashboard')}
-              className={`oscar-nav-pill${activeTab === 'dashboard' ? ' oscar-nav-pill--active' : ''}`}
+              aria-current={activeTab === 'vault' ? 'page' : undefined}
+              onClick={() => setActiveTab('vault')}
+              className={`oscar-nav-pill${activeTab === 'vault' ? ' oscar-nav-pill--active' : ''}`}
             >
-              Dashboard
+              Vault
             </button>
             <button
               type="button"
-              aria-current={activeTab === 'board' ? 'page' : undefined}
-              onClick={() => setActiveTab('board')}
-              className={`oscar-nav-pill${activeTab === 'board' ? ' oscar-nav-pill--active' : ''}`}
+              aria-current={activeTab === 'tasks' ? 'page' : undefined}
+              onClick={() => setActiveTab('tasks')}
+              className={`oscar-nav-pill${activeTab === 'tasks' ? ' oscar-nav-pill--active' : ''}`}
             >
-              Task Board
+              Tasks
+            </button>
+            <button
+              type="button"
+              aria-current={activeTab === 'privacy-lab' ? 'page' : undefined}
+              onClick={() => setActiveTab('privacy-lab')}
+              className={`oscar-nav-pill${activeTab === 'privacy-lab' ? ' oscar-nav-pill--active' : ''}`}
+            >
+              Privacy Lab
             </button>
             <button
               type="button"
@@ -257,45 +268,39 @@ const AuthenticatedApp: React.FC = () => {
           boxSizing: 'border-box',
         }}
       >
-        {activeTab === 'dashboard' ? (
-          <Dashboard
+        {activeTab === 'vault' ? (
+          <VaultView hasActiveKey={hasActiveKey} />
+        ) : activeTab === 'tasks' ? (
+          <TasksView
             tasks={tasks}
             decryptedPayloads={decryptedPayloads}
-            onTaskCreated={addTask}
-            onStatusChange={updateTaskStatus}
-            onPriorityChange={updateTaskPriority}
-            onSubtaskToggle={toggleSubtask}
-            onTaskUpdate={updateTaskPayload}
-            onDelete={deleteTask}
             hasActiveKey={hasActiveKey}
-            totalTokensMasked={totalTokensMasked}
-            tokensByType={tokensByType}
-            sessionRiskLevel={sessionRiskLevel}
-            recordMaskedTokens={recordMaskedTokens}
-            onLogoutAndZeroKey={handleLockAndZero}
-            onInitializeKey={handleInitKey}
-            draftsCount={draftsCount}
             undecryptableIds={undecryptableIds}
             unsyncedIds={unsyncedIds}
             isLoadingTasks={isLoading}
             fetchError={fetchError}
             syncError={syncError}
             onRetryFetch={fetchTasks}
-            simulateOffline={simulateOffline}
-            onToggleSimulateOffline={() => setSimulateOffline((prev) => !prev)}
-          />
-        ) : activeTab === 'board' ? (
-          <TaskBoard
-            tasks={tasks}
-            decryptedPayloads={decryptedPayloads}
-            isDecrypted={hasActiveKey}
-            undecryptableIds={undecryptableIds}
-            unsyncedIds={unsyncedIds}
+            onTaskCreated={addTask}
             onStatusChange={updateTaskStatus}
             onPriorityChange={updateTaskPriority}
             onSubtaskToggle={toggleSubtask}
             onTaskUpdate={updateTaskPayload}
             onDelete={deleteTask}
+          />
+        ) : activeTab === 'privacy-lab' ? (
+          <PrivacyLabView
+            hasActiveKey={hasActiveKey}
+            totalTokensMasked={totalTokensMasked}
+            tokensByType={tokensByType}
+            sessionRiskLevel={sessionRiskLevel}
+            draftsCount={draftsCount}
+            recordMaskedTokens={recordMaskedTokens}
+            onTaskCreated={addTask}
+            onLogoutAndZeroKey={handleLockAndZero}
+            onInitializeKey={handleInitKey}
+            simulateOffline={simulateOffline}
+            onToggleSimulateOffline={() => setSimulateOffline((prev) => !prev)}
           />
         ) : (
           <SettingsView

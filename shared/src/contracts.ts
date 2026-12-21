@@ -569,3 +569,65 @@ export const VaultKeyBundleResponseSchema = z.object({
 });
 
 export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
+
+// ==========================================
+// 7. Encrypted Document Vault Contracts (v1.5c)
+// ==========================================
+
+export const DOCUMENT_ID_PREFIX = 'doc_';
+export const MAX_DOCUMENT_BLOB_BYTES = 200 * 1024 * 1024;
+export const LOCAL_BLOB_MAX_BYTES = 32 * 1024 * 1024;
+
+export const DocumentIdSchema = z
+  .string()
+  .regex(/^doc_[a-zA-Z0-9_-]{16,32}$/, 'Must be a valid doc_ prefixed ID');
+
+export type DocumentId = z.infer<typeof DocumentIdSchema>;
+
+export const DocumentMetadataPayloadSchema = z.object({
+  title: z.string().trim().min(1).max(200),
+  collection: z.string().trim().min(1).max(80).default('General'),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
+  fileName: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(120),
+  sizeBytes: z.number().int().positive(),
+  storagePath: z.string().trim().min(1).max(512),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+
+export type DocumentMetadataPayload = z.infer<typeof DocumentMetadataPayloadSchema>;
+
+export const EncryptedDocumentEntitySchema = z.object({
+  id: DocumentIdSchema,
+  encryptedMetadata: EncryptedPayloadSchema,
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+
+export type EncryptedDocumentEntity = z.infer<typeof EncryptedDocumentEntitySchema>;
+
+export const CreateDocumentRequestSchema = z.object({
+  id: DocumentIdSchema.optional(),
+  encryptedMetadata: EncryptedPayloadSchema,
+});
+
+export type CreateDocumentRequest = z.infer<typeof CreateDocumentRequestSchema>;
+
+export const UpdateDocumentRequestSchema = z.object({
+  encryptedMetadata: EncryptedPayloadSchema,
+});
+
+export type UpdateDocumentRequest = z.infer<typeof UpdateDocumentRequestSchema>;
+
+export const DocumentListResponseSchema = z.object({
+  documents: z.array(EncryptedDocumentEntitySchema),
+});
+
+export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
+
+export const DocumentResponseSchema = z.object({
+  document: EncryptedDocumentEntitySchema,
+});
+
+export type DocumentResponse = z.infer<typeof DocumentResponseSchema>;

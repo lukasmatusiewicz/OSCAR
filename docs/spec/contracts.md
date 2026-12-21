@@ -431,10 +431,10 @@ export type PrivacyAuditLog = z.infer<typeof PrivacyAuditLogSchema>;
 
 The Express REST Gateway validates all inbound HTTP payloads and serializes responses using these authoritative Zod schemas (synchronized with `docs/spec/openapi.yaml`):
 
-### 7.1 Authentication & Endpoint Access Posture (v1.5a + v1.5b)
-- **Protected Endpoints (`/api/memos`, `/api/tasks`, `/api/tasks/{id}`, `/api/vault/keys`):** Require `Authorization: Bearer <Firebase ID Token>` (`BearerAuth` security scheme in `docs/spec/openapi.yaml`), verified server-side by `firebaseAuth` middleware (`firebase-admin`) against `ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset).
+### 7.1 Authentication & Endpoint Access Posture (v1.5a + v1.5b + v1.5c)
+- **Protected Endpoints (`/api/memos`, `/api/tasks`, `/api/tasks/{id}`, `/api/vault/keys`, `/api/vault/documents`, `/api/vault/documents/{id}`, `/api/vault/documents/{id}/blob`):** Require `Authorization: Bearer <Firebase ID Token>` (`BearerAuth` security scheme in `docs/spec/openapi.yaml`), verified server-side by `firebaseAuth` middleware (`firebase-admin`) against `ALLOWED_USER_UID` (fail-closed in `NODE_ENV=production`; local dev/test bypass only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset).
   - Routes that encrypt or decrypt task/memo payloads (`POST /api/memos`, `POST /api/tasks`, `PATCH /api/tasks/{id}`) also require `X-Oscar-Encryption-Key` (`OscarSessionKey`).
-  - `GET /api/vault/keys` and `PUT /api/vault/keys` require `BearerAuth` only (no `OscarSessionKey`) and are `uid`-scoped to `req.auth.uid`, with a deterministic non-prod local dev UID fallback only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset.
+  - `GET /api/vault/keys`, `PUT /api/vault/keys`, and all `/api/vault/documents*` routes require `BearerAuth` only (no `OscarSessionKey`) and are `uid`-scoped to `req.auth.uid`, with a deterministic non-prod local dev UID fallback only when `NODE_ENV !== 'production'` and `ALLOWED_USER_UID` is unset. Document metadata and PDF binary blobs are encrypted and decrypted strictly on the client using the unlocked `DEK`.
   - `401 Unauthorized`: Missing, malformed, invalid, or expired Firebase ID token.
   - `403 Forbidden`: Authenticated token UID does not match `ALLOWED_USER_UID`.
   - `429 Too Many Requests`: Inbound HTTP rate limit (`RATE_LIMIT_EXCEEDED`) exceeded.
@@ -572,6 +572,71 @@ export const VaultKeyBundleResponseSchema = z.object({
   bundle: VaultKeyBundleSchema.nullable().describe('Enrolled VaultKeyBundle or null when not yet enrolled')
 });
 export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
+```
+
+### 7.3 Confidential Document Vault Contracts (v1.5c)
+Document metadata is encrypted client-side using the unlocked `DEK` into `EncryptedPayloadSchema` (`encryptedMetadata`) and stored at `users/{uid}/vault_documents/{docId}` via `/api/vault/documents`. Whole-PDF binary blobs (`[12B IV | ciphertext+tag]`) are uploaded directly to Firebase Cloud Storage (`users/{uid}/vault/blobs/{docId}.enc`) when `VITE_FIREBASE_STORAGE_BUCKET` is configured, or routed through `/api/vault/documents/:id/blob` (`application/octet-stream`, `express.raw` 32 MB limit) in local/dev/E2E fallback mode.
+
+- **ID Validation (`DOCUMENT_ID_PREFIX`):** Document identifiers use `DOCUMENT_ID_PREFIX = 'doc_'` (`^doc_[a-zA-Z0-9_-]{16,32}$`). All `:id` path parameters on `/api/vault/documents/:id` and `/api/vault/documents/:id/blob` are validated against this prefix/format (`400` on invalid `:id`).
+- **Metadata-Existence Guard on Blob Upload:** `PUT /api/vault/documents/:id/blob` verifies that the corresponding encrypted metadata record exists for the authenticated `uid` before accepting or storing the binary blob (returning `404` if missing).
+- **Endpoints:**
+  - `GET /api/vault/documents` — Returns `DocumentListResponseSchema` (`{ documents: EncryptedDocumentEntity[] }`).
+  - `POST /api/vault/documents` — Accepts `CreateDocumentRequestSchema` and returns `DocumentResponseSchema` (`{ document: EncryptedDocumentEntity }`, `201 Created`).
+  - `PATCH /api/vault/documents/:id` — Accepts `UpdateDocumentRequestSchema` and returns `DocumentResponseSchema` (`{ document: EncryptedDocumentEntity }`, `200 OK`, `404` if not found).
+  - `DELETE /api/vault/documents/:id` — Deletes document metadata (and any associated local fallback blob) and returns `{ deleted: true, id }` (`200 OK`, `404` if not found).
+  - `PUT /api/vault/documents/:id/blob` — Local/dev/E2E binary fallback accepting `application/octet-stream` (`express.raw` up to 32 MB) after `:id` validation and metadata-existence check, returning `{ id, sizeBytes }` (`200 OK`).
+  - `GET /api/vault/documents/:id/blob` — Local/dev/E2E binary fallback returning `application/octet-stream` (`404` if missing).
+  - `DELETE /api/vault/documents/:id/blob` — Local/dev/E2E binary fallback deleting stored blob and returning `{ deleted: true, id }` (`200 OK`).
+
+```typescript
+export const DOCUMENT_ID_PREFIX = 'doc_' as const;
+
+export const DocumentIdSchema = z
+  .string()
+  .regex(/^doc_[a-zA-Z0-9_-]{16,32}$/, 'Must be a valid doc_ prefixed ID');
+export type DocumentId = z.infer<typeof DocumentIdSchema>;
+
+export const DocumentMetadataPayloadSchema = z.object({
+  title: z.string().trim().min(1).max(200).describe('Human-readable document title (encrypted at rest)'),
+  collection: z.string().trim().min(1).max(80).default('General').describe('Vault collection name'),
+  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]).describe('User-assigned document tags'),
+  fileName: z.string().trim().min(1).max(255).describe('Original PDF file name'),
+  mimeType: z.string().trim().min(1).max(120).describe('Document MIME type'),
+  sizeBytes: z.number().int().positive().describe('Original plaintext PDF byte length'),
+  storagePath: z.string().trim().min(1).max(512).describe('Encrypted blob path (users/{uid}/vault/blobs/{docId}.enc)'),
+  createdAt: FirestoreTimestampSchema.describe('Creation timestamp'),
+  updatedAt: FirestoreTimestampSchema.describe('Last update timestamp')
+});
+export type DocumentMetadataPayload = z.infer<typeof DocumentMetadataPayloadSchema>;
+
+export const EncryptedDocumentEntitySchema = z.object({
+  id: DocumentIdSchema.describe('Unique document identifier with doc_ prefix'),
+  encryptedMetadata: EncryptedPayloadSchema.describe('Client-side AES-256-GCM encrypted DocumentMetadataPayload'),
+  createdAt: FirestoreTimestampSchema.describe('Creation timestamp'),
+  updatedAt: FirestoreTimestampSchema.describe('Last update timestamp')
+});
+export type EncryptedDocumentEntity = z.infer<typeof EncryptedDocumentEntitySchema>;
+
+export const CreateDocumentRequestSchema = z.object({
+  id: DocumentIdSchema.optional().describe('Optional client-generated doc_ identifier'),
+  encryptedMetadata: EncryptedPayloadSchema.describe('Client-side AES-256-GCM encrypted DocumentMetadataPayload')
+});
+export type CreateDocumentRequest = z.infer<typeof CreateDocumentRequestSchema>;
+
+export const UpdateDocumentRequestSchema = z.object({
+  encryptedMetadata: EncryptedPayloadSchema.describe('Updated client-side AES-256-GCM encrypted DocumentMetadataPayload')
+});
+export type UpdateDocumentRequest = z.infer<typeof UpdateDocumentRequestSchema>;
+
+export const DocumentListResponseSchema = z.object({
+  documents: z.array(EncryptedDocumentEntitySchema).describe('List of encrypted document metadata records')
+});
+export type DocumentListResponse = z.infer<typeof DocumentListResponseSchema>;
+
+export const DocumentResponseSchema = z.object({
+  document: EncryptedDocumentEntitySchema.describe('Encrypted document metadata record')
+});
+export type DocumentResponse = z.infer<typeof DocumentResponseSchema>;
 ```
 
 ---

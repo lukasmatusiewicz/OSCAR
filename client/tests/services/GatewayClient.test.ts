@@ -516,4 +516,195 @@ describe('GatewayClient', () => {
       });
     });
   });
+
+  describe('Vault Document endpoints (/api/vault/documents)', () => {
+    const sampleEncryptedMeta = {
+      ciphertext: 'Y2lwaGVy',
+      iv: 'MTIzNDU2Nzg5MDEy',
+      authTag: 'dGFnMTIzNDU2Nzg5MDEyMzQ=',
+      keyId: 'v1',
+    };
+    const sampleDoc = {
+      id: 'doc_0123456789abcdef0123',
+      encryptedMetadata: sampleEncryptedMeta,
+      createdAt: '2026-12-20T00:00:00.000Z',
+      updatedAt: '2026-12-20T00:00:00.000Z',
+    };
+
+    it('lists, creates, updates, and deletes vault documents', async () => {
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ documents: [sampleDoc] }),
+      });
+      const docs = await client.listVaultDocuments();
+      expect(docs).toEqual([sampleDoc]);
+      expect(mockFetch.mock.calls[0][0]).toBe(`${DEFAULT_GATEWAY_URL}/api/vault/documents`);
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({ document: sampleDoc }),
+      });
+      const created = await client.createVaultDocument({
+        id: sampleDoc.id,
+        encryptedMetadata: sampleEncryptedMeta,
+      });
+      expect(created.id).toBe(sampleDoc.id);
+      expect(mockFetch.mock.calls[1][1].method).toBe('POST');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ document: sampleDoc }),
+      });
+      const updated = await client.updateVaultDocument(sampleDoc.id, {
+        encryptedMetadata: sampleEncryptedMeta,
+      });
+      expect(updated.id).toBe(sampleDoc.id);
+      expect(mockFetch.mock.calls[2][1].method).toBe('PATCH');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ deleted: true }),
+      });
+      expect(await client.deleteVaultDocument(sampleDoc.id)).toBe(true);
+      expect(mockFetch.mock.calls[3][1].method).toBe('DELETE');
+    });
+
+    it('uploads, downloads, and deletes binary blobs via gateway fallback', async () => {
+      const payload = new Uint8Array([1, 2, 3, 4, 5]);
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+      });
+      await client.uploadVaultDocumentBlob(sampleDoc.id, payload);
+      expect(mockFetch.mock.calls[0][1].method).toBe('PUT');
+      expect(mockFetch.mock.calls[0][1].headers['Content-Type']).toBe('application/octet-stream');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        arrayBuffer: async () => payload.buffer,
+      });
+      const downloaded = await client.downloadVaultDocumentBlob(sampleDoc.id);
+      expect(downloaded).toEqual(payload);
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+      });
+      expect(await client.deleteVaultDocumentBlob(sampleDoc.id)).toBe(true);
+    });
+
+    it('throws GatewayError on failures in vault document and blob endpoints', async () => {
+      mockFetch.mockRejectedValueOnce(new Error('list offline'));
+      await expect(client.listVaultDocuments()).rejects.toThrow('list offline');
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'Not found' }),
+      });
+      await expect(client.downloadVaultDocumentBlob(sampleDoc.id)).rejects.toMatchObject({
+        status: 404,
+        message: 'Not found',
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 400,
+        json: async () => ({ message: 'Invalid doc' }),
+      });
+      await expect(
+        client.createVaultDocument({ encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toMatchObject({ status: 400 });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'Missing' }),
+      });
+      await expect(
+        client.updateVaultDocument(sampleDoc.id, { encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toMatchObject({ status: 404 });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 500,
+        json: async () => ({ message: 'Delete error' }),
+      });
+      await expect(client.deleteVaultDocument(sampleDoc.id)).rejects.toMatchObject({ status: 500 });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 413,
+        json: async () => ({ message: 'Too large' }),
+      });
+      await expect(
+        client.uploadVaultDocumentBlob(sampleDoc.id, new Uint8Array([1])),
+      ).rejects.toMatchObject({ status: 413 });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ message: 'Blob missing' }),
+      });
+      await expect(client.deleteVaultDocumentBlob(sampleDoc.id)).rejects.toMatchObject({
+        status: 404,
+      });
+
+      mockFetch.mockRejectedValueOnce(new Error('create net'));
+      await expect(
+        client.createVaultDocument({ encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toThrow('create net');
+
+      mockFetch.mockRejectedValueOnce(new Error('update net'));
+      await expect(
+        client.updateVaultDocument(sampleDoc.id, { encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toThrow('update net');
+
+      mockFetch.mockRejectedValueOnce(new Error('delete net'));
+      await expect(client.deleteVaultDocument(sampleDoc.id)).rejects.toThrow('delete net');
+
+      mockFetch.mockRejectedValueOnce(new Error('upload blob net'));
+      await expect(
+        client.uploadVaultDocumentBlob(sampleDoc.id, new Uint8Array([1])),
+      ).rejects.toThrow('upload blob net');
+
+      mockFetch.mockRejectedValueOnce(new Error('download blob net'));
+      await expect(client.downloadVaultDocumentBlob(sampleDoc.id)).rejects.toThrow(
+        'download blob net',
+      );
+
+      mockFetch.mockRejectedValueOnce(new Error('delete blob net'));
+      await expect(client.deleteVaultDocumentBlob(sampleDoc.id)).rejects.toThrow('delete blob net');
+
+      mockFetch.mockRejectedValueOnce('non-error list');
+      await expect(client.listVaultDocuments()).rejects.toMatchObject({ status: 0 });
+      mockFetch.mockRejectedValueOnce('non-error create');
+      await expect(
+        client.createVaultDocument({ encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toMatchObject({ status: 0 });
+      mockFetch.mockRejectedValueOnce('non-error update');
+      await expect(
+        client.updateVaultDocument(sampleDoc.id, { encryptedMetadata: sampleEncryptedMeta }),
+      ).rejects.toMatchObject({ status: 0 });
+      mockFetch.mockRejectedValueOnce('non-error delete');
+      await expect(client.deleteVaultDocument(sampleDoc.id)).rejects.toMatchObject({ status: 0 });
+      mockFetch.mockRejectedValueOnce('non-error upload blob');
+      await expect(
+        client.uploadVaultDocumentBlob(sampleDoc.id, new Uint8Array([1])),
+      ).rejects.toMatchObject({ status: 0 });
+      mockFetch.mockRejectedValueOnce('non-error download blob');
+      await expect(client.downloadVaultDocumentBlob(sampleDoc.id)).rejects.toMatchObject({
+        status: 0,
+      });
+      mockFetch.mockRejectedValueOnce('non-error delete blob');
+      await expect(client.deleteVaultDocumentBlob(sampleDoc.id)).rejects.toMatchObject({
+        status: 0,
+      });
+    });
+  });
 });

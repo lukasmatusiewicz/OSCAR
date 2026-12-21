@@ -167,7 +167,7 @@ jobs:
           npm --prefix client audit --audit-level=high
 
   firestore-rules-emulator:
-    name: Firestore Rules Emulator Gate
+    name: Firebase Rules Emulator Gate
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -195,8 +195,8 @@ jobs:
           npm --prefix server ci
           npm install -g firebase-tools
 
-      - name: Run Firestore Security Rules Emulator Tests
-        run: firebase emulators:exec --only firestore "npx --prefix server vitest run --config tests/firestore/vitest.config.ts"
+      - name: Run Firebase Security Rules Emulator Tests
+        run: firebase emulators:exec --only firestore,storage "npx --prefix server vitest run --config tests/firestore/vitest.config.ts"
 
   e2e-playwright:
     name: Playwright Browser E2E Gate
