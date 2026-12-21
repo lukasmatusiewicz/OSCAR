@@ -237,4 +237,54 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     await expect(offlineWarning).toContainText(SIMULATED_OFFLINE_WARNING_TEXT);
     expect(postMemoRequests).toBe(0);
   });
+
+  test('Vault OCR: local photo intake with PII screening, AES-256-GCM save, and RAM text preview', async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      (window as unknown as { __oscarOcrMock?: () => Promise<string> }).__oscarOcrMock = async () =>
+        'Receipt for Alice Newman alice.newman@example.com phone +49 30 12345678 amount 250 EUR';
+    });
+
+    await openAppWithActiveSessionKey(page);
+
+    await page.getByTestId('vault-scan-ocr-btn').click();
+    await expect(page.getByTestId('ocr-intake-modal')).toBeVisible();
+
+    const fakePng = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    await page.getByTestId('ocr-image-input').setInputFiles({
+      name: 'receipt-scan.png',
+      mimeType: 'image/png',
+      buffer: fakePng,
+    });
+
+    await expect(page.getByTestId('ocr-extracted-text')).toHaveValue(/Receipt for Alice Newman/);
+    await expect(page.getByTestId('ocr-pii-screening')).toBeVisible();
+    await expect(page.getByTestId('ocr-pii-badge-EMAIL')).toContainText('EMAIL: 1');
+    await expect(page.getByTestId('ocr-pii-badge-PHONE')).toContainText('PHONE: 1');
+
+    await page.getByLabel(/note title/i).fill('Receipt Scan OCR');
+
+    const createDocPromise = page.waitForResponse(
+      (res) => res.url().endsWith(VAULT_DOCS_API_PATH) && res.request().method() === 'POST',
+    );
+    const uploadBlobPromise = page.waitForResponse(
+      (res) => res.url().includes('/blob') && res.request().method() === 'PUT',
+    );
+
+    await page.getByTestId('ocr-save-btn').click();
+
+    expect((await createDocPromise).status()).toBe(HTTP_CREATED);
+    expect((await uploadBlobPromise).status()).toBe(HTTP_OK);
+
+    await expect(page.getByTestId('ocr-intake-modal')).toBeHidden();
+    await expect(page.getByText('Receipt Scan OCR')).toBeVisible();
+    await expect(page.getByText(/OCR Note •/i)).toBeVisible();
+
+    // Browser-RAM text preview & cleanup
+    await page.getByRole('button', { name: /view \(ram\)/i }).click();
+    await expect(page.getByTestId('ocr-text-preview')).toContainText('Receipt for Alice Newman');
+    await page.getByTestId('close-pdf-viewer-btn').click();
+    await expect(page.getByTestId('ocr-text-preview')).toBeHidden();
+  });
 });
