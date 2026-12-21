@@ -24,6 +24,16 @@ import {
   VaultKeySlotSchema,
   VaultKeyBundleSchema,
   VaultKeyBundleResponseSchema,
+  DOCUMENT_ID_PREFIX,
+  MAX_DOCUMENT_BLOB_BYTES,
+  LOCAL_BLOB_MAX_BYTES,
+  DocumentIdSchema,
+  DocumentMetadataPayloadSchema,
+  EncryptedDocumentEntitySchema,
+  CreateDocumentRequestSchema,
+  UpdateDocumentRequestSchema,
+  DocumentListResponseSchema,
+  DocumentResponseSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -301,6 +311,159 @@ describe('Shared Domain Contracts Suite', () => {
         }).success,
       ).toBe(true);
       expect(VaultKeyBundleResponseSchema.safeParse({}).success).toBe(false);
+    });
+  });
+
+  describe('Encrypted Document Vault Contracts (v1.5c)', () => {
+    const validDocId = 'doc_001_valid_entity_id_1234';
+    const validEncryptedMetadata = {
+      ciphertext: 'base64DocumentCiphertext==',
+      iv: 'base64DocumentIv==',
+      authTag: 'base64DocumentTag==',
+      keyId: 'v1',
+    };
+    const validDocumentEntity = {
+      id: validDocId,
+      encryptedMetadata: validEncryptedMetadata,
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:05:00.000Z',
+    };
+
+    it('exports expected document constants', () => {
+      expect(DOCUMENT_ID_PREFIX).toBe('doc_');
+      expect(MAX_DOCUMENT_BLOB_BYTES).toBe(200 * 1024 * 1024);
+      expect(LOCAL_BLOB_MAX_BYTES).toBe(32 * 1024 * 1024);
+    });
+
+    it('validates DocumentIdSchema and compatibility with EntityIdSchema', () => {
+      const generatedId = generateEntityId(DOCUMENT_ID_PREFIX);
+      expect(DocumentIdSchema.parse(generatedId)).toBe(generatedId);
+      expect(EntityIdSchema.parse(generatedId)).toBe(generatedId);
+      expect(DocumentIdSchema.safeParse(validDocId).success).toBe(true);
+
+      expect(DocumentIdSchema.safeParse('task_001_valid_entity_id_1234').success).toBe(false);
+      expect(DocumentIdSchema.safeParse('doc_short').success).toBe(false);
+      expect(DocumentIdSchema.safeParse(`doc_${'a'.repeat(33)}`).success).toBe(false);
+      expect(DocumentIdSchema.safeParse('doc_invalid!chars_123456').success).toBe(false);
+    });
+
+    it('validates DocumentMetadataPayloadSchema with defaults, trimming, and bounds', () => {
+      const minimal = DocumentMetadataPayloadSchema.parse({
+        title: '  Lab Results 2026  ',
+        fileName: '  lab-results.pdf  ',
+        mimeType: 'application/pdf',
+        sizeBytes: 4096,
+        storagePath: 'opfs://vault/doc_001.enc',
+        createdAt: '2026-12-21T10:00:00.000Z',
+        updatedAt: '2026-12-21T10:00:00.000Z',
+      });
+
+      expect(minimal.title).toBe('Lab Results 2026');
+      expect(minimal.fileName).toBe('lab-results.pdf');
+      expect(minimal.collection).toBe('General');
+      expect(minimal.tags).toEqual([]);
+
+      expect(
+        DocumentMetadataPayloadSchema.safeParse({
+          ...minimal,
+          title: '   ',
+        }).success,
+      ).toBe(false);
+
+      expect(
+        DocumentMetadataPayloadSchema.safeParse({
+          ...minimal,
+          sizeBytes: 0,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        DocumentMetadataPayloadSchema.safeParse({
+          ...minimal,
+          sizeBytes: 12.5,
+        }).success,
+      ).toBe(false);
+
+      expect(
+        DocumentMetadataPayloadSchema.safeParse({
+          ...minimal,
+          tags: Array.from({ length: 21 }, (_, idx) => `tag-${idx}`),
+        }).success,
+      ).toBe(false);
+
+      expect(
+        DocumentMetadataPayloadSchema.safeParse({
+          ...minimal,
+          createdAt: 'invalid-date',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates EncryptedDocumentEntitySchema', () => {
+      expect(EncryptedDocumentEntitySchema.safeParse(validDocumentEntity).success).toBe(true);
+      expect(
+        EncryptedDocumentEntitySchema.safeParse({
+          ...validDocumentEntity,
+          id: 'memo_001_valid_entity_id_1234',
+        }).success,
+      ).toBe(false);
+      expect(
+        EncryptedDocumentEntitySchema.safeParse({
+          ...validDocumentEntity,
+          updatedAt: 'not-iso',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates CreateDocumentRequestSchema with and without optional id', () => {
+      expect(
+        CreateDocumentRequestSchema.safeParse({
+          encryptedMetadata: validEncryptedMetadata,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        CreateDocumentRequestSchema.safeParse({
+          id: validDocId,
+          encryptedMetadata: validEncryptedMetadata,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        CreateDocumentRequestSchema.safeParse({
+          id: 'bad_id',
+          encryptedMetadata: validEncryptedMetadata,
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates UpdateDocumentRequestSchema', () => {
+      expect(
+        UpdateDocumentRequestSchema.safeParse({
+          encryptedMetadata: validEncryptedMetadata,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        UpdateDocumentRequestSchema.safeParse({
+          encryptedMetadata: { ...validEncryptedMetadata, ciphertext: '' },
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates DocumentListResponseSchema and DocumentResponseSchema', () => {
+      expect(DocumentListResponseSchema.safeParse({ documents: [] }).success).toBe(true);
+      expect(
+        DocumentListResponseSchema.safeParse({ documents: [validDocumentEntity] }).success,
+      ).toBe(true);
+      expect(
+        DocumentListResponseSchema.safeParse({ documents: [{ id: 'bad' }] }).success,
+      ).toBe(false);
+
+      expect(
+        DocumentResponseSchema.safeParse({ document: validDocumentEntity }).success,
+      ).toBe(true);
+      expect(DocumentResponseSchema.safeParse({}).success).toBe(false);
     });
   });
 });
