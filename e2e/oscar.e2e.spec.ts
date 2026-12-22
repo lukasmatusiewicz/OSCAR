@@ -9,16 +9,25 @@ const SERVER_TASKS_URL = `http://localhost:${SERVER_PORT}${TASKS_API_PATH}`;
 const SERVER_VAULT_DOCS_URL = `http://localhost:${SERVER_PORT}${VAULT_DOCS_API_PATH}`;
 
 const SESSION_STORAGE_KEY = 'oscar_session_key';
-const ACTIVE_KEY_STATUS_TEXT = 'WebCrypto AES-256-GCM Active';
 const ENCRYPTED_PLACEHOLDER_TEXT = '🔒 Encrypted Task Content';
-const SIMULATED_OFFLINE_WARNING_TEXT = 'Simulated Offline mode active';
 
 const HTTP_OK = 200;
 const HTTP_CREATED = 201;
 
-const MEMO_CONFIDENTIAL_INTAKE =
-  'Call Alice Newman at alice.newman@example.com or +49 30 12345678 regarding the 1500 EUR invoice tomorrow.';
-const TOKEN_PREVIEW_LABELS = ['Person', 'Email', 'Phone', 'Amount'] as const;
+const PRIVACY_LAB_SAMPLE =
+  'Call Alice Newman at alice.newman@example.com or +49 30 12345678 regarding the 1500 EUR invoice. Diagnosis: asthma.';
+const ALL_PII_METRIC_TEST_IDS = [
+  'metric-secret_key',
+  'metric-iban',
+  'metric-national_id',
+  'metric-health_data',
+  'metric-customer_id',
+  'metric-email',
+  'metric-phone',
+  'metric-amount_money',
+  'metric-person',
+  'metric-address',
+] as const;
 
 interface RecordSummary {
   id: string;
@@ -200,41 +209,67 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     await expect(page.getByTestId('fetch-error-banner')).toBeHidden();
   });
 
-  test('Privacy Lab: local PII masking inspection & offline fallback without cleartext leakage', async ({
+  test('Privacy Lab: 100% local side-by-side masking, 10-category counters, and rehydration verification', async ({
     page,
   }) => {
     await openAppWithActiveSessionKey(page);
 
-    await page.getByRole('button', { name: /^privacy lab$/i }).click();
-    await expect(page.getByTestId('privacy-lab-view')).toBeVisible();
-    await expect(page.getByTestId('security-status-box')).toContainText(ACTIVE_KEY_STATUS_TEXT);
-
-    await page.getByLabel(/confidential memo input/i).fill(MEMO_CONFIDENTIAL_INTAKE);
-
-    const previewList = page.getByTestId('memo-token-preview-list');
-    await expect(previewList).toBeVisible();
-    for (const label of TOKEN_PREVIEW_LABELS) {
-      await expect(
-        previewList.getByRole('note', { name: new RegExp(`\\(${label}\\)$`) }),
-      ).toBeVisible();
-    }
-    await expect(previewList).not.toContainText('Alice Newman');
-    await expect(previewList).not.toContainText('alice.newman@example.com');
-
-    // Verify Simulate Offline toggle routes locally with 0 POST /api/memos requests
-    let postMemoRequests = 0;
+    let postMemoOrTaskRequests = 0;
     page.on('request', (req) => {
-      if (req.method() === 'POST' && req.url().includes(MEMOS_API_PATH)) {
-        postMemoRequests += 1;
+      if (
+        req.method() === 'POST' &&
+        (req.url().includes(MEMOS_API_PATH) || req.url().includes(TASKS_API_PATH))
+      ) {
+        postMemoOrTaskRequests += 1;
       }
     });
 
-    await page.getByTestId('simulate-offline-toggle').click();
-    await page.getByRole('button', { name: /encrypt & process/i }).click();
+    await page.getByRole('button', { name: /^privacy lab$/i }).click();
+    await expect(page.getByTestId('privacy-lab-view')).toBeVisible();
+    await expect(page.getByTestId('tier1-scope-disclosure')).toBeVisible();
 
-    const offlineWarning = page.getByTestId('memo-offline-warning');
-    await expect(offlineWarning).toBeVisible();
-    await expect(offlineWarning).toContainText(SIMULATED_OFFLINE_WARNING_TEXT);
-    expect(postMemoRequests).toBe(0);
+    const input = page.getByTestId('privacy-lab-input');
+    await input.fill(PRIVACY_LAB_SAMPLE);
+
+    // Input retains text
+    await expect(input).toHaveValue(PRIVACY_LAB_SAMPLE);
+
+    // Right pane masks PII with token chips and leaks zero detected cleartext
+    const maskedOutput = page.getByTestId('privacy-lab-masked-output');
+    await expect(maskedOutput).toBeVisible();
+    await expect(maskedOutput).toContainText('[PERSON_1]');
+    await expect(maskedOutput).toContainText('[EMAIL_1]');
+    await expect(maskedOutput).toContainText('[PHONE_1]');
+    await expect(maskedOutput).toContainText('[HEALTH_DATA_1]');
+    await expect(maskedOutput).not.toContainText('Alice Newman');
+    await expect(maskedOutput).not.toContainText('alice.newman@example.com');
+    await expect(maskedOutput).not.toContainText('+49 30 12345678');
+
+    // All 10 category counters visible and sum accurately to total
+    let sum = 0;
+    for (const testId of ALL_PII_METRIC_TEST_IDS) {
+      const card = page.getByTestId(testId);
+      await expect(card).toBeVisible();
+      const text = (await card.textContent()) ?? '';
+      const match = text.match(/(\d+)\s*$/);
+      expect(match).toBeTruthy();
+      sum += Number.parseInt(match![1], 10);
+    }
+    const totalText = (await page.getByTestId('metric-total').textContent()) ?? '';
+    expect(totalText).toBe(`Total: ${sum}`);
+    expect(sum).toBeGreaterThanOrEqual(5);
+
+    // Verify Rehydration proves exact round-trip match
+    await page.getByTestId('verify-rehydration-toggle').click();
+    const panel = page.getByTestId('rehydration-verification-panel');
+    await expect(panel).toBeVisible();
+    await expect(panel).toContainText(/PASS/i);
+    await expect(panel).toContainText(PRIVACY_LAB_SAMPLE);
+
+    // Clear resets textarea and masked output
+    await page.getByTestId('privacy-lab-clear-btn').click();
+    await expect(input).toHaveValue('');
+    await expect(page.getByTestId('metric-total')).toHaveText('Total: 0');
+    expect(postMemoOrTaskRequests).toBe(0);
   });
 });
