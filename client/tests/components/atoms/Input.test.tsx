@@ -49,4 +49,11 @@ describe('Input', () => {
     fireEvent.click(clearAreaBtn);
     expect(handleClear).toHaveBeenCalledTimes(2);
   });
+
+  it('renders disabled textarea with error state', () => {
+    render(<Input isTextArea label="Locked" disabled error="Read only" />);
+    const textarea = screen.getByLabelText(/locked/i);
+    expect(textarea).toBeDisabled();
+    expect(textarea).toHaveAttribute('aria-invalid', 'true');
+  });
 });

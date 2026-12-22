@@ -14,12 +14,36 @@ export const Badge: React.FC<BadgeProps> = ({
   ...props
 }) => {
   const variantStyles: Record<string, React.CSSProperties> = {
-    default: { backgroundColor: '#f1f5f9', color: '#334155', border: '1px solid #e2e8f0' },
-    info: { backgroundColor: '#e0f2fe', color: '#0369a1', border: '1px solid #bae6fd' },
-    success: { backgroundColor: '#dcfce7', color: '#15803d', border: '1px solid #bbf7d0' },
-    warning: { backgroundColor: '#fef3c7', color: '#b45309', border: '1px solid #fde68a' },
-    danger: { backgroundColor: '#fee2e2', color: '#b91c1c', border: '1px solid #fecaca' },
-    outline: { backgroundColor: 'transparent', color: '#475569', border: '1px solid #cbd5e1' },
+    default: {
+      backgroundColor: 'var(--oscar-surface-muted)',
+      color: 'var(--oscar-text-muted)',
+      border: '1px solid var(--oscar-border)',
+    },
+    info: {
+      backgroundColor: 'var(--oscar-info-bg)',
+      color: 'var(--oscar-info-text)',
+      border: '1px solid var(--oscar-info-border)',
+    },
+    success: {
+      backgroundColor: 'var(--oscar-success-bg)',
+      color: 'var(--oscar-success-text)',
+      border: '1px solid var(--oscar-success-border)',
+    },
+    warning: {
+      backgroundColor: 'var(--oscar-warning-bg)',
+      color: 'var(--oscar-warning-text)',
+      border: '1px solid var(--oscar-warning-border)',
+    },
+    danger: {
+      backgroundColor: 'var(--oscar-danger-bg)',
+      color: 'var(--oscar-danger-text)',
+      border: '1px solid var(--oscar-danger-border)',
+    },
+    outline: {
+      backgroundColor: 'transparent',
+      color: 'var(--oscar-text-muted)',
+      border: '1px solid var(--oscar-border-strong)',
+    },
   };
 
   const sizeStyles: Record<string, React.CSSProperties> = {

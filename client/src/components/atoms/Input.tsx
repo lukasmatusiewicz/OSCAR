@@ -41,10 +41,10 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
     const fieldStyle: React.CSSProperties = {
       padding: '0.5rem 0.75rem',
       borderRadius: '6px',
-      border: `1px solid ${error ? '#ef4444' : '#cbd5e1'}`,
+      border: `1px solid ${error ? 'var(--oscar-danger-solid)' : 'var(--oscar-border-strong)'}`,
       fontSize: '0.875rem',
-      backgroundColor: disabled ? '#f8fafc' : '#ffffff',
-      color: '#0f172a',
+      backgroundColor: disabled ? 'var(--oscar-surface-muted)' : 'var(--oscar-surface)',
+      color: 'var(--oscar-text)',
       transition: 'border-color 0.15s ease, box-shadow 0.15s ease',
       width: '100%',
       boxSizing: 'border-box',
@@ -55,7 +55,7 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
         {label && (
           <label
             htmlFor={inputId}
-            style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155' }}
+            style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text-muted)' }}
           >
             {label}
           </label>
@@ -104,7 +104,7 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
                 background: 'transparent',
                 border: 'none',
                 cursor: 'pointer',
-                color: '#475569',
+                color: 'var(--oscar-text-muted)',
                 fontSize: '1rem',
                 padding: '0.2rem',
               }}
@@ -118,12 +118,15 @@ export const Input = forwardRef<HTMLInputElement | HTMLTextAreaElement, InputPro
           <span
             id={`${inputId}-error`}
             role="alert"
-            style={{ fontSize: '0.75rem', color: '#ef4444', fontWeight: 500 }}
+            style={{ fontSize: '0.75rem', color: 'var(--oscar-danger-text)', fontWeight: 500 }}
           >
             {error}
           </span>
         ) : helperText ? (
-          <span id={`${inputId}-helper`} style={{ fontSize: '0.75rem', color: '#475569' }}>
+          <span
+            id={`${inputId}-helper`}
+            style={{ fontSize: '0.75rem', color: 'var(--oscar-text-muted)' }}
+          >
             {helperText}
           </span>
         ) : null}

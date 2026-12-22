@@ -469,9 +469,9 @@ export const PrivacyLabView: React.FC = () => {
               fontSize: '0.875rem',
               fontWeight: 600,
               borderRadius: '6px',
-              border: `1px solid ${showRehydration ? 'var(--oscar-primary)' : 'var(--oscar-border-strong)'}`,
+              border: `1px solid ${showRehydration ? 'var(--oscar-primary-active)' : 'var(--oscar-border-strong)'}`,
               backgroundColor: showRehydration
-                ? 'var(--oscar-primary)'
+                ? 'var(--oscar-primary-active)'
                 : 'var(--oscar-surface-muted)',
               color: showRehydration ? 'var(--oscar-primary-text)' : 'var(--oscar-text)',
               cursor: 'pointer',

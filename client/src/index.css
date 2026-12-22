@@ -11,6 +11,7 @@
   --oscar-text-subtle: #64748b;
   --oscar-primary: #2563eb;
   --oscar-primary-hover: #1d4ed8;
+  --oscar-primary-active: #1d4ed8;
   --oscar-primary-text: #ffffff;
   --oscar-info-bg: #eff6ff;
   --oscar-info-border: #bfdbfe;
@@ -43,6 +44,7 @@
   --oscar-text-subtle: #94a3b8;
   --oscar-primary: #3b82f6;
   --oscar-primary-hover: #2563eb;
+  --oscar-primary-active: #1d4ed8;
   --oscar-primary-text: #ffffff;
   --oscar-info-bg: #172554;
   --oscar-info-border: #1d4ed8;
@@ -243,7 +245,7 @@ textarea {
   box-sizing: border-box;
   width: 100%;
   max-width: 100%;
-  border: 1px solid #e2e8f0;
+  border: 1px solid var(--oscar-border);
   box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
   transition:
     transform 0.18s cubic-bezier(0.22, 1, 0.36, 1),
@@ -253,7 +255,7 @@ textarea {
 
 .oscar-task-card:hover {
   transform: translateY(-1px);
-  border-color: #cbd5e1;
+  border-color: var(--oscar-border-strong);
   box-shadow:
     0 6px 16px -4px rgba(15, 23, 42, 0.08),
     0 2px 6px -1px rgba(15, 23, 42, 0.04);
@@ -298,7 +300,7 @@ textarea {
 }
 
 .oscar-btn:focus-visible {
-  outline: 2px solid #0284c7;
+  outline: 2px solid var(--oscar-primary);
   outline-offset: 2px;
 }
 
