@@ -18,7 +18,7 @@ describe('Firestore Security Rules (v1.5a)', () => {
     testEnv = await initializeTestEnvironment({
       projectId: PROJECT_ID,
       firestore: {
-        rules: readFileSync(RULES_PATH, 'utf8').replace('REPLACE_WITH_OWNER_UID', 'uid-a'),
+        rules: readFileSync(RULES_PATH, 'utf8').replaceAll('REPLACE_WITH_OWNER_UID', 'uid-a'),
       },
     });
   });

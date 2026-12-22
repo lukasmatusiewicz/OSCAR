@@ -21,7 +21,7 @@ describe('Firebase Storage Security Rules (v1.5c)', () => {
     testEnv = await initializeTestEnvironment({
       projectId: PROJECT_ID,
       storage: {
-        rules: readFileSync(RULES_PATH, 'utf8').replace('REPLACE_WITH_OWNER_UID', 'uid-a'),
+        rules: readFileSync(RULES_PATH, 'utf8').replaceAll('REPLACE_WITH_OWNER_UID', 'uid-a'),
       },
     });
   });
