@@ -343,5 +343,56 @@ describe('ClientCryptoService', () => {
       const dec = await ClientCryptoService.decryptBytes(packed, customKey);
       expect(Array.from(dec)).toEqual(Array.from(plain));
     });
+
+    it('emits versioned 0x02 blobs when AAD is provided and enforces matching AAD on decrypt', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const plain = new TextEncoder().encode('%PDF-1.7 aad-bound-content');
+      const aad = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_1234567890abcdef');
+
+      const packed = await ClientCryptoService.encryptBytes(plain, undefined, aad);
+      expect(packed[0]).toBe(0x02);
+      // 1B version + 12B IV + plain.length + 16B GCM authTag
+      expect(packed.byteLength).toBe(1 + 12 + plain.byteLength + 16);
+
+      const decrypted = await ClientCryptoService.decryptBytes(packed, undefined, aad);
+      expect(Array.from(decrypted)).toEqual(Array.from(plain));
+
+      // Mismatched UID fails with DecryptionError
+      const wrongUidAad = new TextEncoder().encode('oscar-blob-v1|uid-bob|doc_1234567890abcdef');
+      await expect(
+        ClientCryptoService.decryptBytes(packed, undefined, wrongUidAad),
+      ).rejects.toThrow(DecryptionError);
+
+      // Mismatched docId fails with DecryptionError
+      const wrongDocAad = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_other567890abcd');
+      await expect(
+        ClientCryptoService.decryptBytes(packed, undefined, wrongDocAad),
+      ).rejects.toThrow(DecryptionError);
+
+      // Omitting AAD on a 0x02 blob fails with DecryptionError
+      await expect(ClientCryptoService.decryptBytes(packed)).rejects.toThrow(DecryptionError);
+
+      // Instance bridge forwards AAD
+      const bridgeEnc = await clientCryptoService.encryptBytes(plain, undefined, aad);
+      expect(bridgeEnc[0]).toBe(0x02);
+      const bridgeDec = await clientCryptoService.decryptBytes(bridgeEnc, undefined, aad);
+      expect(Array.from(bridgeDec)).toEqual(Array.from(plain));
+    });
+
+    it('rejects AAD-bound decryption when version byte is not 0x02 or payload is too short', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const aad = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_1234567890abcdef');
+
+      await expect(
+        ClientCryptoService.decryptBytes(new Uint8Array(28), undefined, aad),
+      ).rejects.toThrow(DecryptionError);
+
+      const legacyPacked = await ClientCryptoService.encryptBytes(new Uint8Array([1, 2, 3, 4]));
+      // Ensure version byte is not accidentally 0x02
+      legacyPacked[0] = 0x01;
+      await expect(
+        ClientCryptoService.decryptBytes(legacyPacked, undefined, aad),
+      ).rejects.toThrow(DecryptionError);
+    });
   });
 });

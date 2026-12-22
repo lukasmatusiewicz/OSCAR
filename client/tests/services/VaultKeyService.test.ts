@@ -47,6 +47,7 @@ describe('VaultKeyService', () => {
           publicKey: expect.objectContaining({
             authenticatorSelection: expect.objectContaining({
               authenticatorAttachment: 'cross-platform',
+              userVerification: 'required',
             }),
           }),
         }),
@@ -58,6 +59,7 @@ describe('VaultKeyService', () => {
       expect(credentials.get).toHaveBeenCalledWith(
         expect.objectContaining({
           publicKey: expect.objectContaining({
+            userVerification: 'required',
             allowCredentials: [
               expect.objectContaining({
                 type: 'public-key',
@@ -67,6 +69,42 @@ describe('VaultKeyService', () => {
           }),
         }),
       );
+    });
+
+    it('persists actual authenticator transports from getTransports() and honors VITE_WEBAUTHN_RP_ID', async () => {
+      vi.stubEnv('VITE_WEBAUTHN_RP_ID', 'vault.oscar.example');
+      try {
+        const dek = VaultKeyService.generateDek();
+        const rawId = new Uint8Array([4, 5, 6, 7]).buffer;
+        const prfOutput = new Uint8Array(32).fill(0x55).buffer;
+        const credentials = {
+          create: vi.fn().mockResolvedValue({
+            rawId,
+            response: {
+              getTransports: () => ['nfc', 'hybrid', 'unsupported-transport'],
+            },
+            getClientExtensionResults: () => ({
+              prf: { enabled: true, results: { first: prfOutput } },
+            }),
+          }),
+          get: vi.fn(),
+        };
+
+        const slot = await VaultKeyService.enrollYubiKey(dek, 'NFC Key', [], { credentials });
+        expect(slot.transports).toEqual(['nfc', 'hybrid']);
+        expect(credentials.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            publicKey: expect.objectContaining({
+              rp: expect.objectContaining({ id: 'vault.oscar.example' }),
+              authenticatorSelection: expect.objectContaining({
+                userVerification: 'required',
+              }),
+            }),
+          }),
+        );
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
 
     it('falls back to credentials.get() during enrollment when create() only returns prf.enabled', async () => {
@@ -95,6 +133,7 @@ describe('VaultKeyService', () => {
       expect(credentials.get).toHaveBeenCalledWith(
         expect.objectContaining({
           publicKey: expect.objectContaining({
+            userVerification: 'required',
             allowCredentials: [
               expect.objectContaining({
                 type: 'public-key',

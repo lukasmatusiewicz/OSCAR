@@ -305,7 +305,10 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
         { text: 'Problemy przy bezsenności oraz insulinooporności', expected: 'bezsenności' },
         { text: 'Kardiolodzy i chirurdzy zlecili badanie', expected: 'Kardiolodzy' },
         { text: 'Onkolodzy oraz psychiatrzy na konsylium', expected: 'Onkolodzy' },
-        { text: 'Wizyta u okuliście lub dentyście nieaktualna, idę do lekarce', expected: 'okuliście' },
+        {
+          text: 'Wizyta u okuliście lub dentyście nieaktualna, idę do lekarce',
+          expected: 'okuliście',
+        },
         { text: 'Ortodonci i fizjoterapeuci przyjmują rano', expected: 'Ortodonci' },
         { text: 'Informacja o szczepionce dla pacjenta', expected: 'szczepionce' },
         { text: 'W szpitale lub na oddziale kod J18 przy pacjencie', expected: 'J18' },
@@ -589,6 +592,152 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
           `Unexpected HEALTH_DATA in "${text}": ${JSON.stringify(res.tokens)}`,
         ).toBe(false);
       }
+    });
+  });
+
+  describe('Security Audit S2 PII Engine Regression Tests', () => {
+    it('rejects order/ticket/ref IDs, dotted versions, room numbers, quantities, and small-digit runs as PHONE', () => {
+      const nonPhoneCases = [
+        'Order ORD-2026-000123 confirmed',
+        'Ticket reference 482913775 opened',
+        'Reference REF-123456789 pending',
+        'Invoice INV-2026-12345 paid',
+        'Support TKT-987654321 closed',
+        'Case 482913775 assigned',
+        'Tracking 501234567 shipped',
+        'PO-123456789 approved',
+        'Build 4.12.2026.1022 deployed',
+        'Version 4.12.2026 released',
+        'Bare 4.12.2026.1022 string',
+        'Room 1234 booked',
+        'Sala 1234 zajęta',
+        'Zimmer 1234 frei',
+        'Floor 1234',
+        'Processed 12345678 users today',
+        'Imported 123456789 rows and 987654321 bytes',
+        'Count: 501234567 items, 601234567 records, 701234567 files',
+        'Handled 801234567 requests and 901234567 tokens',
+        'Measured 123456789 meters, 123456789 km, 123456789 kg',
+        'Sequence 4 8 15 16 23 42 noted',
+        'Numbers 1 2 3 4 5 6 listed',
+        'Bare unformatted 000000000 without cue',
+      ];
+
+      for (const text of nonPhoneCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+
+      // Explicit phone context cues still detect bare digit runs
+      const cued = maskDeterministicPii('Tel: 482913775');
+      expect(cued.tokens.some((t) => t.type === 'PHONE' && t.originalValue === '482913775')).toBe(
+        true,
+      );
+      const cuedNo = maskDeterministicPii('Phone no. +48 601 234 567');
+      expect(
+        cuedNo.tokens.some((t) => t.type === 'PHONE' && t.originalValue === '+48 601 234 567'),
+      ).toBe(true);
+    });
+
+    it('detects fullwidth and zero-width Unicode-evaded phone numbers with exact spans and zero leaked digits', () => {
+      const fullwidthPhone =
+        '\uFF0B\uFF14\uFF19\u3000\uFF13\uFF10\u3000\uFF11\uFF12\uFF13\uFF14\uFF15\uFF16\uFF17\uFF18';
+      const fwText = `Kontakt ${fullwidthPhone} bitte`;
+      const fwRes = maskDeterministicPii(fwText);
+      expect(fwRes.tokens.some((t) => t.type === 'PHONE')).toBe(true);
+      const fwToken = fwRes.tokens.find((t) => t.type === 'PHONE')!;
+      expect(fwToken.originalValue).toBe(fullwidthPhone);
+      expect(fwRes.sanitizedText.replace(TOKEN_PATTERN, '')).not.toMatch(/[\d\uFF10-\uFF19]/);
+      expect(rehydrateTokens(fwRes.sanitizedText, fwRes.tokens)).toBe(fwText);
+
+      const zwPhone = '+49\u200B 30 123\u200D45\uFEFF678';
+      const zwText = `Call ${zwPhone} now`;
+      const zwRes = maskDeterministicPii(zwText);
+      expect(zwRes.tokens.some((t) => t.type === 'PHONE')).toBe(true);
+      const zwToken = zwRes.tokens.find((t) => t.type === 'PHONE')!;
+      expect(zwToken.originalValue).toBe(zwPhone);
+      expect(zwRes.sanitizedText.replace(TOKEN_PATTERN, '')).not.toMatch(/\d/);
+      expect(rehydrateTokens(zwRes.sanitizedText, zwRes.tokens)).toBe(zwText);
+
+      const fwPlPhone =
+        '\uFF0B\uFF14\uFF18 \uFF16\uFF10\uFF11 \uFF12\uFF13\uFF14 \uFF15\uFF16\uFF17';
+      const fwPlRes = maskDeterministicPii(`SMS ${fwPlPhone}`);
+      expect(fwPlRes.tokens.some((t) => t.type === 'PHONE')).toBe(true);
+      expect(fwPlRes.tokens.find((t) => t.type === 'PHONE')!.originalValue).toBe(fwPlPhone);
+      expect(fwPlRes.sanitizedText.replace(TOKEN_PATTERN, '')).not.toMatch(/[\d\uFF10-\uFF19]/);
+    });
+
+    it('detects German MRT, English cholesterol/glucose levels, and German Grippe without PERSON false positive', () => {
+      const mrtRes = maskDeterministicPii('Termin für ein MRT im Krankenhaus');
+      expect(mrtRes.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === 'MRT')).toBe(
+        true,
+      );
+
+      const bioCases = [
+        { text: 'Patient has high cholesterol', expected: 'high cholesterol' },
+        { text: 'Check cholesterol levels next month', expected: 'cholesterol levels' },
+        { text: 'Monitor blood glucose daily', expected: 'blood glucose' },
+        { text: 'Elevated glucose level noted', expected: 'Elevated glucose level' },
+        { text: 'Lab: glucose 140 mg/dL', expected: 'glucose 140 mg/dL' },
+        { text: 'Result cholesterol 240 reported', expected: 'cholesterol 240' },
+      ];
+      for (const { text, expected } of bioCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === expected),
+          `Expected HEALTH_DATA "${expected}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+
+      // Food/drink glucose trap must NOT trigger HEALTH_DATA
+      const glucoseDrink = maskDeterministicPii('Drink glucose 500 ml after race');
+      expect(glucoseDrink.tokens.some((t) => t.type === 'HEALTH_DATA')).toBe(false);
+
+      // German Grippe after preposition must be HEALTH_DATA and NOT trigger PERSON
+      const grippeRes = maskDeterministicPii('Nach der Grippe geht es besser.');
+      expect(
+        grippeRes.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === 'Grippe'),
+      ).toBe(true);
+      expect(grippeRes.tokens.some((t) => t.type === 'PERSON')).toBe(false);
+      expect(rehydrateTokens(grippeRes.sanitizedText, grippeRes.tokens)).toBe(
+        'Nach der Grippe geht es besser.',
+      );
+    });
+
+    it('excludes German street-name compounds from HEALTH_DATA', () => {
+      const streets = [
+        'Röntgenstraße 12',
+        'Krebsstraße 5',
+        'Allergieweg 3',
+        'Herzallee 9',
+        'Klinikplatz 1',
+      ];
+
+      for (const street of streets) {
+        const res = maskDeterministicPii(`Delivery to ${street}`);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `Unexpected HEALTH_DATA in "${street}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('avoids literal token collisions including nested [[PHONE_1]] and round-trips identically', () => {
+      const input = 'Literal [PHONE_1] and nested [[PHONE_1]] real phone: +49 30 12345678';
+      const res = maskDeterministicPii(input);
+
+      expect(res.tokens).toHaveLength(1);
+      expect(res.tokens[0].type).toBe('PHONE');
+      expect(res.tokens[0].token).toBe('[PHONE_2]');
+      expect(res.tokens[0].originalValue).toBe('+49 30 12345678');
+      expect(res.sanitizedText).toBe(
+        'Literal [PHONE_1] and nested [[PHONE_1]] real phone: [PHONE_2]',
+      );
+      expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
     });
   });
 });

@@ -450,12 +450,18 @@ export class GatewayClient {
 
   /**
    * Persists the user's VaultKeyBundle (wrapped key slots only; never plaintext DEK) to the gateway.
+   * When `expectedUpdatedAt` is provided, sends it for optimistic concurrency control (HTTP 409 on conflict).
    */
   public async saveVaultKeyBundle(
     bundle: VaultKeyBundle,
+    expectedUpdatedAt?: string | null,
     signal?: AbortSignal,
   ): Promise<VaultKeyBundle> {
-    const payload = VaultKeyBundleSchema.parse(bundle);
+    const validatedBundle = VaultKeyBundleSchema.parse(bundle);
+    const body =
+      expectedUpdatedAt !== undefined
+        ? { bundle: validatedBundle, expectedUpdatedAt }
+        : validatedBundle;
     const url = this.formatUrl('/api/vault/keys');
     const start = Date.now();
     logger.info('GatewayClient', `Outbound PUT ${url}`);
@@ -465,7 +471,7 @@ export class GatewayClient {
       response = await this.fetchImpl(url, {
         method: 'PUT',
         headers: await this.buildHeaders(),
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {

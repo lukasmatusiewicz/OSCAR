@@ -46,6 +46,16 @@ export class VaultStorageService {
   }
 
   /**
+   * Computes AES-256-GCM Additional Authenticated Data (AAD) binding an encrypted blob
+   * to the active user UID and document ID (`oscar-blob-v1|<uid>|<docId>`).
+   * Falls back to `'local-dev-user'` only in local dev / E2E environments without Firebase Auth.
+   */
+  public static getBlobAad(docId: string): Uint8Array {
+    const uid = getAuthenticatedUid() ?? 'local-dev-user';
+    return new TextEncoder().encode(`oscar-blob-v1|${uid}|${docId}`);
+  }
+
+  /**
    * Uploads encrypted binary bytes for a document.
    * Returns the storage path used.
    */

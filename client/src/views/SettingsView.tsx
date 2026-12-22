@@ -93,7 +93,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ? VaultKeyService.addSlotToBundle(bundle, newSlot)
         : VaultKeyService.createVaultKeyBundle(newSlot);
 
-      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle);
+      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle, bundle?.updatedAt ?? null);
       onBundleUpdated(saved);
       setYubiKeyLabel('');
       setStatusMessage(`Enrolled hardware key "${newSlot.label}".`);
@@ -130,7 +130,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         ? VaultKeyService.replaceRecoverySlot(bundle, recoverySlot)
         : VaultKeyService.createVaultKeyBundle(recoverySlot);
 
-      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle);
+      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle, bundle?.updatedAt ?? null);
       onBundleUpdated(saved);
       setPassphrase('');
       setConfirmPassphrase('');
@@ -151,7 +151,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsBusy(true);
     try {
       const nextBundle = VaultKeyService.removeSlotFromBundle(bundle, slot.id);
-      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle);
+      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle, bundle.updatedAt);
       onBundleUpdated(saved);
       setStatusMessage(`Removed key slot "${slot.label}".`);
     } catch (err: unknown) {
@@ -168,7 +168,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsBusy(true);
     try {
       const nextBundle = VaultKeyService.relabelSlotInBundle(bundle, slotId, editingLabel);
-      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle);
+      const saved = await gatewayClient.saveVaultKeyBundle(nextBundle, bundle.updatedAt);
       onBundleUpdated(saved);
       setEditingSlotId(null);
       setEditingLabel('');

@@ -1,6 +1,7 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import { PrivacyLabView } from '../../src/views/PrivacyLabView';
+import * as oscarShared from '@oscar/shared';
 import { maskDeterministicPii, type PIIType } from '@oscar/shared';
 
 const ALL_PII_TYPES: readonly PIIType[] = [
@@ -157,7 +158,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(panel).toHaveTextContent(/\(empty input\)/i);
   });
 
-  it('handles singular token label, repeated entities, unknown bracket tokens, and rehydration mismatch', () => {
+  it('handles singular token label, repeated entities, unknown bracket tokens, and literal token collision avoidance', () => {
     render(<PrivacyLabView />);
 
     const input = screen.getByTestId('privacy-lab-input');
@@ -176,11 +177,29 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(maskedOutput).toHaveTextContent('[PHONE_99]');
     expect(maskedOutput).toHaveTextContent('[EMAIL_1]');
 
-    // Rehydration mismatch when literal [EMAIL_1] collides with detected token
+    // Literal [EMAIL_1] does not collide with real alice@example.com (assigned [EMAIL_2])
+    const literalSample = 'Literal [EMAIL_1] plus real alice@example.com';
     fireEvent.change(input, {
-      target: { value: 'Literal [EMAIL_1] plus real alice@example.com' },
+      target: { value: literalSample },
     });
+    expect(maskedOutput).toHaveTextContent('[EMAIL_1]');
+    expect(maskedOutput).toHaveTextContent('[EMAIL_2]');
     fireEvent.click(screen.getByTestId('verify-rehydration-toggle'));
+    const panel = screen.getByTestId('rehydration-verification-panel');
+    expect(panel).toHaveTextContent(/PASS/i);
+    expect(panel).toHaveTextContent(/exact match/i);
+    expect(panel).toHaveTextContent(literalSample);
+  });
+
+  it('displays FAIL mismatch banner when rehydrateTokens returns a mismatched string', () => {
+    vi.spyOn(oscarShared, 'rehydrateTokens').mockReturnValue('Email corrupted@example.com');
+
+    render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input');
+    fireEvent.change(input, { target: { value: 'Email alice@example.com' } });
+    fireEvent.click(screen.getByTestId('verify-rehydration-toggle'));
+
     const panel = screen.getByTestId('rehydration-verification-panel');
     expect(panel).toHaveTextContent(/FAIL/i);
     expect(panel).toHaveTextContent(/Mismatch detected/i);

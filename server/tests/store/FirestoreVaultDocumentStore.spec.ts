@@ -169,6 +169,76 @@ describe('FirestoreVaultDocumentStore & VaultDocumentStore', () => {
         'FirestoreVaultDocumentStore connection verification failed',
       );
     });
+
+    it('deletes Cloud Storage blob at deterministic path, ignores 404, and rethrows non-404 errors', async () => {
+      const { firestore } = createMockFirestore();
+      const deleteFn = vi.fn().mockResolvedValueOnce(undefined);
+      const fileFn = vi.fn().mockReturnValue({ delete: deleteFn });
+      const bucketFn = vi.fn().mockReturnValue({ file: fileFn });
+
+      const store = new FirestoreVaultDocumentStore({
+        firestore,
+        bucketName: 'oscar-test-bucket',
+        storage: { bucket: bucketFn } as never,
+      });
+
+      const docId = 'doc_storage_0123456789abcd';
+      await store.deleteBlob('uid-alice', docId);
+      expect(bucketFn).toHaveBeenCalledWith('oscar-test-bucket');
+      expect(fileFn).toHaveBeenCalledWith(`users/uid-alice/vault/blobs/${docId}.enc`);
+      expect(deleteFn).toHaveBeenCalledWith({ ignoreNotFound: true });
+
+      // 404 thrown by SDK is ignored cleanly
+      deleteFn.mockRejectedValueOnce(Object.assign(new Error('Not Found'), { code: 404 }));
+      await expect(store.deleteBlob('uid-alice', docId)).resolves.toBeUndefined();
+
+      // Non-404 error is logged and rethrown
+      deleteFn.mockRejectedValueOnce(Object.assign(new Error('Permission denied'), { code: 403 }));
+      await expect(store.deleteBlob('uid-alice', docId)).rejects.toThrow('Permission denied');
+
+      // storage/object-not-found code and string '404' are ignored cleanly; non-object error rethrows
+      deleteFn.mockRejectedValueOnce(
+        Object.assign(new Error('Object missing'), { code: 'storage/object-not-found' }),
+      );
+      await expect(store.deleteBlob('uid-alice', docId)).resolves.toBeUndefined();
+
+      deleteFn.mockRejectedValueOnce('raw-storage-failure');
+      await expect(store.deleteBlob('uid-alice', docId)).rejects.toBe('raw-storage-failure');
+
+      deleteFn.mockRejectedValueOnce(null);
+      await expect(store.deleteBlob('uid-alice', docId)).rejects.toBeNull();
+
+      // Resolves bucketName from FIREBASE_STORAGE_BUCKET and VITE_FIREBASE_STORAGE_BUCKET
+      const origBucket = process.env.FIREBASE_STORAGE_BUCKET;
+      const origViteBucket = process.env.VITE_FIREBASE_STORAGE_BUCKET;
+      process.env.FIREBASE_STORAGE_BUCKET = 'env-bucket';
+      try {
+        const envStore = new FirestoreVaultDocumentStore({
+          firestore,
+          storage: { bucket: bucketFn } as never,
+        });
+        deleteFn.mockResolvedValueOnce(undefined);
+        await envStore.deleteBlob('uid-alice', docId);
+        expect(bucketFn).toHaveBeenCalledWith('env-bucket');
+
+        delete process.env.FIREBASE_STORAGE_BUCKET;
+        process.env.VITE_FIREBASE_STORAGE_BUCKET = 'vite-env-bucket';
+        deleteFn.mockResolvedValueOnce(undefined);
+        await envStore.deleteBlob('uid-alice', docId);
+        expect(bucketFn).toHaveBeenCalledWith('vite-env-bucket');
+      } finally {
+        if (origBucket !== undefined) {
+          process.env.FIREBASE_STORAGE_BUCKET = origBucket;
+        } else {
+          delete process.env.FIREBASE_STORAGE_BUCKET;
+        }
+        if (origViteBucket !== undefined) {
+          process.env.VITE_FIREBASE_STORAGE_BUCKET = origViteBucket;
+        } else {
+          delete process.env.VITE_FIREBASE_STORAGE_BUCKET;
+        }
+      }
+    });
   });
 
   describe('VaultDocumentStore (in-memory)', () => {

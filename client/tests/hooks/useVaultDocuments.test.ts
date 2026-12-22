@@ -3,7 +3,7 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { EncryptedDocumentEntity } from '@oscar/shared';
 import { useVaultDocuments } from '../../src/hooks/useVaultDocuments';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
-import { gatewayClient } from '../../src/services/GatewayClient';
+import { gatewayClient, GatewayError } from '../../src/services/GatewayClient';
 import { VaultStorageService } from '../../src/services/VaultStorageService';
 
 describe('useVaultDocuments', () => {
@@ -259,5 +259,87 @@ describe('useVaultDocuments', () => {
     });
     expect(rejectedTxt).toBeNull();
     expect(result.current.error).toMatch(/only pdf and epub/i);
+  });
+
+  it('ignores 404/object-not-found on blob delete but surfaces unexpected deletion errors', async () => {
+    const docId = 'doc_deltest_0123456789abcd';
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([]);
+    const { result } = renderHook(() => useVaultDocuments(true));
+
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    // 404 on blob delete is tolerated and metadata deletion proceeds
+    vi.spyOn(VaultStorageService, 'deleteBlob').mockRejectedValueOnce(
+      new GatewayError('Blob not found', 404),
+    );
+    const deleteDocSpy = vi.spyOn(gatewayClient, 'deleteVaultDocument').mockResolvedValueOnce(true);
+    let ok = false;
+    await act(async () => {
+      ok = await result.current.deleteDocument(docId);
+    });
+    expect(ok).toBe(true);
+    expect(deleteDocSpy).toHaveBeenCalledWith(docId);
+
+    // Non-404 blob delete error aborts and surfaces the error cleanly
+    deleteDocSpy.mockClear();
+    vi.spyOn(VaultStorageService, 'deleteBlob').mockRejectedValueOnce(
+      new Error('Cloud Storage unavailable'),
+    );
+    await act(async () => {
+      ok = await result.current.deleteDocument(docId);
+    });
+    expect(ok).toBe(false);
+    expect(result.current.error).toBe('Cloud Storage unavailable');
+    expect(deleteDocSpy).not.toHaveBeenCalled();
+
+    // storage/object-not-found Firebase error is also tolerated
+    vi.spyOn(VaultStorageService, 'deleteBlob').mockRejectedValueOnce(
+      Object.assign(new Error('No such object'), { code: 'storage/object-not-found' }),
+    );
+    vi.spyOn(gatewayClient, 'deleteVaultDocument').mockResolvedValueOnce(true);
+    await act(async () => {
+      ok = await result.current.deleteDocument(docId);
+    });
+    expect(ok).toBe(true);
+  });
+
+  it('encrypts uploaded blobs with AAD and decrypts them with matching docId AAD', async () => {
+    const pdfBytes = new TextEncoder().encode('%PDF-1.7 aad-hook-test');
+    const pdfFile = new File([pdfBytes], 'secret.pdf', { type: 'application/pdf' });
+    Object.defineProperty(pdfFile, 'arrayBuffer', {
+      value: async () =>
+        pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength),
+    });
+
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([]);
+    const { result } = renderHook(() => useVaultDocuments(true));
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
+
+    let storedEncrypted: Uint8Array = new Uint8Array();
+    vi.spyOn(gatewayClient, 'createVaultDocument').mockImplementationOnce(async (input) => ({
+      id: input.id ?? 'doc_aad_0123456789abcdef',
+      encryptedMetadata: input.encryptedMetadata,
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    }));
+    vi.spyOn(VaultStorageService, 'uploadBlob').mockImplementationOnce(async (_id, bytes) => {
+      storedEncrypted = bytes;
+      return 'users/local/vault/blobs/aad.enc';
+    });
+
+    let created: EncryptedDocumentEntity | null = null;
+    await act(async () => {
+      created = await result.current.uploadDocument({ file: pdfFile });
+    });
+    expect(created).not.toBeNull();
+    expect(storedEncrypted[0]).toBe(0x02);
+
+    vi.spyOn(VaultStorageService, 'downloadBlob').mockResolvedValueOnce(storedEncrypted);
+    const decrypted = await result.current.decryptDocumentBytes(created!.id);
+    expect(Array.from(decrypted)).toEqual(Array.from(pdfBytes));
   });
 });

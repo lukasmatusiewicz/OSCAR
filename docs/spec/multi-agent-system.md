@@ -182,6 +182,18 @@ To prevent brittle, example-overfitted implementations from passing review:
 2. **Anti-Example-Overfitting Rule:** Makers MUST NOT overfit rules, parsers, regexes, lexicons, or validators to only the sample words or test cases cited in a prompt (for example, matching only `onkolog`/`kardiolog` while missing `pediatra`/`neurolog`/`dermatolog`).
 3. **Generalization Verification:** Makers MUST verify generalization using **unseen domain examples** and both **false-positive** and **false-negative** edge cases before submitting work for QA review.
 
+### 4.10 Cross-Model Read-Only Security Audit
+Prior to first production deployment and at major milestones, the Supervisor runs an independent **read-only** security audit using a **different model family** from the implementation Makers to counter shared blind spots:
+1. **Model Diversity:** The auditing session MUST use a different model family than the Makers that authored the code under review.
+2. **Strict Read-Only Scope:** The cross-model auditor operates strictly in read-only mode (no source, test, or config writes; no secret/credential access; zero PII exposure per §6).
+3. **Finding Remediation:** Verified findings are triaged by severity and tracked through standard Maker-Checker PRs on task branches, with Supervisor approval required before any merge to `main`.
+
+### 4.11 Mandatory Regression Tests for Uncovered Bugs
+Every defect fix discovered via manual testing, browser E2E, or security audit MUST ship with dedicated regression tests reproducing the exact defect class:
+1. **Defect-Class Reproduction:** Regression tests must fail against the unpatched behavior and cover the underlying defect class rather than only a single reported input string (consistent with §4.9).
+2. **CI Enforcement:** All regression tests must live in the appropriate CI-executed suite (`server/tests/`, `client/tests/`, `tests/firestore/`, or `e2e/`) and pass under CI before PR handover.
+3. **Holdout Isolation:** If a fix responds to a `.eval-harness/` failure, Makers remain bound by §4.7 Context Blindness and must not read or modify `.eval-harness/*.holdout.spec.ts`.
+
 ---
 
 ## 5. Constitutional Guardrails & Autonomous Rule Enforcement (Anti-Sycophancy)

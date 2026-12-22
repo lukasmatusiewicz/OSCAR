@@ -290,6 +290,8 @@ const EXCLUDED_NAME_WORDS = new Set([
   'notatka',
   'telefon',
   'kontakt',
+  'grippe',
+  'nach',
   'przekaż',
   'numer',
   'nummer',
@@ -1533,16 +1535,19 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
+  const STREET_COMPOUND_SUFFIX_REGEX = /(?:straße|strasse|platz|allee|weg|gasse|ring|chaussee)$/iu;
+
   // 4d. Prefix-free PL/DE/EN medical morphology (specialties, diagnostics/procedures, pathologies)
   const specialtyMorphRegex = new RegExp(`${U_LEFT}${MEDICAL_SPECIALTY_CORE}${U_RIGHT}`, 'giu');
   for (const m of normalized.matchAll(specialtyMorphRegex)) {
     if (m.index !== undefined) {
+      if (STREET_COMPOUND_SUFFIX_REGEX.test(m[0])) continue;
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
     }
   }
 
   const diagnosticAcronymRegex =
-    /(?<![\p{L}\p{N}])(?:USG|RTG|EKG|ECG|EEG|EMG|MRI|CT|PET)(?![\p{L}\p{N}])/gu;
+    /(?<![\p{L}\p{N}])(?:USG|RTG|EKG|ECG|EEG|EMG|MRI|MRT|CT|PET)(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(diagnosticAcronymRegex)) {
     if (m.index !== undefined) {
       const windowText = normalized.slice(
@@ -1593,7 +1598,10 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       ) {
         continue;
       }
-      if (/^(?:PET|CT|MRI)\s+scan$/u.test(m[0])) {
+      if (STREET_COMPOUND_SUFFIX_REGEX.test(m[0])) {
+        continue;
+      }
+      if (/^(?:PET|CT|MRI|MRT)\s+scan$/u.test(m[0])) {
         continue;
       }
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -1743,6 +1751,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'bandscheibenvorfall',
     'fraktur\\p{L}*',
     'fieber',
+    'grippe\\p{L}*',
     'infekt\\p{L}*',
     'erkältung\\p{L}*',
     'schnupfen',
@@ -1868,6 +1877,9 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
         Math.max(0, m.index - 45),
         Math.min(normalized.length, m.index + m[0].length + 45),
       );
+      if (STREET_COMPOUND_SUFFIX_REGEX.test(m[0])) {
+        continue;
+      }
       if (
         (valLower.includes('cancer') || valLower.includes('krebs') || valLower.startsWith('rak')) &&
         /\b(?:zodiac|astrolog\p{L}*|horoscope|horoskop|sternzeichen|zodiak\p{L}*|constellation|star\s+sign|zupa|zup\p{L}*|rzeczny|flusskrebs|krebssuppe|krebsgang)\b/iu.test(
@@ -1946,8 +1958,22 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const namedBiomarkerRegex =
-    /(?<![\p{L}\p{N}])(?:ferritin|ferrytyn\p{L}*|hemoglobin\p{L}*|hämoglobin\p{L}*|creatinin\p{L}*|kreatynin\p{L}*|troponin\p{L}*|bilirubin\p{L}*|cholesterol\p{L}*|trigliceryd\p{L}*|triglycerid\p{L}*|leukocyt\p{L}*|erytrocyt\p{L}*|thrombozyt\p{L}*)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L|G\/L|T\/L|K\/µL))?(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}])(?:ferritin|ferrytyn\p{L}*|hemoglobin\p{L}*|hämoglobin\p{L}*|creatinin\p{L}*|kreatynin\p{L}*|troponin\p{L}*|bilirubin\p{L}*|cholesterol\p{L}*|cholesterin\p{L}*|glucose|glukoz\p{L}*|glukos\p{L}*|trigliceryd\p{L}*|triglycerid\p{L}*|leukocyt\p{L}*|erytrocyt\p{L}*|thrombozyt\p{L}*)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L|G\/L|T\/L|K\/µL))?(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(namedBiomarkerRegex)) {
+    if (m.index !== undefined) {
+      const mEnd = m.index + m[0].length;
+      const valLower = m[0].toLowerCase();
+      if (/^(?:glucos|glukos|glukoz)/.test(valLower)) {
+        const afterBio = normalized.slice(mEnd, Math.min(normalized.length, mEnd + 8));
+        if (/^\s*(?:ml|l|g|kg|oz|cups?|tbsp|tsp)(?!\p{L})/iu.test(afterBio)) continue;
+      }
+      pushMappedMatch('HEALTH_DATA', m.index, mEnd);
+    }
+  }
+
+  const qualitativeBiomarkerRegex =
+    /(?<![\p{L}\p{N}])(?:(?:high|low|elevated|raised|reduced|normal|abnormal|total|ldl|hdl|fasting|blood|serum)\s+(?:cholesterol|glucose)(?:\s+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))?|(?:cholesterol|glucose)\s+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(qualitativeBiomarkerRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
     }
@@ -2090,17 +2116,68 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   // 6. PHONE (Priority 7 — libphonenumber-js + guarded regex fallback)
+  const hasPhoneCueBefore = (start: number): boolean => {
+    const beforeCueSlice = normalized.slice(Math.max(0, start - 32), start);
+    return /(?:^|[^\p{L}\p{N}])(?:tel\.?|telefon(?:nummer|nr\.?)?|phone(?:\s*(?:no\.?|nr\.?|number))?|mobile?|handy|fax|call|zadzwo[nń]|anrufen|sms|whatsapp)\s*[:#-]?\s*$/iu.test(
+      beforeCueSlice,
+    );
+  };
+
+  const nonPhonePrefixRegex =
+    /(?:^|[^\p{L}\p{N}])(?:ord|ref|inv|tkt|sku|req|bug|ticket|order|reference|case|invoice|id|po|tracking|build|version|ver|release|room|sala|pok[oó]j|zimmer|floor|pi[eę]tro|etage|ext)(?:\s*(?:no|nr|number|num|id)\.?)?(?:-\d+)*\.?\s*[:#-]?\s*$/iu;
+
   const isExcludedPhoneCandidate = (candidate: string, start: number, end: number): boolean => {
     const trimmed = candidate.trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return true;
     if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(trimmed)) return true;
     if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed)) return true;
+
+    const hasExplicitPhoneCue = hasPhoneCueBefore(start) || /^\s*(?:\+|00)/.test(trimmed);
+
+    // Dotted build/version strings (3+ dots / 4+ numeric segments, or 2+ dots with version context)
+    let dotRunStart = start;
+    while (dotRunStart > 0 && /[\d.]/.test(normalized[dotRunStart - 1])) dotRunStart--;
+    let dotRunEnd = end;
+    while (dotRunEnd < normalized.length && /[\d.]/.test(normalized[dotRunEnd])) dotRunEnd++;
+    const dotRun = normalized.slice(dotRunStart, dotRunEnd).replace(/^\.+|\.+$/g, '');
+    if (/^\d+(?:\.\d+){3,}$/.test(dotRun) && !hasExplicitPhoneCue) return true;
+
     const beforeSlice = normalized.slice(Math.max(0, start - 4), start);
     if (/(?:[$€£¥]|zł)\s*$/iu.test(beforeSlice)) return true;
-    const afterSlice = normalized.slice(end, Math.min(normalized.length, end + 12));
-    if (/^\s*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro)(?!\p{L}))/iu.test(afterSlice)) {
+
+    const beforeContext = normalized.slice(Math.max(0, start - 40), start);
+    if (!hasExplicitPhoneCue) {
+      if (nonPhonePrefixRegex.test(beforeContext)) return true;
+      if (
+        /^\d+(?:\.\d+){2,}$/.test(dotRun) &&
+        /(?:^|[^\p{L}\p{N}])(?:build|version|ver|release|v)\.?[\s:#-]*$/iu.test(
+          normalized.slice(Math.max(0, dotRunStart - 20), dotRunStart),
+        )
+      ) {
+        return true;
+      }
+      // Reject segments embedded inside alphanumeric-hyphen IDs (e.g., ORD-2026-000123, REF-123456789)
+      if (/(?:^|[^\p{L}\p{N}])[a-z]{2,6}(?:-\d+)*-$/iu.test(beforeContext)) return true;
+    }
+
+    const afterSlice = normalized.slice(end, Math.min(normalized.length, end + 24));
+    if (
+      /^\s*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro|users?|items?|bytes?|kb|mb|gb|tb|rows?|records?|files?|requests?|tokens?|views?|dollars?|meters?|metres?|km|kg|mg|ml|cm|mm|px|ms|sec(?:onds?)?|min(?:utes?)?|hours?|days?|points?|pts|downloads?|clicks?|visits?|sessions?|errors?|lines?|words?|chars?|characters?|pages?|entries?|events?|messages?|orders?|tickets?|seats?|units?|percent)(?!\p{L}))/iu.test(
+        afterSlice,
+      )
+    ) {
       return true;
     }
+
+    // Space-separated small-digit sequences (e.g., "4 8 15 16 23 42")
+    if (!hasExplicitPhoneCue && /^\d+(?:\s+\d+){3,}$/.test(trimmed)) {
+      const groups = trimmed.split(/\s+/);
+      const smallGroups = groups.filter((g) => g.length <= 2).length;
+      if (smallGroups / groups.length >= 0.75) {
+        return true;
+      }
+    }
+
     return false;
   };
 
@@ -2109,10 +2186,12 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     ...findPhoneNumbersInText(normalized),
     ...DEFAULT_PHONE_COUNTRIES.flatMap((country) => findPhoneNumbersInText(normalized, country)),
   ];
+  const validLibPhoneSpans: Array<{ start: number; end: number }> = [];
   for (const hit of libPhoneHits) {
     if (!hit.number.isValid()) continue;
     const rawSpan = normalized.slice(hit.startsAt, hit.endsAt);
     if (isExcludedPhoneCandidate(rawSpan, hit.startsAt, hit.endsAt)) continue;
+    validLibPhoneSpans.push({ start: hit.startsAt, end: hit.endsAt });
     pushMappedMatch('PHONE', hit.startsAt, hit.endsAt);
   }
 
@@ -2140,9 +2219,16 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   for (const m of normalized.matchAll(phoneRegex)) {
     if (m.index !== undefined) {
       const end = m.index + m[0].length;
-      if (!isExcludedPhoneCandidate(m[0], m.index, end)) {
-        pushMappedMatch('PHONE', m.index, end);
+      if (isExcludedPhoneCandidate(m[0], m.index, end)) continue;
+      // Require explicit phone context cues for unformatted bare digit runs rejected by libphonenumber-js
+      const isBareDigitRun = /^\d+$/.test(m[0]);
+      if (isBareDigitRun) {
+        const coveredByLibPhone = validLibPhoneSpans.some((s) => m.index! < s.end && end > s.start);
+        if (!coveredByLibPhone && !hasPhoneCueBefore(m.index)) {
+          continue;
+        }
       }
+      pushMappedMatch('PHONE', m.index, end);
     }
   }
 
@@ -2577,6 +2663,13 @@ export function processMatches(text: string, rawMatches: RawMatch[]): Sanitizati
   const typeCounters: Record<string, number> = {};
   const tokens: PIITokenMap[] = [];
 
+  // Collect literal [TYPE_N] substrings already present in text to avoid token collisions
+  const reservedTokens = new Set<string>();
+  const literalTokenPattern = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
+  for (const m of text.matchAll(literalTokenPattern)) {
+    reservedTokens.add(m[0].normalize('NFKC'));
+  }
+
   // Assign tokens in reading order (ascending startIndex) for consistent numbering
   const matchesInOrder = [...nonOverlapping].sort((a, b) => a.startIndex - b.startIndex);
 
@@ -2586,8 +2679,13 @@ export function processMatches(text: string, rawMatches: RawMatch[]): Sanitizati
     let assignedToken = entityToToken.get(normalizedKey);
 
     if (!assignedToken) {
-      typeCounters[match.type] = (typeCounters[match.type] || 0) + 1;
-      assignedToken = `[${match.type}_${typeCounters[match.type]}]`;
+      let nextCounter = (typeCounters[match.type] || 0) + 1;
+      while (reservedTokens.has(`[${match.type}_${nextCounter}]`)) {
+        nextCounter++;
+      }
+      typeCounters[match.type] = nextCounter;
+      assignedToken = `[${match.type}_${nextCounter}]`;
+      reservedTokens.add(assignedToken);
       entityToToken.set(normalizedKey, assignedToken);
     }
 

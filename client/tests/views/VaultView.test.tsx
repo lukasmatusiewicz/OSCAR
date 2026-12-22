@@ -262,7 +262,12 @@ describe('VaultView', () => {
 
   it('labels EPUB documents clearly and opens RAM download panel with original filename', async () => {
     const epubBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
-    const encryptedEpubBytes = await ClientCryptoService.encryptBytes(epubBytes);
+    const epubDocId = 'doc_epubdoc_0123456789a';
+    const encryptedEpubBytes = await ClientCryptoService.encryptBytes(
+      epubBytes,
+      undefined,
+      VaultStorageService.getBlobAad(epubDocId),
+    );
     const epubMeta = await ClientCryptoService.encrypt({
       title: 'Security Handbook',
       collection: 'Books',

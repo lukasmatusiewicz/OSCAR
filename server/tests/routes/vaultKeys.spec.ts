@@ -239,5 +239,35 @@ describe('Vault Keys Routes (/api/vault/keys)', () => {
       const res = await inProcessApp(app).get('/api/vault/keys');
       expect(res.status).toBe(500);
     });
+
+    it('supports optimistic concurrency with { bundle, expectedUpdatedAt } returning 200 or 409 BUNDLE_CONFLICT', async () => {
+      const vaultKeyStore = new VaultKeyStore();
+      const app = createApp({ taskStore: new TaskStore(), vaultKeyStore });
+      const client = inProcessApp(app);
+
+      const bundleV1 = createValidBundle();
+      const bundleV2: VaultKeyBundle = {
+        ...bundleV1,
+        updatedAt: '2026-12-17T08:00:00.000Z',
+      };
+
+      const createRes = await client
+        .put<{ bundle: VaultKeyBundle }>('/api/vault/keys')
+        .send({ bundle: bundleV1, expectedUpdatedAt: null });
+      expect(createRes.status).toBe(200);
+      expect(createRes.body.bundle).toEqual(bundleV1);
+
+      const conflictRes = await client
+        .put<{ code: string }>('/api/vault/keys')
+        .send({ bundle: bundleV2, expectedUpdatedAt: null });
+      expect(conflictRes.status).toBe(409);
+      expect(conflictRes.body.code).toBe('BUNDLE_CONFLICT');
+
+      const updateRes = await client
+        .put<{ bundle: VaultKeyBundle }>('/api/vault/keys')
+        .send({ bundle: bundleV2, expectedUpdatedAt: bundleV1.updatedAt });
+      expect(updateRes.status).toBe(200);
+      expect(updateRes.body.bundle).toEqual(bundleV2);
+    });
   });
 });
