@@ -2,9 +2,14 @@ rules_version = '2';
 
 service cloud.firestore {
   match /databases/{database}/documents {
+    // Replace 'REPLACE_WITH_OWNER_UID' with the single owner's Firebase Auth UID before deploying.
+    function ownerUid() {
+      return 'REPLACE_WITH_OWNER_UID';
+    }
+
     // Owner-isolated user namespace (e.g. profile/settings, keys/wrap for v1.5b)
     match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if request.auth != null && request.auth.uid == userId && request.auth.uid == ownerUid();
     }
 
     // Default deny: blocks all direct client access to server-managed collections
