@@ -21,7 +21,7 @@ describe('Firebase Storage Security Rules (v1.5c)', () => {
     testEnv = await initializeTestEnvironment({
       projectId: PROJECT_ID,
       storage: {
-        rules: readFileSync(RULES_PATH, 'utf8'),
+        rules: readFileSync(RULES_PATH, 'utf8').replaceAll('REPLACE_WITH_OWNER_UID', 'uid-a'),
       },
     });
   });
@@ -62,6 +62,15 @@ describe('Firebase Storage Security Rules (v1.5c)', () => {
       await assertFails(ref.putString('cross-user-write', 'raw'));
       await assertFails(ref.delete());
     });
+
+    it('denies non-owner authenticated user (uid-b) writes even under users/uid-b/vault/blobs/doc_b.enc', async () => {
+      const storage = testEnv.authenticatedContext('uid-b').storage();
+      const ref = storage.ref('users/uid-b/vault/blobs/doc_b.enc');
+
+      await assertFails(
+        ref.put(new Uint8Array([1, 2, 3, 4]), { contentType: 'application/octet-stream' })
+      );
+    });
   });
 
   describe('Non-vault paths (default deny)', () => {
@@ -85,8 +94,17 @@ describe('Firebase Storage Security Rules (v1.5c)', () => {
 
       await assertSucceeds(ref.getMetadata());
       await assertSucceeds(ref.getDownloadURL());
-      await assertSucceeds(ref.put(new Uint8Array([1, 2, 3, 4])));
+      await assertSucceeds(
+        ref.put(new Uint8Array([1, 2, 3, 4]), { contentType: 'application/octet-stream' })
+      );
       await assertSucceeds(ref.delete());
+    });
+
+    it('denies owner (uid-a) writes with disallowed contentType', async () => {
+      const storage = testEnv.authenticatedContext('uid-a').storage();
+      const ref = storage.ref(VAULT_BLOB_PATH);
+
+      await assertFails(ref.put(new Uint8Array([1, 2, 3, 4]), { contentType: 'text/plain' }));
     });
   });
 });

@@ -25,6 +25,17 @@ export interface FirebaseAuthOptions {
   allowedUid?: string;
   verifyIdToken?: VerifyIdTokenFn;
   nodeEnv?: string;
+  allowAuthBypass?: boolean;
+}
+
+/**
+ * Determines whether the server is running in a production runtime.
+ * Checks both `NODE_ENV === 'production'` and Cloud Run's `K_SERVICE` indicator.
+ */
+export function isProductionRuntime(nodeEnv?: string): boolean {
+  return (
+    (nodeEnv ?? process.env.NODE_ENV) === 'production' || Boolean(process.env.K_SERVICE?.trim())
+  );
 }
 
 function getAdminApp(): App {
@@ -32,7 +43,8 @@ function getAdminApp(): App {
   if (apps.length > 0) {
     return apps[0] as App;
   }
-  const projectId = process.env.FIREBASE_PROJECT_ID?.trim();
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim() || '';
   return projectId ? initializeApp({ projectId }) : initializeApp();
 }
 
@@ -45,9 +57,12 @@ const defaultVerifyIdToken: VerifyIdTokenFn = async (token: string) => {
  * Creates an Express middleware enforcing single-user Firebase ID token verification
  * against the configured `ALLOWED_USER_UID` allowlist.
  *
- * - In production (`NODE_ENV === 'production'`), fails closed if `ALLOWED_USER_UID` is unset/empty.
- * - Outside production, bypasses auth when `ALLOWED_USER_UID` is unset/empty to preserve local dev/E2E workflows.
- * - When `ALLOWED_USER_UID` is set (or in production), requires `Authorization: Bearer <token>`,
+ * - In production (`isProductionRuntime()`), ALWAYS fails closed if `ALLOWED_USER_UID` is unset/empty,
+ *   even if `OSCAR_ALLOW_AUTH_BYPASS=1` is set.
+ * - Outside production, bypasses auth (`LOCAL_DEV_USER_UID`) ONLY when explicitly opted in via
+ *   `options.allowAuthBypass === true` or `OSCAR_ALLOW_AUTH_BYPASS === '1'`.
+ * - Otherwise, returns HTTP 500 `AUTH_MISCONFIGURED` so misconfigured servers never silently accept traffic.
+ * - When `ALLOWED_USER_UID` is set, requires `Authorization: Bearer <token>`,
  *   verifies the token via `firebase-admin/auth`, and enforces `decodedToken.uid === ALLOWED_USER_UID`.
  */
 export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}): RequestHandler {
@@ -58,11 +73,21 @@ export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}):
     const allowedUid = (options.allowedUid ?? process.env.ALLOWED_USER_UID ?? '').trim();
 
     if (allowedUid.length === 0) {
-      if (nodeEnv === 'production') {
-        logger.error('Auth', 'ALLOWED_USER_UID is not configured in production', {
-          method: req.method,
-          path: req.path,
-        });
+      const isProd = isProductionRuntime(nodeEnv);
+      const bypassEnabled =
+        !isProd && (options.allowAuthBypass ?? process.env.OSCAR_ALLOW_AUTH_BYPASS === '1');
+
+      if (!bypassEnabled) {
+        logger.error(
+          'Auth',
+          isProd
+            ? 'ALLOWED_USER_UID is not configured in production'
+            : 'ALLOWED_USER_UID is not configured and auth bypass is disabled',
+          {
+            method: req.method,
+            path: req.path,
+          },
+        );
         res.status(500).json({
           error: 'Internal server error',
           code: 'AUTH_MISCONFIGURED',
@@ -71,7 +96,7 @@ export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}):
         return;
       }
 
-      // Local dev / test bypass when ALLOWED_USER_UID is unset outside production
+      // Explicit local dev / test bypass when ALLOWED_USER_UID is unset outside production
       req.auth = { uid: LOCAL_DEV_USER_UID };
       res.locals.userUid = LOCAL_DEV_USER_UID;
       next();

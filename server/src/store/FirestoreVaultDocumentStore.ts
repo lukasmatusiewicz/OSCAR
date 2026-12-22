@@ -12,6 +12,7 @@ import {
   type UpdateDocumentRequest,
 } from '@oscar/shared';
 import type { IVaultDocumentRepository } from './IVaultDocumentRepository.js';
+import { logger } from '../utils/logger.js';
 
 export interface FirestoreVaultDocumentStoreOptions {
   firestore?: Firestore;
@@ -59,6 +60,25 @@ export class FirestoreVaultDocumentStore implements IVaultDocumentRepository {
 
   constructor(options?: FirestoreVaultDocumentStoreOptions) {
     this.db = resolveFirestore(options);
+  }
+
+  /**
+   * Probes Firestore connectivity before the HTTP server accepts traffic.
+   * Catches raw SDK/auth errors and rethrows a clean error without leaking secrets.
+   */
+  public async verifyConnection(): Promise<void> {
+    try {
+      await this.db.listCollections();
+      logger.info('Firestore', 'FirestoreVaultDocumentStore connection verified successfully');
+    } catch (err: unknown) {
+      const errorName = err instanceof Error ? err.name : 'UnknownError';
+      logger.error('Firestore', 'FirestoreVaultDocumentStore connectivity probe failed', {
+        name: errorName,
+      });
+      throw new Error(
+        'FirestoreVaultDocumentStore connection verification failed: verify FIREBASE_PROJECT_ID or GOOGLE_CLOUD_PROJECT configuration.',
+      );
+    }
   }
 
   public async listDocuments(uid: string): Promise<EncryptedDocumentEntity[]> {

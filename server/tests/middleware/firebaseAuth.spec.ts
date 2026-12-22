@@ -1,7 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
 import { getApps, initializeApp, deleteApp } from 'firebase-admin/app';
-import { createFirebaseAuthMiddleware } from '../../src/middleware/firebaseAuth.js';
+import {
+  createFirebaseAuthMiddleware,
+  isProductionRuntime,
+} from '../../src/middleware/firebaseAuth.js';
 import { createApp } from '../../src/app.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { logger } from '../../src/utils/logger.js';
@@ -58,12 +61,20 @@ describe('firebaseAuth Middleware', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalAllowedUid = process.env.ALLOWED_USER_UID;
   const originalProjectId = process.env.FIREBASE_PROJECT_ID;
+  const originalGcpProject = process.env.GOOGLE_CLOUD_PROJECT;
+  const originalCorsOrigin = process.env.CORS_ORIGIN;
+  const originalKService = process.env.K_SERVICE;
+  const originalAllowBypass = process.env.OSCAR_ALLOW_AUTH_BYPASS;
 
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NODE_ENV = 'test';
     delete process.env.ALLOWED_USER_UID;
     delete process.env.FIREBASE_PROJECT_ID;
+    delete process.env.GOOGLE_CLOUD_PROJECT;
+    delete process.env.CORS_ORIGIN;
+    delete process.env.K_SERVICE;
+    delete process.env.OSCAR_ALLOW_AUTH_BYPASS;
   });
 
   afterEach(async () => {
@@ -82,6 +93,26 @@ describe('firebaseAuth Middleware', () => {
     } else {
       delete process.env.FIREBASE_PROJECT_ID;
     }
+    if (originalGcpProject !== undefined) {
+      process.env.GOOGLE_CLOUD_PROJECT = originalGcpProject;
+    } else {
+      delete process.env.GOOGLE_CLOUD_PROJECT;
+    }
+    if (originalCorsOrigin !== undefined) {
+      process.env.CORS_ORIGIN = originalCorsOrigin;
+    } else {
+      delete process.env.CORS_ORIGIN;
+    }
+    if (originalKService !== undefined) {
+      process.env.K_SERVICE = originalKService;
+    } else {
+      delete process.env.K_SERVICE;
+    }
+    if (originalAllowBypass !== undefined) {
+      process.env.OSCAR_ALLOW_AUTH_BYPASS = originalAllowBypass;
+    } else {
+      delete process.env.OSCAR_ALLOW_AUTH_BYPASS;
+    }
 
     for (const app of getApps()) {
       await deleteApp(app);
@@ -90,8 +121,17 @@ describe('firebaseAuth Middleware', () => {
   });
 
   describe('Environment & Fail-Closed Configuration', () => {
-    it('bypasses auth cleanly outside production when ALLOWED_USER_UID is unset', async () => {
+    it('detects production runtime via NODE_ENV=production or K_SERVICE', () => {
+      expect(isProductionRuntime('development')).toBe(false);
+      expect(isProductionRuntime('production')).toBe(true);
+
+      process.env.K_SERVICE = 'oscar-api';
+      expect(isProductionRuntime('development')).toBe(true);
+    });
+
+    it('bypasses auth cleanly outside production only when OSCAR_ALLOW_AUTH_BYPASS=1', async () => {
       process.env.NODE_ENV = 'development';
+      process.env.OSCAR_ALLOW_AUTH_BYPASS = '1';
       const middleware = createFirebaseAuthMiddleware({
         verifyIdToken: vi.fn(),
       });
@@ -102,8 +142,35 @@ describe('firebaseAuth Middleware', () => {
       expect(next).toHaveBeenCalledTimes(1);
     });
 
-    it('fails closed (500 AUTH_MISCONFIGURED) in production when ALLOWED_USER_UID is unset or whitespace', async () => {
+    it('fails closed (500 AUTH_MISCONFIGURED) outside production when ALLOWED_USER_UID is unset and bypass is disabled', async () => {
+      process.env.NODE_ENV = 'development';
+      delete process.env.OSCAR_ALLOW_AUTH_BYPASS;
+      const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+
+      const middleware = createFirebaseAuthMiddleware({
+        verifyIdToken: vi.fn(),
+      });
+      const { req, res, next, state } = createMockReqRes();
+
+      await middleware(req, res, next);
+
+      expect(next).not.toHaveBeenCalled();
+      expect(state.statusCode).toBe(500);
+      expect(state.body).toEqual({
+        error: 'Internal server error',
+        code: 'AUTH_MISCONFIGURED',
+        message: 'Authentication is not properly configured',
+      });
+      expect(errorSpy).toHaveBeenCalledWith(
+        'Auth',
+        'ALLOWED_USER_UID is not configured and auth bypass is disabled',
+        { method: 'GET', path: '/api/tasks' },
+      );
+    });
+
+    it('fails closed (500 AUTH_MISCONFIGURED) in production even if OSCAR_ALLOW_AUTH_BYPASS=1', async () => {
       process.env.NODE_ENV = 'production';
+      process.env.OSCAR_ALLOW_AUTH_BYPASS = '1';
       process.env.ALLOWED_USER_UID = '   ';
       const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
 
@@ -128,6 +195,42 @@ describe('firebaseAuth Middleware', () => {
         'ALLOWED_USER_UID is not configured in production',
         { method: 'GET', path: '/api/tasks' },
       );
+    });
+
+    it('fails closed in createApp() during production runtime when required env vars are missing', () => {
+      process.env.NODE_ENV = 'production';
+      delete process.env.CORS_ORIGIN;
+      delete process.env.ALLOWED_USER_UID;
+      delete process.env.FIREBASE_PROJECT_ID;
+      delete process.env.GOOGLE_CLOUD_PROJECT;
+
+      expect(() => createApp()).toThrow('CORS_ORIGIN must be set in production');
+
+      process.env.CORS_ORIGIN = '*';
+      expect(() => createApp()).toThrow('CORS_ORIGIN must not contain wildcard * in production');
+
+      process.env.CORS_ORIGIN = 'https://oscar.example.com';
+      expect(() => createApp()).toThrow('ALLOWED_USER_UID must be set in production');
+
+      process.env.ALLOWED_USER_UID = 'owner-uid-123';
+      expect(() => createApp()).toThrow(
+        'FIREBASE_PROJECT_ID or GOOGLE_CLOUD_PROJECT must be set in production',
+      );
+    });
+
+    it('falls back to GOOGLE_CLOUD_PROJECT when FIREBASE_PROJECT_ID is empty string', async () => {
+      process.env.ALLOWED_USER_UID = 'owner-uid-123';
+      process.env.FIREBASE_PROJECT_ID = '';
+      process.env.GOOGLE_CLOUD_PROJECT = 'gcp-fallback-proj';
+      mockVerifyIdToken.mockResolvedValue({ uid: 'owner-uid-123' });
+
+      const middleware = createFirebaseAuthMiddleware();
+      const { req, res, next } = createMockReqRes({ authorization: 'Bearer token-gcp' });
+
+      await middleware(req, res, next);
+
+      expect(initializeApp).toHaveBeenCalledWith({ projectId: 'gcp-fallback-proj' });
+      expect(next).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -334,9 +437,7 @@ describe('firebaseAuth Middleware', () => {
       expect(tasksOk.status).toBe(200);
 
       // Protected /api/memos rejects unauthenticated requests (401)
-      const memosUnauth = await inProcessApp(app)
-        .post('/api/memos')
-        .send({ content: 'Test memo' });
+      const memosUnauth = await inProcessApp(app).post('/api/memos').send({ content: 'Test memo' });
       expect(memosUnauth.status).toBe(401);
 
       // Protected /api/memos rejects mismatched UID (403)

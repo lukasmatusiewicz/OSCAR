@@ -66,64 +66,13 @@ export class ClientCryptoService {
   private static readonly KEY_LENGTH_BYTES = AES_GCM_KEY_BYTES; // 256 bits
   private static readonly IV_LENGTH_BYTES = AES_GCM_IV_BYTES; // 96 bits
   private static readonly TAG_LENGTH_BITS = AES_GCM_TAG_BITS; // 16 bytes
-  private static readonly SESSION_STORAGE_KEY = 'oscar_session_key';
+  private static readonly TASK_SUBKEY_HKDF_INFO = 'oscar-task-v1';
+  private static readonly TASK_SUBKEY_HKDF_SALT = 'oscar-task-subkey-salt-v1';
 
   /**
-   * Ephemeral session key store in memory.
+   * Ephemeral session key store strictly in memory (never persisted to Web Storage).
    */
   private static KEY_STORE: Uint8Array | null = null;
-
-  /**
-   * Persists the active session key in tab-scoped sessionStorage across reloads.
-   */
-  private static saveKeyToSessionStorage(key: Uint8Array): void {
-    try {
-      if (typeof window === 'undefined' || !window.sessionStorage) {
-        return;
-      }
-      window.sessionStorage.setItem(this.SESSION_STORAGE_KEY, toBase64(key));
-    } catch {
-      // Safely ignore environments where sessionStorage is unavailable or restricted
-    }
-  }
-
-  /**
-   * Restores and validates a persisted session key from tab-scoped sessionStorage.
-   */
-  private static loadKeyFromSessionStorage(): Uint8Array | null {
-    try {
-      if (typeof window === 'undefined' || !window.sessionStorage) {
-        return null;
-      }
-      const stored = window.sessionStorage.getItem(this.SESSION_STORAGE_KEY);
-      if (!stored) {
-        return null;
-      }
-      const normalized = this.normalizeKey(stored);
-      if (!normalized.some((byte) => byte !== 0)) {
-        this.clearKeyFromSessionStorage();
-        return null;
-      }
-      return new Uint8Array(normalized);
-    } catch {
-      this.clearKeyFromSessionStorage();
-      return null;
-    }
-  }
-
-  /**
-   * Removes any persisted session key from tab-scoped sessionStorage.
-   */
-  private static clearKeyFromSessionStorage(): void {
-    try {
-      if (typeof window === 'undefined' || !window.sessionStorage) {
-        return;
-      }
-      window.sessionStorage.removeItem(this.SESSION_STORAGE_KEY);
-    } catch {
-      // Safely ignore environments where sessionStorage is unavailable or restricted
-    }
-  }
 
   /**
    * Generates a cryptographically secure random 256-bit (32-byte) key.
@@ -202,9 +151,8 @@ export class ClientCryptoService {
   }
 
   /**
-   * Initializes or loads the active session key into KEY_STORE.
-   * If no key is provided, restores from sessionStorage across tab reloads
-   * or generates a fresh random 256-bit key.
+   * Initializes or replaces the active session key strictly in memory (KEY_STORE).
+   * If no key is provided, generates a fresh random 256-bit key in memory only.
    */
   public static initializeSessionKey(existingKey?: Uint8Array | string): Uint8Array {
     if (this.KEY_STORE) {
@@ -215,18 +163,10 @@ export class ClientCryptoService {
       const normalized = this.normalizeKey(existingKey);
       // Copy to prevent external tampering
       this.KEY_STORE = new Uint8Array(normalized);
-      this.saveKeyToSessionStorage(this.KEY_STORE);
-      return new Uint8Array(this.KEY_STORE);
-    }
-
-    const restored = this.loadKeyFromSessionStorage();
-    if (restored !== null) {
-      this.KEY_STORE = restored;
       return new Uint8Array(this.KEY_STORE);
     }
 
     this.KEY_STORE = this.generateKey();
-    this.saveKeyToSessionStorage(this.KEY_STORE);
     return new Uint8Array(this.KEY_STORE);
   }
 
@@ -246,7 +186,8 @@ export class ClientCryptoService {
   }
 
   /**
-   * Exports the session key in Base64 format for the X-Oscar-Encryption-Key header.
+   * @deprecated Exports the raw Vault DEK in Base64 format. Never transmit the raw Vault DEK
+   * to the server; use `exportTaskSubkeyForHeader()` instead.
    */
   public static exportKeyForHeader(): string {
     if (!this.KEY_STORE || !this.hasSessionKey()) {
@@ -256,15 +197,78 @@ export class ClientCryptoService {
   }
 
   /**
-   * Session logout: zeroes out the key memory buffer, clears KEY_STORE,
-   * and removes the persisted key from sessionStorage.
+   * Derives a domain-separated 256-bit task subkey from the Vault DEK using HKDF-SHA-256.
+   * Ensures the raw Vault DEK is never transmitted to gateway memo/task endpoints.
+   */
+  public static async deriveTaskSubkey(dek?: Uint8Array | string): Promise<Uint8Array> {
+    const ownsRawDek = dek !== undefined;
+    const rawDek = ownsRawDek ? new Uint8Array(this.normalizeKey(dek)) : this.KEY_STORE;
+    try {
+      if (!rawDek || (!ownsRawDek && !this.hasSessionKey())) {
+        throw new NoActiveKeyError();
+      }
+
+      const cryptoObj =
+        globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : undefined);
+      if (!cryptoObj?.subtle) {
+        throw new Error('WebCrypto subtle API is not available');
+      }
+
+      const baseKey = await cryptoObj.subtle.importKey(
+        'raw',
+        rawDek as unknown as BufferSource,
+        { name: 'HKDF' },
+        false,
+        ['deriveBits'],
+      );
+
+      const encoder = new TextEncoder();
+      const salt = encoder.encode(this.TASK_SUBKEY_HKDF_SALT);
+      const info = encoder.encode(this.TASK_SUBKEY_HKDF_INFO);
+
+      const derivedBits = await cryptoObj.subtle.deriveBits(
+        {
+          name: 'HKDF',
+          hash: 'SHA-256',
+          salt: salt as unknown as BufferSource,
+          info: info as unknown as BufferSource,
+        },
+        baseKey,
+        this.KEY_LENGTH_BYTES * 8,
+      );
+
+      return new Uint8Array(derivedBits);
+    } finally {
+      if (ownsRawDek && rawDek) {
+        this.zeroKey(rawDek);
+      }
+    }
+  }
+
+  /**
+   * Derives the HKDF task subkey from the active session DEK, base64-encodes it for the
+   * X-Oscar-Encryption-Key header, and zeroes the temporary subkey buffer before returning.
+   */
+  public static async exportTaskSubkeyForHeader(): Promise<string> {
+    if (!this.KEY_STORE || !this.hasSessionKey()) {
+      throw new NoActiveKeyError();
+    }
+    const subkey = await this.deriveTaskSubkey();
+    try {
+      return toBase64(subkey);
+    } finally {
+      this.zeroKey(subkey);
+    }
+  }
+
+  /**
+   * Session logout: zeroes out the in-memory key buffer and clears KEY_STORE.
    */
   public static logout(): void {
     if (this.KEY_STORE) {
       this.zeroKey(this.KEY_STORE);
       this.KEY_STORE = null;
     }
-    this.clearKeyFromSessionStorage();
   }
 
   /**
@@ -484,6 +488,14 @@ export class ClientCryptoService {
 
   public exportKeyForHeader(): string {
     return ClientCryptoService.exportKeyForHeader();
+  }
+
+  public async deriveTaskSubkey(dek?: Uint8Array | string): Promise<Uint8Array> {
+    return ClientCryptoService.deriveTaskSubkey(dek);
+  }
+
+  public async exportTaskSubkeyForHeader(): Promise<string> {
+    return ClientCryptoService.exportTaskSubkeyForHeader();
   }
 
   public logout(): void {

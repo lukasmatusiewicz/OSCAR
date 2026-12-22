@@ -108,6 +108,11 @@ describe('VaultStorageService', () => {
         expect.anything(),
         'users/uid_firebase_1/vault/blobs/doc_abc.enc',
       );
+      expect(uploadBytesResumable).toHaveBeenCalledWith(
+        expect.anything(),
+        bytes,
+        { contentType: 'application/octet-stream' },
+      );
       expect(path).toBe('users/uid_firebase_1/vault/blobs/doc_abc.enc');
       expect(onProgress).toHaveBeenCalledWith(0.5);
       expect(onProgress).toHaveBeenCalledWith(1);

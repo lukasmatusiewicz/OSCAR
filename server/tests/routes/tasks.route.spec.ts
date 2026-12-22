@@ -290,6 +290,15 @@ describe('Tasks Route Integration', () => {
       expect(decrypted.scheduledTime).toBe('10:00');
     });
 
+    it('returns 400 when attempting to update a task with an invalid id', async () => {
+      const res = await inProcessApp(app)
+        .patch('/api/tasks/short')
+        .send({ status: 'COMPLETED' });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Validation failed');
+    });
+
     it('returns 404 when attempting to update non-existent task', async () => {
       const res = await inProcessApp(app)
         .patch('/api/tasks/task_non_existent_12345')
@@ -384,11 +393,18 @@ describe('Tasks Route Integration', () => {
       expect(res.body.error).toBe('Task not found');
     });
 
+    it('returns 400 when attempting to delete a task with an invalid id', async () => {
+      const res = await inProcessApp(app).delete('/api/tasks/short');
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('Validation failed');
+    });
+
     it('passes error to next middleware when store.deleteTask throws', async () => {
       vi.spyOn(taskStore, 'deleteTask').mockImplementationOnce(() => {
         throw new Error('Database delete failure');
       });
-      const res = await inProcessApp(app).delete('/api/tasks/task_123');
+      const res = await inProcessApp(app).delete('/api/tasks/task_1234567890123456');
       expect(res.status).toBe(500);
     });
   });

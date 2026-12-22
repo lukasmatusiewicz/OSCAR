@@ -11,6 +11,7 @@ import { errorHandler } from '../../src/middleware/errorHandler.js';
 import { LOCAL_DEV_USER_UID } from '../../src/middleware/firebaseAuth.js';
 import { createVaultDocumentsRouter } from '../../src/routes/vaultDocuments.js';
 import { VaultDocumentStore } from '../../src/store/VaultDocumentStore.js';
+import { VaultKeyStore } from '../../src/store/VaultKeyStore.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { inProcessApp } from '../helpers/inProcessApp.js';
 
@@ -306,7 +307,9 @@ describe('Vault Documents Routes (/api/vault/documents)', () => {
       });
 
       const app = createApp({
+        corsOrigin: 'https://oscar.example.com',
         taskStore: new TaskStore(),
+        vaultKeyStore: new VaultKeyStore(),
         vaultDocumentStore: new VaultDocumentStore(),
         verifyIdToken,
         rateLimit: { windowMs: 60_000, limit: 2 },
@@ -323,6 +326,38 @@ describe('Vault Documents Routes (/api/vault/documents)', () => {
 
       const limited = await client.get('/api/vault/documents');
       expect(limited.status).toBe(429);
+    });
+
+    it('disables /api/vault/documents/:id/blob routes in production', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOWED_USER_UID = 'uid-allowed';
+
+      const verifyIdToken = vi.fn(async () => ({ uid: 'uid-allowed' }));
+      const app = createApp({
+        corsOrigin: 'https://oscar.example.com',
+        taskStore: new TaskStore(),
+        vaultKeyStore: new VaultKeyStore(),
+        vaultDocumentStore: new VaultDocumentStore(),
+        verifyIdToken,
+      });
+      const client = inProcessApp(app);
+
+      const putBlob = await client
+        .put('/api/vault/documents/doc_missing1234567890/blob')
+        .set('Authorization', 'Bearer valid-allowed')
+        .set('Content-Type', 'application/octet-stream')
+        .send(Buffer.from([1, 2, 3]));
+      expect(putBlob.status).toBe(404);
+
+      const getBlob = await client
+        .get('/api/vault/documents/doc_missing1234567890/blob')
+        .set('Authorization', 'Bearer valid-allowed');
+      expect(getBlob.status).toBe(404);
+
+      const delBlob = await client
+        .delete('/api/vault/documents/doc_missing1234567890/blob')
+        .set('Authorization', 'Bearer valid-allowed');
+      expect(delBlob.status).toBe(404);
     });
 
     it('isolates documents and blobs strictly by req.auth.uid', async () => {

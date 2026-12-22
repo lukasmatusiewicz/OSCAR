@@ -1,5 +1,9 @@
 import { vi } from 'vitest';
 
+// Opt in to local dev auth bypass for non-production test suites that do not configure ALLOWED_USER_UID.
+// Auth-specific tests explicitly clear and exercise this flag.
+process.env.OSCAR_ALLOW_AUTH_BYPASS = '1';
+
 interface MockApp {
   name: string;
   options?: unknown;

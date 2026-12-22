@@ -2,6 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import {
   CreateTaskInputSchema,
   UpdateTaskInputSchema,
+  EntityIdSchema,
   TaskEntity,
   DecryptedTaskPayload,
   DecryptedTaskPayloadSchema,
@@ -105,7 +106,7 @@ export function createTaskRouter(deps: TaskRouterDependencies): Router {
   router.patch('/tasks/:id', async (req: Request, res: Response, next: NextFunction) => {
     try {
       const input = UpdateTaskInputSchema.parse(req.body);
-      const taskId = req.params.id as string;
+      const taskId = EntityIdSchema.parse(req.params.id);
       const existing = await deps.taskStore.getTaskById(taskId);
 
       if (!existing) {
@@ -178,7 +179,7 @@ export function createTaskRouter(deps: TaskRouterDependencies): Router {
    */
   router.delete('/tasks/:id', async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const taskId = req.params.id as string;
+      const taskId = EntityIdSchema.parse(req.params.id);
       const deleted = await deps.taskStore.deleteTask(taskId);
 
       if (!deleted) {

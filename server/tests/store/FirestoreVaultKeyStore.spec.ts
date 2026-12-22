@@ -168,6 +168,23 @@ describe('FirestoreVaultKeyStore & VaultKeyStore', () => {
       const storeReused = new FirestoreVaultKeyStore();
       expect(storeReused).toBeInstanceOf(FirestoreVaultKeyStore);
     });
+
+    it('verifies Firestore connectivity cleanly and masks raw SDK errors', async () => {
+      const listCollections = vi.fn().mockResolvedValueOnce([]);
+      const okStore = new FirestoreVaultKeyStore({
+        firestore: { listCollections } as unknown as Firestore,
+      });
+      await expect(okStore.verifyConnection()).resolves.toBeUndefined();
+      expect(listCollections).toHaveBeenCalledTimes(1);
+
+      const failingList = vi.fn().mockRejectedValueOnce(new Error('secret-credential-leak'));
+      const failingStore = new FirestoreVaultKeyStore({
+        firestore: { listCollections: failingList } as unknown as Firestore,
+      });
+      await expect(failingStore.verifyConnection()).rejects.toThrow(
+        'FirestoreVaultKeyStore connection verification failed',
+      );
+    });
   });
 
   describe('VaultKeyStore (in-memory)', () => {

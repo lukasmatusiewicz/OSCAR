@@ -113,8 +113,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setError(null);
     setStatusMessage(null);
 
-    if (passphrase.trim().length < 8) {
-      setError('Recovery passphrase must be at least 8 characters long.');
+    if (passphrase.trim().length < 12) {
+      setError('Recovery passphrase must be at least 12 characters long.');
       return;
     }
     if (passphrase !== confirmPassphrase) {
@@ -630,7 +630,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <p style={{ margin: '0 0 1rem', fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}>
           {hasRecoverySlot
             ? 'A recovery passphrase slot is enrolled. You can rotate it below without changing your Data Encryption Key.'
-            : 'Enroll a strong recovery passphrase (minimum 8 characters, 600,000 PBKDF2-SHA256 iterations) as a fallback if your hardware key is unavailable.'}
+            : 'Enroll a strong recovery passphrase (minimum 12 characters, 600,000 PBKDF2-SHA256 iterations) as a fallback if your hardware key is unavailable.'}
         </p>
 
         <form

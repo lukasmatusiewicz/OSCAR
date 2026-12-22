@@ -18,7 +18,7 @@ describe('Firestore Security Rules (v1.5a)', () => {
     testEnv = await initializeTestEnvironment({
       projectId: PROJECT_ID,
       firestore: {
-        rules: readFileSync(RULES_PATH, 'utf8'),
+        rules: readFileSync(RULES_PATH, 'utf8').replaceAll('REPLACE_WITH_OWNER_UID', 'uid-a'),
       },
     });
   });
@@ -83,6 +83,16 @@ describe('Firestore Security Rules (v1.5a)', () => {
 
       await assertFails(db.doc('users/uid-a/keys/wrap').get());
       await assertFails(db.doc('users/uid-a/keys/wrap').set({ keyId: 'v2' }));
+    });
+
+    it('denies non-owner authenticated user (uid-b) reads and writes even under users/uid-b/**', async () => {
+      const db = testEnv.authenticatedContext('uid-b').firestore();
+
+      await assertFails(db.doc('users/uid-b/profile/settings').get());
+      await assertFails(db.doc('users/uid-b/profile/settings').set({ theme: 'light' }));
+
+      await assertFails(db.doc('users/uid-b/keys/wrap').get());
+      await assertFails(db.doc('users/uid-b/keys/wrap').set({ keyId: 'v2' }));
     });
   });
 

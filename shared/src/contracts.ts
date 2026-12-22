@@ -542,7 +542,7 @@ export const Pbkdf2RecoveryKeySlotSchema = z.object({
   type: z.literal('pbkdf2-recovery'),
   label: z.string().trim().min(1).max(80),
   salt: z.string().min(1),
-  iterations: z.number().int().min(PBKDF2_MIN_ITERATIONS),
+  iterations: z.number().int().min(PBKDF2_MIN_ITERATIONS).max(10_000_000),
   wrappedDek: z.string().min(1),
   iv: z.string().min(1),
   createdAt: z.iso.datetime(),

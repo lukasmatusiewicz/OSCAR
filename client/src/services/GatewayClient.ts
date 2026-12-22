@@ -111,21 +111,22 @@ export class GatewayClient {
   }
 
   /**
-   * Prepares standard HTTP request headers, injecting ephemeral encryption key
-   * if active in the ClientCryptoService session store and Bearer ID token
-   * when Firebase Auth is active.
+   * Prepares standard HTTP request headers, injecting the HKDF-derived task subkey
+   * only when `options.includeTaskSubkey` is true (memo/task endpoints), and
+   * Bearer ID token when Firebase Auth is active.
    */
   private async buildHeaders(
     customHeaders: Record<string, string> = {},
+    options: { includeTaskSubkey?: boolean } = {},
   ): Promise<Record<string, string>> {
     const headers: Record<string, string> = {
       'Content-Type': 'application/json',
       ...customHeaders,
     };
 
-    if (ClientCryptoService.hasSessionKey()) {
+    if (options.includeTaskSubkey === true && ClientCryptoService.hasSessionKey()) {
       try {
-        headers[HEADER_ENCRYPTION_KEY] = ClientCryptoService.exportKeyForHeader();
+        headers[HEADER_ENCRYPTION_KEY] = await ClientCryptoService.exportTaskSubkeyForHeader();
       } catch {
         // Continue without header if key cannot be exported
       }
@@ -182,7 +183,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: await this.buildHeaders(),
+        headers: await this.buildHeaders({}, { includeTaskSubkey: true }),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -219,7 +220,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'GET',
-        headers: await this.buildHeaders(),
+        headers: await this.buildHeaders({}, { includeTaskSubkey: true }),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {
@@ -257,7 +258,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'POST',
-        headers: await this.buildHeaders(),
+        headers: await this.buildHeaders({}, { includeTaskSubkey: true }),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -301,7 +302,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'PATCH',
-        headers: await this.buildHeaders(),
+        headers: await this.buildHeaders({}, { includeTaskSubkey: true }),
         body: JSON.stringify(payload),
         signal: this.createTimeoutSignal(signal),
       });
@@ -355,7 +356,7 @@ export class GatewayClient {
     try {
       response = await this.fetchImpl(url, {
         method: 'DELETE',
-        headers: await this.buildHeaders(),
+        headers: await this.buildHeaders({}, { includeTaskSubkey: true }),
         signal: this.createTimeoutSignal(signal),
       });
     } catch (err: unknown) {
