@@ -40,11 +40,33 @@ describe('VaultKeyService', () => {
       expect(slot.type).toBe('webauthn-prf');
       expect(slot.label).toBe('Primary YubiKey');
       expect(slot.credentialId).toBeTruthy();
+      expect(slot.transports).toEqual(['usb', 'nfc', 'ble']);
       expect(credentials.create).toHaveBeenCalledTimes(1);
+      expect(credentials.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          publicKey: expect.objectContaining({
+            authenticatorSelection: expect.objectContaining({
+              authenticatorAttachment: 'cross-platform',
+            }),
+          }),
+        }),
+      );
 
       const unwrapped = await VaultKeyService.unwrapWithYubiKey(slot, { credentials });
       expect(unwrapped).toEqual(dek);
       expect(credentials.get).toHaveBeenCalledTimes(1);
+      expect(credentials.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          publicKey: expect.objectContaining({
+            allowCredentials: [
+              expect.objectContaining({
+                type: 'public-key',
+                transports: ['usb', 'nfc', 'ble'],
+              }),
+            ],
+          }),
+        }),
+      );
     });
 
     it('falls back to credentials.get() during enrollment when create() only returns prf.enabled', async () => {
@@ -68,10 +90,57 @@ describe('VaultKeyService', () => {
       };
 
       const slot = await VaultKeyService.enrollYubiKey(dek, 'Backup YubiKey', [], { credentials });
+      expect(slot.transports).toEqual(['usb', 'nfc', 'ble']);
       expect(credentials.get).toHaveBeenCalledTimes(1);
+      expect(credentials.get).toHaveBeenCalledWith(
+        expect.objectContaining({
+          publicKey: expect.objectContaining({
+            allowCredentials: [
+              expect.objectContaining({
+                type: 'public-key',
+                transports: ['usb', 'nfc', 'ble'],
+              }),
+            ],
+          }),
+        }),
+      );
 
       const unwrapped = await VaultKeyService.unwrapWithYubiKey(slot, { credentials });
       expect(unwrapped).toEqual(dek);
+    });
+
+    it('omits transports on allowCredentials when unwrapping legacy slots without transports', async () => {
+      const dek = VaultKeyService.generateDek();
+      const rawId = new Uint8Array([1, 2, 3, 4]).buffer;
+      const prfOutput = new Uint8Array(32).fill(0xef).buffer;
+
+      const credentials = {
+        create: vi.fn().mockResolvedValue({
+          rawId,
+          getClientExtensionResults: () => ({
+            prf: { enabled: true, results: { first: prfOutput } },
+          }),
+        }),
+        get: vi.fn().mockResolvedValue({
+          rawId,
+          getClientExtensionResults: () => ({
+            prf: { results: { first: prfOutput } },
+          }),
+        }),
+      };
+
+      const enrolled = await VaultKeyService.enrollYubiKey(dek, 'Legacy Passkey', [], {
+        credentials,
+      });
+      const legacySlot = { ...enrolled };
+      delete legacySlot.transports;
+
+      const unwrapped = await VaultKeyService.unwrapWithYubiKey(legacySlot, { credentials });
+      expect(unwrapped).toEqual(dek);
+      const getCallArg = credentials.get.mock.calls[0][0] as {
+        publicKey: { allowCredentials: Array<Record<string, unknown>> };
+      };
+      expect(getCallArg.publicKey.allowCredentials[0]).not.toHaveProperty('transports');
     });
 
     it('throws clear error when authenticator does not support PRF or WebAuthn is unavailable', async () => {

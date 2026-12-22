@@ -91,20 +91,46 @@ function readRecord(db: IDBDatabase): Promise<TrustedDeviceRecord | undefined> {
 function writeRecord(db: IDBDatabase, record: TrustedDeviceRecord): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    let settled = false;
+    const settleReject = (err: unknown, fallback: string) => {
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(fallback));
+    };
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    tx.onerror = () => settleReject(tx.error, 'Failed to write trusted device record');
+    tx.onabort = () => settleReject(tx.error, 'Write trusted device transaction aborted');
+
     const store = tx.objectStore(STORE_NAME);
     const req = store.put(record);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to write trusted device record'));
+    req.onerror = () => settleReject(req.error, 'Failed to write trusted device record');
   });
 }
 
 function deleteRecord(db: IDBDatabase): Promise<void> {
   return new Promise((resolve, reject) => {
     const tx = db.transaction(STORE_NAME, 'readwrite');
+    let settled = false;
+    const settleReject = (err: unknown, fallback: string) => {
+      if (settled) return;
+      settled = true;
+      reject(err instanceof Error ? err : new Error(fallback));
+    };
+    tx.oncomplete = () => {
+      if (settled) return;
+      settled = true;
+      resolve();
+    };
+    tx.onerror = () => settleReject(tx.error, 'Failed to delete trusted device record');
+    tx.onabort = () => settleReject(tx.error, 'Delete trusted device transaction aborted');
+
     const store = tx.objectStore(STORE_NAME);
     const req = store.delete(RECORD_KEY);
-    req.onsuccess = () => resolve();
-    req.onerror = () => reject(req.error ?? new Error('Failed to delete trusted device record'));
+    req.onerror = () => settleReject(req.error, 'Failed to delete trusted device record');
   });
 }
 
@@ -323,10 +349,12 @@ export class DeviceTrustStorage {
 
   /**
    * Removes any persisted trusted device record from IndexedDB.
+   * Returns `true` when cleared (or when IndexedDB is unsupported so nothing is persisted),
+   * and `false` if opening or deleting from IndexedDB fails.
    */
-  public static async forgetDevice(deps?: DeviceTrustDependencies): Promise<void> {
+  public static async forgetDevice(deps?: DeviceTrustDependencies): Promise<boolean> {
     if (!isSupported(deps)) {
-      return;
+      return true;
     }
 
     const idb = getIndexedDB(deps)!;
@@ -335,8 +363,12 @@ export class DeviceTrustStorage {
       db = await openTrustDatabase(idb);
       await deleteRecord(db);
       logger.info('DeviceTrustStorage', 'Cleared trusted device record from IndexedDB');
-    } catch {
-      // Safe no-op if IndexedDB is unavailable or locked
+      return true;
+    } catch (err: unknown) {
+      logger.warn('DeviceTrustStorage', 'Failed to clear trusted device record from IndexedDB', {
+        error: err instanceof Error ? err.message : 'Unknown error',
+      });
+      return false;
     } finally {
       db?.close();
     }

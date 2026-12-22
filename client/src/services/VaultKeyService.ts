@@ -250,7 +250,11 @@ export class VaultKeyService {
           { type: 'public-key', alg: -7 },
           { type: 'public-key', alg: -257 },
         ],
-        authenticatorSelection: { residentKey: 'preferred', userVerification: 'preferred' },
+        authenticatorSelection: {
+          authenticatorAttachment: 'cross-platform',
+          residentKey: 'preferred',
+          userVerification: 'preferred',
+        },
         excludeCredentials,
         extensions,
       },
@@ -274,6 +278,7 @@ export class VaultKeyService {
             {
               id: new Uint8Array(created.rawId) as unknown as BufferSource,
               type: 'public-key',
+              transports: ['usb', 'nfc', 'ble'],
             },
           ],
           userVerification: 'preferred',
@@ -294,9 +299,7 @@ export class VaultKeyService {
     const kek = await deriveKekFromPrf(cryptoObj, prfOutput, prfSalt);
     const { wrappedDek, iv } = await wrapDekWithKek(cryptoObj, kek, dek);
 
-    logger.info('VaultKeyService', 'Enrolled WebAuthn PRF hardware key slot', {
-      label: trimmedLabel,
-    });
+    logger.info('VaultKeyService', 'Enrolled WebAuthn PRF hardware key slot');
 
     return {
       id: createSlotId('slot_yk', cryptoObj),
@@ -306,6 +309,7 @@ export class VaultKeyService {
       prfSalt: toBase64(prfSalt),
       wrappedDek,
       iv,
+      transports: ['usb', 'nfc', 'ble'],
       createdAt: new Date().toISOString(),
     };
   }
@@ -326,15 +330,16 @@ export class VaultKeyService {
       prf: { eval: { first: prfSalt as unknown as BufferSource } },
     };
 
+    const allowCredential: PublicKeyCredentialDescriptor = {
+      id: fromBase64Url(slot.credentialId) as unknown as BufferSource,
+      type: 'public-key',
+      ...(slot.transports && slot.transports.length > 0 ? { transports: slot.transports } : {}),
+    };
+
     const assertion = (await credentials.get({
       publicKey: {
         challenge: challenge as unknown as BufferSource,
-        allowCredentials: [
-          {
-            id: fromBase64Url(slot.credentialId) as unknown as BufferSource,
-            type: 'public-key',
-          },
-        ],
+        allowCredentials: [allowCredential],
         userVerification: 'preferred',
         extensions,
       },
