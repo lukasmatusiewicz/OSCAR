@@ -33,6 +33,8 @@ function buildServerEnv(): Record<string, string> {
     CORS_ORIGIN: CLIENT_BASE_URL,
     GEMINI_API_KEY: '',
     FIREBASE_PROJECT_ID: '',
+    OSCAR_ALLOW_AUTH_BYPASS: '1',
+    K_SERVICE: '',
   };
 }
 

@@ -1,13 +1,31 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { createApp } from '../../src/app.js';
 import { resolveSpecPath } from '../../src/routes/docs.js';
+import { TaskStore } from '../../src/store/TaskStore.js';
+import { VaultKeyStore } from '../../src/store/VaultKeyStore.js';
+import { VaultDocumentStore } from '../../src/store/VaultDocumentStore.js';
 import { inProcessApp } from '../helpers/inProcessApp.js';
 
 describe('Documentation Route Integration (/api/docs)', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalAllowedUid = process.env.ALLOWED_USER_UID;
   let app: ReturnType<typeof createApp>;
 
   beforeEach(() => {
     app = createApp();
+  });
+
+  afterEach(() => {
+    if (originalNodeEnv !== undefined) {
+      process.env.NODE_ENV = originalNodeEnv;
+    } else {
+      delete process.env.NODE_ENV;
+    }
+    if (originalAllowedUid !== undefined) {
+      process.env.ALLOWED_USER_UID = originalAllowedUid;
+    } else {
+      delete process.env.ALLOWED_USER_UID;
+    }
   });
 
   describe('GET /api/docs/openapi.yaml', () => {
@@ -61,6 +79,26 @@ describe('Documentation Route Integration (/api/docs)', () => {
       expect(res.status).toBe(200);
       expect(res.headers['content-type']).toMatch(/^text\/html/);
       expect(res.text).toContain('id="api-reference"');
+    });
+
+    it('hides /api/docs behind default-deny auth and returns 404 even when authenticated in production', async () => {
+      process.env.NODE_ENV = 'production';
+      process.env.ALLOWED_USER_UID = 'owner-uid-123';
+      const prodApp = createApp({
+        corsOrigin: 'https://oscar.example.com',
+        taskStore: new TaskStore(),
+        vaultKeyStore: new VaultKeyStore(),
+        vaultDocumentStore: new VaultDocumentStore(),
+        verifyIdToken: async () => ({ uid: 'owner-uid-123' }),
+      });
+
+      const unauthRes = await inProcessApp(prodApp).get('/api/docs');
+      expect(unauthRes.status).toBe(401);
+
+      const authedRes = await inProcessApp(prodApp)
+        .get('/api/docs')
+        .set('Authorization', 'Bearer valid-owner-token');
+      expect(authedRes.status).toBe(404);
     });
   });
 

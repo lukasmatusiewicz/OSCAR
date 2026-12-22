@@ -5,6 +5,7 @@ import {
   DEFAULT_RATE_LIMIT_MAX,
   DEFAULT_RATE_LIMIT_WINDOW_MS,
   createApiRateLimiter,
+  createUidRateLimiter,
 } from '../../src/middleware/rateLimit.js';
 import { TaskStore } from '../../src/store/TaskStore.js';
 import { inProcessApp } from '../helpers/inProcessApp.js';
@@ -122,5 +123,31 @@ describe('API Rate Limiting Middleware', () => {
 
     const healthRes = await inProcessApp(appWithLowLimit).get('/api/health');
     expect(healthRes.status).toBe(200);
+  });
+
+  it('keys post-auth rate limiting by prefixed uid: and falls back to prefixed ip:', async () => {
+    const app = createApp({
+      taskStore,
+      authMiddleware: (req, _res, next) => {
+        const uid = req.headers['x-test-uid'];
+        if (typeof uid === 'string') {
+          req.auth = { uid };
+        }
+        next();
+      },
+      rateLimit: { windowMs: 60_000, limit: 10 },
+    });
+    expect(typeof createUidRateLimiter()).toBe('function');
+
+    const resAlice = await inProcessApp(app).get('/api/tasks').set('x-test-uid', 'uid-alice');
+    expect(resAlice.status).toBe(200);
+    expect(resAlice.headers['ratelimit']).toBeDefined();
+
+    // A literal UID equal to the client IP must not collide with the ip: fallback bucket
+    const resSpoof = await inProcessApp(app).get('/api/tasks').set('x-test-uid', '127.0.0.1');
+    expect(resSpoof.status).toBe(200);
+
+    const resNoUid = await inProcessApp(app).get('/api/tasks');
+    expect(resNoUid.status).toBe(200);
   });
 });

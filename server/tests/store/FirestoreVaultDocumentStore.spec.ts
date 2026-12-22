@@ -152,6 +152,23 @@ describe('FirestoreVaultDocumentStore & VaultDocumentStore', () => {
       expect(storeFromExisting).toBeInstanceOf(FirestoreVaultDocumentStore);
       expect(app.name).toBeDefined();
     });
+
+    it('verifies Firestore connectivity cleanly and masks raw SDK errors', async () => {
+      const listCollections = vi.fn().mockResolvedValueOnce([]);
+      const okStore = new FirestoreVaultDocumentStore({
+        firestore: { listCollections } as unknown as Firestore,
+      });
+      await expect(okStore.verifyConnection()).resolves.toBeUndefined();
+      expect(listCollections).toHaveBeenCalledTimes(1);
+
+      const failingList = vi.fn().mockRejectedValueOnce(new Error('secret-credential-leak'));
+      const failingStore = new FirestoreVaultDocumentStore({
+        firestore: { listCollections: failingList } as unknown as Firestore,
+      });
+      await expect(failingStore.verifyConnection()).rejects.toThrow(
+        'FirestoreVaultDocumentStore connection verification failed',
+      );
+    });
   });
 
   describe('VaultDocumentStore (in-memory)', () => {

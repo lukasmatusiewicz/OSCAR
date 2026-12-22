@@ -15,9 +15,12 @@ describe('Server Entrypoint & Lifecycle', () => {
   const originalNodeEnv = process.env.NODE_ENV;
   const originalMasterKey = process.env.OSCAR_MASTER_KEY;
   const originalAllowedUid = process.env.ALLOWED_USER_UID;
+  const originalCorsOrigin = process.env.CORS_ORIGIN;
+  const originalKService = process.env.K_SERVICE;
 
   beforeEach(() => {
     process.env.NODE_ENV = 'test';
+    delete process.env.K_SERVICE;
   });
 
   afterEach(() => {
@@ -35,6 +38,16 @@ describe('Server Entrypoint & Lifecycle', () => {
       process.env.ALLOWED_USER_UID = originalAllowedUid;
     } else {
       delete process.env.ALLOWED_USER_UID;
+    }
+    if (originalCorsOrigin !== undefined) {
+      process.env.CORS_ORIGIN = originalCorsOrigin;
+    } else {
+      delete process.env.CORS_ORIGIN;
+    }
+    if (originalKService !== undefined) {
+      process.env.K_SERVICE = originalKService;
+    } else {
+      delete process.env.K_SERVICE;
     }
     vi.restoreAllMocks();
   });
@@ -73,28 +86,66 @@ describe('Server Entrypoint & Lifecycle', () => {
       listen: listenMock,
     } as unknown as Express;
 
-    await expect(startServer(mockApp)).rejects.toThrow('ALLOWED_USER_UID must be set in production');
+    await expect(startServer(mockApp)).rejects.toThrow(
+      'ALLOWED_USER_UID must be set in production',
+    );
     expect(listenMock).not.toHaveBeenCalled();
 
     process.env.ALLOWED_USER_UID = '   ';
-    await expect(startServer(mockApp)).rejects.toThrow('ALLOWED_USER_UID must be set in production');
+    await expect(startServer(mockApp)).rejects.toThrow(
+      'ALLOWED_USER_UID must be set in production',
+    );
     expect(listenMock).not.toHaveBeenCalled();
   });
 
-  it('awaits store.verifyConnection() before calling listen() and aborts if verification fails', async () => {
-    const verifyConnectionMock = vi
+  it('fails fast before listen() in production when CORS_ORIGIN is missing or empty', async () => {
+    process.env.NODE_ENV = 'production';
+    process.env.OSCAR_MASTER_KEY = Buffer.alloc(32, 7).toString('base64');
+    process.env.ALLOWED_USER_UID = 'owner-uid-123';
+    delete process.env.CORS_ORIGIN;
+
+    const listenMock = vi.fn();
+    const mockApp = {
+      locals: {},
+      listen: listenMock,
+    } as unknown as Express;
+
+    await expect(startServer(mockApp)).rejects.toThrow('CORS_ORIGIN must be set in production');
+    expect(listenMock).not.toHaveBeenCalled();
+
+    process.env.CORS_ORIGIN = ' , ';
+    await expect(startServer(mockApp)).rejects.toThrow('CORS_ORIGIN must be set in production');
+    expect(listenMock).not.toHaveBeenCalled();
+
+    process.env.CORS_ORIGIN = 'https://oscar.example.com, *';
+    await expect(startServer(mockApp)).rejects.toThrow(
+      'CORS_ORIGIN must not contain wildcard * in production',
+    );
+    expect(listenMock).not.toHaveBeenCalled();
+  });
+
+  it('awaits verifyConnection() on all registered stores before calling listen() and aborts if verification fails', async () => {
+    const taskVerify = vi.fn().mockResolvedValue(undefined);
+    const keyVerify = vi.fn().mockResolvedValue(undefined);
+    const docVerify = vi
       .fn()
-      .mockRejectedValue(new Error('Firestore connection verification failed'));
+      .mockRejectedValue(new Error('FirestoreVaultDocumentStore connection verification failed'));
     const listenMock = vi.fn();
     const mockApp = {
       locals: {
-        taskStore: { verifyConnection: verifyConnectionMock },
+        taskStore: { verifyConnection: taskVerify },
+        vaultKeyStore: { verifyConnection: keyVerify },
+        vaultDocumentStore: { verifyConnection: docVerify },
       },
       listen: listenMock,
     } as unknown as Express;
 
-    await expect(startServer(mockApp)).rejects.toThrow('Firestore connection verification failed');
-    expect(verifyConnectionMock).toHaveBeenCalledTimes(1);
+    await expect(startServer(mockApp)).rejects.toThrow(
+      'FirestoreVaultDocumentStore connection verification failed',
+    );
+    expect(taskVerify).toHaveBeenCalledTimes(1);
+    expect(keyVerify).toHaveBeenCalledTimes(1);
+    expect(docVerify).toHaveBeenCalledTimes(1);
     expect(listenMock).not.toHaveBeenCalled();
   });
 
@@ -110,7 +161,9 @@ describe('Server Entrypoint & Lifecycle', () => {
     // Subsequent idempotent invocation ignores repeated shutdown signals
     expect(() => handleShutdown('SIGTERM')).not.toThrow();
 
-    expect(infoSpy).toHaveBeenCalledWith('Server', 'Shutdown signal received', { signal: 'SIGINT' });
+    expect(infoSpy).toHaveBeenCalledWith('Server', 'Shutdown signal received', {
+      signal: 'SIGINT',
+    });
   });
 
   it('logs cleanly and exits with code 1 on unhandledRejection and uncaughtException', () => {
@@ -129,11 +182,10 @@ describe('Server Entrypoint & Lifecycle', () => {
     exitSpy.mockClear();
 
     handleUncaughtException(new Error('Sync boom'));
-    expect(errorSpy).toHaveBeenCalledWith(
-      'Process',
-      'Uncaught exception; terminating process',
-      { name: 'Error', message: 'Sync boom' },
-    );
+    expect(errorSpy).toHaveBeenCalledWith('Process', 'Uncaught exception; terminating process', {
+      name: 'Error',
+      message: 'Sync boom',
+    });
     expect(exitSpy).toHaveBeenCalledWith(1);
   });
 });

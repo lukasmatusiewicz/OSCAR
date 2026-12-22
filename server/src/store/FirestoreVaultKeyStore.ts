@@ -2,6 +2,7 @@ import { getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { VaultKeyBundleSchema, type VaultKeyBundle } from '@oscar/shared';
 import type { IVaultKeyRepository } from './IVaultKeyRepository.js';
+import { logger } from '../utils/logger.js';
 
 export interface FirestoreVaultKeyStoreOptions {
   firestore?: Firestore;
@@ -38,6 +39,25 @@ export class FirestoreVaultKeyStore implements IVaultKeyRepository {
 
   constructor(options?: FirestoreVaultKeyStoreOptions) {
     this.db = resolveFirestore(options);
+  }
+
+  /**
+   * Probes Firestore connectivity before the HTTP server accepts traffic.
+   * Catches raw SDK/auth errors and rethrows a clean error without leaking secrets.
+   */
+  public async verifyConnection(): Promise<void> {
+    try {
+      await this.db.listCollections();
+      logger.info('Firestore', 'FirestoreVaultKeyStore connection verified successfully');
+    } catch (err: unknown) {
+      const errorName = err instanceof Error ? err.name : 'UnknownError';
+      logger.error('Firestore', 'FirestoreVaultKeyStore connectivity probe failed', {
+        name: errorName,
+      });
+      throw new Error(
+        'FirestoreVaultKeyStore connection verification failed: verify FIREBASE_PROJECT_ID or GOOGLE_CLOUD_PROJECT configuration.',
+      );
+    }
   }
 
   /**

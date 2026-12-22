@@ -276,6 +276,20 @@ describe('Shared Domain Contracts Suite', () => {
           iterations: 600_000.5,
         }).success,
       ).toBe(false);
+
+      expect(
+        Pbkdf2RecoveryKeySlotSchema.safeParse({
+          ...validPbkdf2Slot,
+          iterations: 10_000_000,
+        }).success,
+      ).toBe(true);
+
+      expect(
+        Pbkdf2RecoveryKeySlotSchema.safeParse({
+          ...validPbkdf2Slot,
+          iterations: 10_000_001,
+        }).success,
+      ).toBe(false);
     });
 
     it('validates VaultKeySlotSchema discriminated union and rejects unknown slot types', () => {

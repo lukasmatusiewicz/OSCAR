@@ -1,16 +1,16 @@
 import type { Server } from 'node:http';
 import type { Express } from 'express';
-import { app, DEFAULT_PORT } from './app.js';
+import { app, DEFAULT_PORT, parseCorsOrigins } from './app.js';
+import { isProductionRuntime } from './middleware/firebaseAuth.js';
 import { parseMasterKey } from './security/requestKey.js';
 import { EncryptionService } from './security/EncryptionService.js';
-import type { ITaskRepository } from './store/ITaskRepository.js';
 import { logger } from './utils/logger.js';
 
 export const PORT = Number(process.env.PORT) || DEFAULT_PORT;
 
 export let server: Server | undefined;
 
-interface VerifiableTaskStore extends ITaskRepository {
+interface VerifiableStore {
   verifyConnection?: () => Promise<void>;
 }
 
@@ -22,7 +22,7 @@ interface VerifiableTaskStore extends ITaskRepository {
  * @returns Active Node HTTP Server instance.
  */
 export async function startServer(targetApp: Express = app): Promise<Server> {
-  if (process.env.NODE_ENV === 'production') {
+  if (isProductionRuntime()) {
     const masterKey = parseMasterKey(process.env.OSCAR_MASTER_KEY);
     EncryptionService.zeroKey(masterKey);
 
@@ -30,11 +30,26 @@ export async function startServer(targetApp: Express = app): Promise<Server> {
     if (!allowedUid) {
       throw new Error('ALLOWED_USER_UID must be set in production');
     }
+
+    const corsOrigins = parseCorsOrigins(process.env.CORS_ORIGIN);
+    if (corsOrigins.length === 0) {
+      throw new Error('CORS_ORIGIN must be set in production');
+    }
+    if (corsOrigins.includes('*')) {
+      throw new Error('CORS_ORIGIN must not contain wildcard * in production');
+    }
   }
 
-  const store = targetApp.locals.taskStore as VerifiableTaskStore | undefined;
-  if (store && typeof store.verifyConnection === 'function') {
-    await store.verifyConnection();
+  const storesToVerify = [
+    targetApp.locals.taskStore,
+    targetApp.locals.vaultKeyStore,
+    targetApp.locals.vaultDocumentStore,
+  ] as (VerifiableStore | undefined)[];
+
+  for (const store of storesToVerify) {
+    if (store && typeof store.verifyConnection === 'function') {
+      await store.verifyConnection();
+    }
   }
 
   const httpServer = targetApp.listen(PORT, '0.0.0.0', () => {

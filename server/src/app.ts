@@ -7,8 +7,16 @@ import { createVaultKeysRouter } from './routes/vaultKeys.js';
 import { createVaultDocumentsRouter } from './routes/vaultDocuments.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
-import { createFirebaseAuthMiddleware, type VerifyIdTokenFn } from './middleware/firebaseAuth.js';
-import { createApiRateLimiter, type ApiRateLimitOptions } from './middleware/rateLimit.js';
+import {
+  createFirebaseAuthMiddleware,
+  isProductionRuntime,
+  type VerifyIdTokenFn,
+} from './middleware/firebaseAuth.js';
+import {
+  createApiRateLimiter,
+  createUidRateLimiter,
+  type ApiRateLimitOptions,
+} from './middleware/rateLimit.js';
 import { GeminiOrchestrator } from './agent/GeminiOrchestrator.js';
 import { taskStore as defaultTaskStore } from './store/TaskStore.js';
 import type { ITaskRepository } from './store/ITaskRepository.js';
@@ -36,6 +44,16 @@ export interface AppOptions {
   rateLimit?: ApiRateLimitOptions;
 }
 
+export function parseCorsOrigins(raw?: string): string[] {
+  if (!raw) {
+    return [];
+  }
+  return raw
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 /**
  * Creates and configures an Express application instance with CORS,
  * JSON body parsing, structured domain routers, and centralized error handling.
@@ -44,14 +62,47 @@ export interface AppOptions {
  * @returns Configured Express application.
  */
 export function createApp(options: AppOptions = {}): Express {
-  const app = express();
+  const isProd = isProductionRuntime();
 
-  const corsOrigin = options.corsOrigin ?? process.env.CORS_ORIGIN ?? DEFAULT_CORS_ORIGIN;
+  let corsOrigin: string | string[];
+  if (options.corsOrigin !== undefined) {
+    corsOrigin = options.corsOrigin;
+  } else {
+    const parsedOrigins = parseCorsOrigins(process.env.CORS_ORIGIN);
+    if (isProd && parsedOrigins.length === 0) {
+      throw new Error('CORS_ORIGIN must be set in production');
+    }
+    if (isProd && parsedOrigins.includes('*')) {
+      throw new Error('CORS_ORIGIN must not contain wildcard * in production');
+    }
+    corsOrigin = parsedOrigins.length > 0 ? parsedOrigins : DEFAULT_CORS_ORIGIN;
+  }
+
+  if (
+    isProd &&
+    !options.authMiddleware &&
+    !options.verifyIdToken &&
+    !process.env.ALLOWED_USER_UID?.trim()
+  ) {
+    throw new Error('ALLOWED_USER_UID must be set in production');
+  }
+
+  const projectId =
+    process.env.FIREBASE_PROJECT_ID?.trim() || process.env.GOOGLE_CLOUD_PROJECT?.trim() || '';
+  if (
+    isProd &&
+    projectId.length === 0 &&
+    (!options.taskStore || !options.vaultKeyStore || !options.vaultDocumentStore)
+  ) {
+    throw new Error('FIREBASE_PROJECT_ID or GOOGLE_CLOUD_PROJECT must be set in production');
+  }
+
+  const app = express();
+  app.set('trust proxy', 1);
 
   app.use(
     cors({
       origin: corsOrigin,
-      credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'X-Oscar-Encryption-Key'],
     }),
@@ -72,26 +123,23 @@ export function createApp(options: AppOptions = {}): Express {
   const orchestrator = options.orchestrator ?? new GeminiOrchestrator();
   const store =
     options.taskStore ??
-    (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim().length > 0
-      ? new FirestoreTaskStore()
-      : defaultTaskStore);
+    (projectId.length > 0 ? new FirestoreTaskStore({ projectId }) : defaultTaskStore);
   app.locals.taskStore = store;
 
   const vaultKeyStore =
     options.vaultKeyStore ??
-    (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim().length > 0
-      ? new FirestoreVaultKeyStore()
-      : defaultVaultKeyStore);
+    (projectId.length > 0 ? new FirestoreVaultKeyStore({ projectId }) : defaultVaultKeyStore);
   app.locals.vaultKeyStore = vaultKeyStore;
 
   const vaultDocumentStore =
     options.vaultDocumentStore ??
-    (process.env.FIREBASE_PROJECT_ID && process.env.FIREBASE_PROJECT_ID.trim().length > 0
-      ? new FirestoreVaultDocumentStore()
+    (projectId.length > 0
+      ? new FirestoreVaultDocumentStore({ projectId })
       : defaultVaultDocumentStore);
   app.locals.vaultDocumentStore = vaultDocumentStore;
 
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
+  const uidRateLimiter = createUidRateLimiter(options.rateLimit);
 
   const authMiddleware =
     options.authMiddleware ??
@@ -101,16 +149,16 @@ export function createApp(options: AppOptions = {}): Express {
 
   // Public API routers
   app.use('/api', createHealthRouter());
-  app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
+  if (!isProd) {
+    app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
+  }
 
-  // Protected API routers (rate-limited prior to Firebase Auth)
-  app.use('/api/memos', apiRateLimiter, authMiddleware);
-  app.use('/api/tasks', apiRateLimiter, authMiddleware);
-  app.use('/api/vault', apiRateLimiter, authMiddleware);
+  // Default-deny protected API boundary (IP rate-limit -> Firebase Auth -> UID rate-limit)
+  app.use('/api', apiRateLimiter, authMiddleware, uidRateLimiter);
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
   app.use('/api', createVaultKeysRouter({ vaultKeyStore }));
-  app.use('/api', createVaultDocumentsRouter({ vaultDocumentStore }));
+  app.use('/api', createVaultDocumentsRouter({ vaultDocumentStore, disableBlobRoutes: isProd }));
 
   // Centralized structured error handling middleware (must be registered after routes)
   app.use(errorHandler);

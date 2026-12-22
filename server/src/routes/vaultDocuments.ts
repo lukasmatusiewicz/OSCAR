@@ -12,6 +12,7 @@ import type { IVaultDocumentRepository } from '../store/IVaultDocumentRepository
 
 export interface VaultDocumentsRouterDependencies {
   vaultDocumentStore: IVaultDocumentRepository;
+  disableBlobRoutes?: boolean;
 }
 
 function getAuthenticatedUid(req: Request, res: Response): string | null {
@@ -106,89 +107,91 @@ export function createVaultDocumentsRouter(deps: VaultDocumentsRouterDependencie
     }
   });
 
-  router.put(
-    '/vault/documents/:id/blob',
-    express.raw({ type: 'application/octet-stream', limit: LOCAL_BLOB_MAX_BYTES }),
-    async (req: Request, res: Response, next: NextFunction) => {
-      try {
-        const uid = getAuthenticatedUid(req, res);
-        if (!uid) {
-          return;
+  if (!deps.disableBlobRoutes) {
+    router.put(
+      '/vault/documents/:id/blob',
+      express.raw({ type: 'application/octet-stream', limit: LOCAL_BLOB_MAX_BYTES }),
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const uid = getAuthenticatedUid(req, res);
+          if (!uid) {
+            return;
+          }
+
+          const id = DocumentIdSchema.parse(req.params.id);
+          const existing = await deps.vaultDocumentStore.getDocument(uid, id);
+          if (!existing) {
+            throw new NotFoundError(`Document ${id} not found`);
+          }
+
+          if (!Buffer.isBuffer(req.body) || req.body.byteLength === 0) {
+            res.status(400).json({
+              error: 'Validation failed',
+              issues: [
+                {
+                  path: 'body',
+                  message: 'Binary application/octet-stream payload must not be empty',
+                  code: 'custom',
+                },
+              ],
+            });
+            return;
+          }
+
+          await deps.vaultDocumentStore.putBlob(uid, id, new Uint8Array(req.body));
+          res.status(200).json({ id, sizeBytes: req.body.byteLength });
+        } catch (err: unknown) {
+          next(err);
         }
+      },
+    );
 
-        const id = DocumentIdSchema.parse(req.params.id);
-        const existing = await deps.vaultDocumentStore.getDocument(uid, id);
-        if (!existing) {
-          throw new NotFoundError(`Document ${id} not found`);
+    router.get(
+      '/vault/documents/:id/blob',
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const uid = getAuthenticatedUid(req, res);
+          if (!uid) {
+            return;
+          }
+
+          const id = DocumentIdSchema.parse(req.params.id);
+          const existing = await deps.vaultDocumentStore.getDocument(uid, id);
+          if (!existing) {
+            throw new NotFoundError(`Document ${id} not found`);
+          }
+
+          const blob = await deps.vaultDocumentStore.getBlob(uid, id);
+          if (!blob) {
+            throw new NotFoundError(`Blob for document ${id} not found`);
+          }
+
+          res.setHeader('Content-Type', 'application/octet-stream');
+          res.status(200).send(Buffer.from(blob));
+        } catch (err: unknown) {
+          next(err);
         }
+      },
+    );
 
-        if (!Buffer.isBuffer(req.body) || req.body.byteLength === 0) {
-          res.status(400).json({
-            error: 'Validation failed',
-            issues: [
-              {
-                path: 'body',
-                message: 'Binary application/octet-stream payload must not be empty',
-                code: 'custom',
-              },
-            ],
-          });
-          return;
+    router.delete(
+      '/vault/documents/:id/blob',
+      async (req: Request, res: Response, next: NextFunction) => {
+        try {
+          const uid = getAuthenticatedUid(req, res);
+          if (!uid) {
+            return;
+          }
+
+          const id = DocumentIdSchema.parse(req.params.id);
+          await deps.vaultDocumentStore.deleteBlob(uid, id);
+          res.status(200).json({ deleted: true, id });
+        } catch (err: unknown) {
+          next(err);
         }
-
-        await deps.vaultDocumentStore.putBlob(uid, id, new Uint8Array(req.body));
-        res.status(200).json({ id, sizeBytes: req.body.byteLength });
-      } catch (err: unknown) {
-        next(err);
-      }
-    },
-  );
-
-  router.get(
-    '/vault/documents/:id/blob',
-    async (req: Request, res: Response, next: NextFunction) => {
-      try {
-        const uid = getAuthenticatedUid(req, res);
-        if (!uid) {
-          return;
-        }
-
-        const id = DocumentIdSchema.parse(req.params.id);
-        const existing = await deps.vaultDocumentStore.getDocument(uid, id);
-        if (!existing) {
-          throw new NotFoundError(`Document ${id} not found`);
-        }
-
-        const blob = await deps.vaultDocumentStore.getBlob(uid, id);
-        if (!blob) {
-          throw new NotFoundError(`Blob for document ${id} not found`);
-        }
-
-        res.setHeader('Content-Type', 'application/octet-stream');
-        res.status(200).send(Buffer.from(blob));
-      } catch (err: unknown) {
-        next(err);
-      }
-    },
-  );
-
-  router.delete(
-    '/vault/documents/:id/blob',
-    async (req: Request, res: Response, next: NextFunction) => {
-      try {
-        const uid = getAuthenticatedUid(req, res);
-        if (!uid) {
-          return;
-        }
-
-        const id = DocumentIdSchema.parse(req.params.id);
-        await deps.vaultDocumentStore.deleteBlob(uid, id);
-        res.status(200).json({ deleted: true, id });
-      } catch (err: unknown) {
-        next(err);
-      }
-    },
-  );
+      },
+    );
+  }
 
   return router;
 }
