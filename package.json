@@ -21,6 +21,6 @@
   "devDependencies": {
     "@firebase/rules-unit-testing": "^6.0.0",
     "@playwright/test": "^1.66.0",
-    "concurrently": "^9.2.5"
+    "concurrently": "^10.1.0"
   }
 }
