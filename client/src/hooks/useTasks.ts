@@ -76,7 +76,9 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
 
     setIsDecrypting(true);
     setError(null);
+    let taskSubkey: Uint8Array | null = null;
     try {
+      taskSubkey = await ClientCryptoService.deriveTaskSubkey();
       const results: Record<string, DecryptedTaskPayload> = {};
       const nextUndecryptable: Record<string, boolean> = {};
 
@@ -87,6 +89,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
         try {
           const decrypted = await ClientCryptoService.decrypt<DecryptedTaskPayload>(
             t.encryptedPayload,
+            taskSubkey,
           );
           results[t.id] = decrypted;
         } catch {
@@ -107,6 +110,9 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
         setError(err instanceof Error ? err.message : 'Error decrypting tasks');
       }
     } finally {
+      if (taskSubkey) {
+        ClientCryptoService.zeroKey(taskSubkey);
+      }
       if (isMountedRef.current) {
         setIsDecrypting(false);
       }
@@ -177,8 +183,14 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
           return copy;
         });
       } else if (ClientCryptoService.hasSessionKey()) {
-        ClientCryptoService.decrypt<DecryptedTaskPayload>(task.encryptedPayload)
-          .then((res) => {
+        (async () => {
+          let taskSubkey: Uint8Array | null = null;
+          try {
+            taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+            const res = await ClientCryptoService.decrypt<DecryptedTaskPayload>(
+              task.encryptedPayload,
+              taskSubkey,
+            );
             if (isMountedRef.current) {
               decryptedPayloadsRef.current = { ...decryptedPayloadsRef.current, [task.id]: res };
               setDecryptedPayloads(decryptedPayloadsRef.current);
@@ -189,12 +201,16 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
                 return copy;
               });
             }
-          })
-          .catch(() => {
+          } catch {
             if (isMountedRef.current && ClientCryptoService.hasSessionKey()) {
               setUndecryptableIds((prev) => ({ ...prev, [task.id]: true }));
             }
-          });
+          } finally {
+            if (taskSubkey) {
+              ClientCryptoService.zeroKey(taskSubkey);
+            }
+          }
+        })();
       }
       setTasks((prev) => [task, ...prev]);
     },
@@ -351,11 +367,16 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
 
       const isLocalOnly = Boolean(localOnlyIdsRef.current[taskId]);
 
-      // Re-encrypt updated payload with session key and dispatch to gateway
+      // Re-encrypt updated payload with HKDF task subkey and dispatch to gateway
       (async () => {
         if (ClientCryptoService.hasSessionKey()) {
+          let taskSubkey: Uint8Array | null = null;
           try {
-            const newEncryptedPayload = await ClientCryptoService.encrypt(updatedPayload);
+            taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+            const newEncryptedPayload = await ClientCryptoService.encrypt(
+              updatedPayload,
+              taskSubkey,
+            );
             if (isMountedRef.current) {
               setTasks((prev) =>
                 prev.map((t) =>
@@ -365,6 +386,10 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
             }
           } catch {
             // Keep existing encryption
+          } finally {
+            if (taskSubkey) {
+              ClientCryptoService.zeroKey(taskSubkey);
+            }
           }
         }
 

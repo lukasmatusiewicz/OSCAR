@@ -81,12 +81,15 @@ describe('GatewayClient', () => {
   };
 
   describe('submitMemo', () => {
-    it('sends POST request to /api/memos with headers and returns typed response', async () => {
+    it('sends POST request to /api/memos with HKDF task subkey header (never raw DEK) and returns typed response', async () => {
       mockFetch.mockResolvedValueOnce({
         ok: true,
         status: 200,
         json: async () => sampleMemoResponse,
       });
+
+      const rawDekB64 = ClientCryptoService.exportKeyForHeader();
+      const expectedSubkeyB64 = await ClientCryptoService.exportTaskSubkeyForHeader();
 
       const response = await client.submitMemo('Review budget with team');
 
@@ -95,11 +98,27 @@ describe('GatewayClient', () => {
       expect(url).toBe(`${DEFAULT_GATEWAY_URL}/api/memos`);
       expect(init.method).toBe('POST');
       expect(init.headers['Content-Type']).toBe('application/json');
-      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBeDefined();
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(expectedSubkeyB64);
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).not.toBe(rawDekB64);
 
       const parsedBody = JSON.parse(init.body ?? '');
       expect(parsedBody.content).toBe('Review budget with team');
       expect(response.task.id).toBe(sampleTask.id);
+    });
+
+    it('omits encryption header gracefully when exportTaskSubkeyForHeader throws', async () => {
+      vi.spyOn(ClientCryptoService, 'exportTaskSubkeyForHeader').mockRejectedValueOnce(
+        new Error('HKDF unavailable'),
+      );
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => sampleMemoResponse,
+      });
+
+      await client.submitMemo('Fallback memo without header');
+      const [, init] = mockFetch.mock.calls[0];
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
     });
 
     it('throws GatewayError with status and issues when server returns 400', async () => {
@@ -134,6 +153,13 @@ describe('GatewayClient', () => {
 
       expect(tasks.length).toBe(1);
       expect(tasks[0].id).toBe(sampleTask.id);
+      const [, init] = mockFetch.mock.calls[0];
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(
+        await ClientCryptoService.exportTaskSubkeyForHeader(),
+      );
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).not.toBe(
+        ClientCryptoService.exportKeyForHeader(),
+      );
     });
 
     it('throws GatewayError when server responds with 500 error', async () => {
@@ -166,6 +192,9 @@ describe('GatewayClient', () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe(`${DEFAULT_GATEWAY_URL}/api/tasks`);
       expect(init.method).toBe('POST');
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(
+        await ClientCryptoService.exportTaskSubkeyForHeader(),
+      );
     });
   });
 
@@ -183,6 +212,9 @@ describe('GatewayClient', () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe(`${DEFAULT_GATEWAY_URL}/api/tasks/${sampleTask.id}`);
       expect(init.method).toBe('PATCH');
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(
+        await ClientCryptoService.exportTaskSubkeyForHeader(),
+      );
     });
   });
 
@@ -200,6 +232,9 @@ describe('GatewayClient', () => {
       const [url, init] = mockFetch.mock.calls[0];
       expect(url).toBe(`${DEFAULT_GATEWAY_URL}/api/tasks/${sampleTask.id}`);
       expect(init.method).toBe('DELETE');
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(
+        await ClientCryptoService.exportTaskSubkeyForHeader(),
+      );
     });
   });
 
@@ -215,6 +250,7 @@ describe('GatewayClient', () => {
 
       expect(health.status).toBe('ok');
       expect(health.timestamp).toBe('2026-11-08T00:00:00.000Z');
+      expect(mockFetch.mock.calls[0][1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
     });
   });
 
@@ -465,6 +501,8 @@ describe('GatewayClient', () => {
       const fetched = await client.getVaultKeyBundle();
       expect(fetched).toEqual(sampleBundle);
       expect(mockFetch.mock.calls[1][0]).toBe(`${DEFAULT_GATEWAY_URL}/api/vault/keys`);
+      expect(mockFetch.mock.calls[0][1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
+      expect(mockFetch.mock.calls[1][1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
     });
 
     it('saves and validates VaultKeyBundle via saveVaultKeyBundle()', async () => {
@@ -477,6 +515,7 @@ describe('GatewayClient', () => {
       const saved = await client.saveVaultKeyBundle(sampleBundle);
       expect(saved).toEqual(sampleBundle);
       expect(mockFetch.mock.calls[0][1].method).toBe('PUT');
+      expect(mockFetch.mock.calls[0][1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
     });
 
     it('throws GatewayError on network failure or non-OK response for vault endpoints', async () => {
@@ -571,6 +610,9 @@ describe('GatewayClient', () => {
       });
       expect(await client.deleteVaultDocument(sampleDoc.id)).toBe(true);
       expect(mockFetch.mock.calls[3][1].method).toBe('DELETE');
+      for (const call of mockFetch.mock.calls) {
+        expect(call[1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
+      }
     });
 
     it('uploads, downloads, and deletes binary blobs via gateway fallback', async () => {
@@ -596,6 +638,9 @@ describe('GatewayClient', () => {
         status: 200,
       });
       expect(await client.deleteVaultDocumentBlob(sampleDoc.id)).toBe(true);
+      for (const call of mockFetch.mock.calls) {
+        expect(call[1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
+      }
     });
 
     it('throws GatewayError on failures in vault document and blob endpoints', async () => {

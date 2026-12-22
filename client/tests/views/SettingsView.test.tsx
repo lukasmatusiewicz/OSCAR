@@ -97,8 +97,11 @@ describe('SettingsView', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(/do not match/i);
 
+    fireEvent.change(screen.getByLabelText(/^new recovery passphrase$/i), {
+      target: { value: '123456789012' },
+    });
     fireEvent.change(screen.getByLabelText(/confirm recovery passphrase/i), {
-      target: { value: 'correct-horse-battery' },
+      target: { value: '123456789012' },
     });
     fireEvent.click(screen.getByRole('button', { name: /save recovery passphrase/i }));
 
@@ -346,15 +349,15 @@ describe('SettingsView', () => {
     fireEvent.click(screen.getByRole('button', { name: /enroll hardware key/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('PRF unsupported');
 
-    // Short passphrase validation (< 8 chars)
+    // Short passphrase validation (< 12 chars)
     fireEvent.change(screen.getByLabelText(/^new recovery passphrase$/i), {
-      target: { value: 'short' },
+      target: { value: '12345678901' },
     });
     fireEvent.change(screen.getByLabelText(/confirm recovery passphrase/i), {
-      target: { value: 'short' },
+      target: { value: '12345678901' },
     });
     fireEvent.click(screen.getByRole('button', { name: /update recovery passphrase/i }));
-    expect(await screen.findByRole('alert')).toHaveTextContent(/at least 8 characters/i);
+    expect(await screen.findByRole('alert')).toHaveTextContent(/at least 12 characters/i);
 
     // Cancel relabeling
     fireEvent.click(screen.getByRole('button', { name: /re-label primary yubikey/i }));

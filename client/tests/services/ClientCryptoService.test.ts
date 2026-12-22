@@ -100,84 +100,93 @@ describe('ClientCryptoService', () => {
     });
   });
 
-  describe('sessionStorage Tab-Reload Key Persistence', () => {
-    it('persists generated key to sessionStorage and restores identical key across simulated page reloads', async () => {
-      const initialKey = ClientCryptoService.initializeSessionKey();
-      const storedBase64 = window.sessionStorage.getItem('oscar_session_key');
-      expect(storedBase64).toBeTruthy();
-      expect(storedBase64).toBe(ClientCryptoService.exportKeyForHeader());
+  describe('In-Memory Only Session Key (No sessionStorage Persistence)', () => {
+    it('never writes or reads the session DEK in sessionStorage on init or logout', () => {
+      const getItemSpy = vi.spyOn(Storage.prototype, 'getItem');
+      const setItemSpy = vi.spyOn(Storage.prototype, 'setItem');
+      const removeItemSpy = vi.spyOn(Storage.prototype, 'removeItem');
 
-      const encrypted = await ClientCryptoService.encrypt({ secret: 'persisted across F5' });
+      const generatedKey = ClientCryptoService.initializeSessionKey();
+      expect(generatedKey.byteLength).toBe(32);
+      expect(window.sessionStorage.getItem('oscar_session_key')).toBeNull();
+      expect(setItemSpy).not.toHaveBeenCalled();
 
-      // Simulate browser tab F5 reload: RAM KEY_STORE wiped without calling logout()
-      (ClientCryptoService as unknown as { KEY_STORE: Uint8Array | null }).KEY_STORE = null;
-      expect(ClientCryptoService.hasSessionKey()).toBe(false);
-
-      const restoredKey = ClientCryptoService.initializeSessionKey();
-      expect(Array.from(restoredKey)).toEqual(Array.from(initialKey));
-      expect(ClientCryptoService.hasSessionKey()).toBe(true);
-
-      const decrypted = await ClientCryptoService.decrypt<{ secret: string }>(encrypted);
-      expect(decrypted.secret).toBe('persisted across F5');
-    });
-
-    it('persists an explicitly provided key to sessionStorage', () => {
       const explicitKey = ClientCryptoService.generateKey();
       ClientCryptoService.initializeSessionKey(explicitKey);
+      expect(Array.from(ClientCryptoService.getSessionKey()!)).toEqual(Array.from(explicitKey));
+      expect(setItemSpy).not.toHaveBeenCalled();
 
-      const storedBase64 = window.sessionStorage.getItem('oscar_session_key');
-      expect(storedBase64).toBe(Buffer.from(explicitKey).toString('base64'));
-    });
-
-    it('removes oscar_session_key from sessionStorage on logout and generates a new key afterward', () => {
-      const firstKey = ClientCryptoService.initializeSessionKey();
-      expect(window.sessionStorage.getItem('oscar_session_key')).toBeTruthy();
-
-      ClientCryptoService.logout();
-      expect(window.sessionStorage.getItem('oscar_session_key')).toBeNull();
-      expect(ClientCryptoService.hasSessionKey()).toBe(false);
-
-      const secondKey = ClientCryptoService.initializeSessionKey();
-      expect(Array.from(secondKey)).not.toEqual(Array.from(firstKey));
-      expect(window.sessionStorage.getItem('oscar_session_key')).toBeTruthy();
-    });
-
-    it('discards corrupt or wrong-length sessionStorage key and replaces it with a fresh valid key', () => {
-      window.sessionStorage.setItem('oscar_session_key', 'corrupt-invalid-key!');
-      const freshKey = ClientCryptoService.initializeSessionKey();
-      expect(freshKey.byteLength).toBe(32);
-      expect(freshKey.some((b) => b !== 0)).toBe(true);
-      expect(window.sessionStorage.getItem('oscar_session_key')).toBe(
-        Buffer.from(freshKey).toString('base64'),
-      );
-
-      // All-zero Base64 key should also be discarded
+      // Simulate reload: RAM KEY_STORE wiped, sessionStorage ignored even if pre-seeded
       (ClientCryptoService as unknown as { KEY_STORE: Uint8Array | null }).KEY_STORE = null;
-      window.sessionStorage.setItem(
-        'oscar_session_key',
-        Buffer.from(new Uint8Array(32)).toString('base64'),
-      );
-      const nonZeroKey = ClientCryptoService.initializeSessionKey();
-      expect(nonZeroKey.some((b) => b !== 0)).toBe(true);
+      getItemSpy.mockClear();
+      const freshKey = ClientCryptoService.initializeSessionKey();
+      expect(Array.from(freshKey)).not.toEqual(Array.from(explicitKey));
+      expect(getItemSpy).not.toHaveBeenCalledWith('oscar_session_key');
+
+      removeItemSpy.mockClear();
+      ClientCryptoService.logout();
+      expect(ClientCryptoService.hasSessionKey()).toBe(false);
+      expect(removeItemSpy).not.toHaveBeenCalledWith('oscar_session_key');
+    });
+  });
+
+  describe('HKDF Domain-Separated Task Subkey', () => {
+    it('derives a deterministic 32-byte task subkey distinct from the raw DEK', async () => {
+      const dek = ClientCryptoService.initializeSessionKey();
+      const rawDekB64 = ClientCryptoService.exportKeyForHeader();
+
+      const subkeyA = await ClientCryptoService.deriveTaskSubkey();
+      const subkeyB = await ClientCryptoService.deriveTaskSubkey(dek);
+      expect(subkeyA.byteLength).toBe(32);
+      expect(Array.from(subkeyA)).toEqual(Array.from(subkeyB));
+      expect(Array.from(subkeyA)).not.toEqual(Array.from(dek));
+
+      const headerSubkey = await ClientCryptoService.exportTaskSubkeyForHeader();
+      expect(headerSubkey).not.toBe(rawDekB64);
+      expect(Buffer.from(headerSubkey, 'base64').byteLength).toBe(32);
+      expect(Array.from(Buffer.from(headerSubkey, 'base64'))).toEqual(Array.from(subkeyA));
+
+      // Instance bridge delegation
+      const instanceSubkey = await clientCryptoService.deriveTaskSubkey();
+      expect(Array.from(instanceSubkey)).toEqual(Array.from(subkeyA));
+      expect(await clientCryptoService.exportTaskSubkeyForHeader()).toBe(headerSubkey);
     });
 
-    it('safely handles environments where sessionStorage throws SecurityError', () => {
-      vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
-        throw new DOMException('Blocked', 'SecurityError');
-      });
-      vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
-        throw new DOMException('Blocked', 'SecurityError');
-      });
-      vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
-        throw new DOMException('Blocked', 'SecurityError');
-      });
-
-      const key = ClientCryptoService.initializeSessionKey();
-      expect(key.byteLength).toBe(32);
-      expect(ClientCryptoService.hasSessionKey()).toBe(true);
-
-      expect(() => ClientCryptoService.logout()).not.toThrow();
+    it('throws NoActiveKeyError when deriving or exporting task subkey without active session key', async () => {
       expect(ClientCryptoService.hasSessionKey()).toBe(false);
+      await expect(ClientCryptoService.deriveTaskSubkey()).rejects.toThrow(NoActiveKeyError);
+      await expect(ClientCryptoService.exportTaskSubkeyForHeader()).rejects.toThrow(
+        NoActiveKeyError,
+      );
+    });
+
+    it('zeroes temporary task subkey buffer and handles missing WebCrypto subtle API', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const zeroSpy = vi.spyOn(ClientCryptoService, 'zeroKey');
+      const headerSubkey = await ClientCryptoService.exportTaskSubkeyForHeader();
+      expect(Buffer.from(headerSubkey, 'base64').byteLength).toBe(32);
+      expect(zeroSpy).toHaveBeenCalledTimes(1);
+      expect(zeroSpy.mock.calls[0][0].every((b) => b === 0)).toBe(true);
+
+      await expect(ClientCryptoService.deriveTaskSubkey(new Uint8Array(16))).rejects.toThrow(
+        InvalidKeyError,
+      );
+
+      const originalSubtle = globalThis.crypto.subtle;
+      Object.defineProperty(globalThis.crypto, 'subtle', {
+        value: undefined,
+        configurable: true,
+      });
+      try {
+        await expect(ClientCryptoService.deriveTaskSubkey()).rejects.toThrow(
+          /WebCrypto subtle API is not available/i,
+        );
+      } finally {
+        Object.defineProperty(globalThis.crypto, 'subtle', {
+          value: originalSubtle,
+          configurable: true,
+        });
+      }
     });
   });
 

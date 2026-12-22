@@ -70,11 +70,16 @@ describe('App Root Component', () => {
 
   it('automatically hydrates and decrypts existing persisted tasks from backend on mount', async () => {
     ClientCryptoService.initializeSessionKey();
-    const encryptedPayload = await ClientCryptoService.encrypt({
-      title: 'Hydrated Firestore Review Task',
-      summary: 'Persisted across page reload (F5)',
-      subtasks: [{ title: 'Verify Firestore hydration', completed: false }],
-    });
+    const taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+    const encryptedPayload = await ClientCryptoService.encrypt(
+      {
+        title: 'Hydrated Firestore Review Task',
+        summary: 'Persisted across page reload (F5)',
+        subtasks: [{ title: 'Verify Firestore hydration', completed: false }],
+      },
+      taskSubkey,
+    );
+    ClientCryptoService.zeroKey(taskSubkey);
 
     const persistedTask: TaskEntity = {
       id: 'task_hydrated_mount_001',
@@ -223,32 +228,34 @@ describe('App Root Component', () => {
     );
   });
 
-  it('restores session key from sessionStorage across same-tab F5 reload and decrypts persisted tasks', async () => {
-    ClientCryptoService.initializeSessionKey();
-    const persistedKeyBase64 = window.sessionStorage.getItem('oscar_session_key');
-    expect(persistedKeyBase64).toBeTruthy();
+  it('does not persist or restore session DEK from sessionStorage across simulated reloads', async () => {
+    const initialKey = ClientCryptoService.initializeSessionKey();
+    expect(window.sessionStorage.getItem('oscar_session_key')).toBeNull();
 
     const encryptedPayload = await ClientCryptoService.encrypt({
-      title: 'Survived Tab Reload Task',
-      summary: 'Decrypted automatically via sessionStorage key after F5',
-      subtasks: [{ title: 'Verify seamless F5 decryption', completed: false }],
+      title: 'Previous Session Task',
+      summary: 'Encrypted with ephemeral RAM-only session key',
+      subtasks: [],
     });
 
-    // Simulate same-tab F5 reload: RAM KEY_STORE wiped without calling logout(), sessionStorage preserved
+    // Simulate same-tab F5 reload: RAM KEY_STORE wiped; pre-seed sessionStorage to prove it is ignored
     (ClientCryptoService as unknown as { KEY_STORE: Uint8Array | null }).KEY_STORE = null;
+    window.sessionStorage.setItem(
+      'oscar_session_key',
+      Buffer.from(initialKey).toString('base64'),
+    );
     expect(ClientCryptoService.hasSessionKey()).toBe(false);
-    expect(window.sessionStorage.getItem('oscar_session_key')).toBe(persistedKeyBase64);
 
     const persistedTask: TaskEntity = {
-      id: 'task_f5_restored_001',
-      memoId: 'memo_f5_restored_001',
+      id: 'task_f5_locked_001',
+      memoId: 'memo_f5_locked_001',
       userId: 'usr_default_session_01',
       encryptedPayload,
       category: 'WORK',
       priority: 'HIGH',
       status: 'PENDING',
       scheduledDate: null,
-      tags: ['f5-restored'],
+      tags: ['ram-only'],
       provenance: 'GEMINI_FLASH',
       modelVersion: 'gemini-2.5-flash-001',
       createdAt: '2026-11-14T00:00:00.000Z',
@@ -257,7 +264,9 @@ describe('App Root Component', () => {
 
     vi.spyOn(gatewayClient, 'fetchTasks').mockImplementation(async () => {
       expect(ClientCryptoService.hasSessionKey()).toBe(true);
-      expect(ClientCryptoService.exportKeyForHeader()).toBe(persistedKeyBase64);
+      expect(ClientCryptoService.exportKeyForHeader()).not.toBe(
+        Buffer.from(initialKey).toString('base64'),
+      );
       return [persistedTask];
     });
 
@@ -265,12 +274,10 @@ describe('App Root Component', () => {
     fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
 
     await waitFor(() => {
-      expect(screen.getByText('Survived Tab Reload Task')).toBeInTheDocument();
+      expect(
+        screen.getByText(/cannot decrypt: encrypted with a previous session key/i),
+      ).toBeInTheDocument();
     });
-    expect(screen.getByText('#f5-restored')).toBeInTheDocument();
-    expect(
-      screen.queryByText(/cannot decrypt: encrypted with a previous session key/i),
-    ).not.toBeInTheDocument();
   });
 
   describe('Firebase AuthGate integration', () => {

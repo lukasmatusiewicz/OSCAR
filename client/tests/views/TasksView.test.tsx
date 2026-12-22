@@ -21,11 +21,16 @@ describe('TasksView', () => {
   });
 
   it('validates and creates a manual E2EE task via gatewayClient.createTask', async () => {
-    const encryptedPayload = await ClientCryptoService.encrypt({
-      title: 'Rotate YubiKey backup',
-      summary: 'Verify secondary hardware key in Settings',
-      subtasks: [{ title: 'Verify backup key', completed: false }],
-    });
+    const taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+    const encryptedPayload = await ClientCryptoService.encrypt(
+      {
+        title: 'Rotate YubiKey backup',
+        summary: 'Verify secondary hardware key in Settings',
+        subtasks: [{ title: 'Verify backup key', completed: false }],
+      },
+      taskSubkey,
+    );
+    ClientCryptoService.zeroKey(taskSubkey);
 
     const createdTask: TaskEntity = {
       id: 'task_manual_0123456789ab',

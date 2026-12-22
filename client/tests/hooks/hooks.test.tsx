@@ -141,12 +141,17 @@ describe('Reactive State Hooks', () => {
         result.current.decryptedPayloads['task_001_mock_id_1234567'].subtasks[0].completed,
       ).toBe(true);
 
-      // Add task with encrypted payload directly and auto-decrypt
-      const autoEncrypted = await ClientCryptoService.encrypt({
-        title: 'Auto Decrypted Task',
-        summary: 'Decrypted automatically on arrival',
-        subtasks: [{ title: 'Verify auto decryption', completed: false }],
-      });
+      // Add task with encrypted payload directly (HKDF task subkey) and auto-decrypt
+      const taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+      const autoEncrypted = await ClientCryptoService.encrypt(
+        {
+          title: 'Auto Decrypted Task',
+          summary: 'Decrypted automatically on arrival',
+          subtasks: [{ title: 'Verify auto decryption', completed: false }],
+        },
+        taskSubkey,
+      );
+      ClientCryptoService.zeroKey(taskSubkey);
 
       const autoTask: TaskEntity = {
         ...sampleTask,
@@ -224,11 +229,16 @@ describe('Reactive State Hooks', () => {
     it('decrypts task asynchronously when added without decrypted payload', async () => {
       const { result } = renderHook(() => useTasks());
 
-      const encPayload = await ClientCryptoService.encrypt({
-        title: 'Auto Decrypted Task',
-        summary: 'Decrypted automatically on add',
-        subtasks: [{ title: 'Subtask auto', completed: false }],
-      });
+      const taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+      const encPayload = await ClientCryptoService.encrypt(
+        {
+          title: 'Auto Decrypted Task',
+          summary: 'Decrypted automatically on add',
+          subtasks: [{ title: 'Subtask auto', completed: false }],
+        },
+        taskSubkey,
+      );
+      ClientCryptoService.zeroKey(taskSubkey);
 
       const task: TaskEntity = {
         id: 'task_auto_dec_123',
@@ -410,6 +420,74 @@ describe('Reactive State Hooks', () => {
       fetchSpy.mockRestore();
     });
 
+    it('decrypts server-encrypted task payloads with HKDF task subkey and re-encrypts with task subkey on updateTaskPayload', async () => {
+      const taskSubkey = await ClientCryptoService.deriveTaskSubkey();
+      const serverEncrypted = await ClientCryptoService.encrypt(
+        {
+          title: 'HKDF Server Task',
+          summary: 'Encrypted with derived task subkey',
+          subtasks: [{ title: 'Subtask 1', completed: false }],
+        },
+        taskSubkey,
+      );
+
+      // Raw Vault DEK MUST NOT decrypt the task payload
+      await expect(ClientCryptoService.decrypt(serverEncrypted)).rejects.toThrow();
+
+      const task: TaskEntity = {
+        id: 'task_hkdf_subkey_001',
+        memoId: 'memo_hkdf_subkey_001',
+        userId: 'usr_mock',
+        encryptedPayload: serverEncrypted,
+        category: 'WORK',
+        priority: 'HIGH',
+        status: 'PENDING',
+        scheduledDate: null,
+        tags: ['hkdf'],
+        provenance: 'GEMINI_FLASH',
+        modelVersion: 'gemini-2.5-flash-001',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      const patchSpy = vi.spyOn(gatewayClient, 'patchTask').mockResolvedValueOnce(task);
+      const { result } = renderHook(() => useTasks([task]));
+
+      await waitFor(() => {
+        expect(result.current.decryptedPayloads['task_hkdf_subkey_001']?.title).toBe(
+          'HKDF Server Task',
+        );
+      });
+      expect(result.current.undecryptableIds['task_hkdf_subkey_001']).toBeUndefined();
+
+      act(() => {
+        result.current.updateTaskPayload('task_hkdf_subkey_001', {
+          title: 'HKDF Updated Task',
+          summary: 'Re-encrypted with task subkey',
+          subtasks: [{ title: 'Subtask 1', completed: true }],
+        });
+      });
+
+      await waitFor(() => {
+        const updatedTask = result.current.tasks.find((t) => t.id === 'task_hkdf_subkey_001');
+        expect(updatedTask?.encryptedPayload.ciphertext).not.toBe(serverEncrypted.ciphertext);
+      });
+
+      const updatedPayload = result.current.tasks.find(
+        (t) => t.id === 'task_hkdf_subkey_001',
+      )!.encryptedPayload;
+      // Re-encrypted payload must decrypt with HKDF task subkey, NOT raw DEK
+      const decWithSubkey = await ClientCryptoService.decrypt<{ title: string }>(
+        updatedPayload,
+        taskSubkey,
+      );
+      expect(decWithSubkey.title).toBe('HKDF Updated Task');
+      await expect(ClientCryptoService.decrypt(updatedPayload)).rejects.toThrow();
+
+      ClientCryptoService.zeroKey(taskSubkey);
+      patchSpy.mockRestore();
+    });
+
     it('handles updateTaskPayload error and re-decrypts when session key becomes active', async () => {
       const patchSpy = vi
         .spyOn(gatewayClient, 'patchTask')
@@ -490,11 +568,16 @@ describe('Reactive State Hooks', () => {
       expect(result.current.undecryptableIds['task_redec_123']).toBeUndefined();
 
       // Test addTask without decrypted payload clearing previous undecryptable error on decryption success
-      const encOk = await ClientCryptoService.encrypt({
-        title: 'OK',
-        summary: 'OK summary',
-        subtasks: [],
-      });
+      const okSubkey = await ClientCryptoService.deriveTaskSubkey();
+      const encOk = await ClientCryptoService.encrypt(
+        {
+          title: 'OK',
+          summary: 'OK summary',
+          subtasks: [],
+        },
+        okSubkey,
+      );
+      ClientCryptoService.zeroKey(okSubkey);
       act(() => {
         result.current.addTask({
           ...task,
