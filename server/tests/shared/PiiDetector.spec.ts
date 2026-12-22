@@ -739,5 +739,32 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       );
       expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
     });
+
+    it('detects PHONE across multi-line text with double spaces, tabs, or newlines around labels without crossing newlines for suffix exclusions', () => {
+      const cases = [
+        { input: 'line one\nPhone:  +48 601 234 567\nline three', phone: '+48 601 234 567' },
+        { input: 'Phone:   +49 30 12345678\norder summary', phone: '+49 30 12345678' },
+        { input: 'Phone:\t+48 601 234 567\npage two', phone: '+48 601 234 567' },
+        { input: 'Tel:\n  +48 601 234 567\nwords here', phone: '+48 601 234 567' },
+        { input: 'Phone:  +48 601 234 567 order', phone: '+48 601 234 567' },
+      ];
+      for (const { input, phone } of cases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE' && t.originalValue === phone),
+          `Expected PHONE "${phone}" in ${JSON.stringify(input)}, got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Same-line count-noun false positives without explicit phone cue must remain rejected
+      for (const nonPhone of ['12345678 users', '123456789 lines']) {
+        const res = maskDeterministicPii(nonPhone);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in ${JSON.stringify(nonPhone)}: ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
   });
 });

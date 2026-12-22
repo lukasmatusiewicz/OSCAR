@@ -2162,7 +2162,15 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
     const afterSlice = normalized.slice(end, Math.min(normalized.length, end + 24));
     if (
-      /^\s*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro|users?|items?|bytes?|kb|mb|gb|tb|rows?|records?|files?|requests?|tokens?|views?|dollars?|meters?|metres?|km|kg|mg|ml|cm|mm|px|ms|sec(?:onds?)?|min(?:utes?)?|hours?|days?|points?|pts|downloads?|clicks?|visits?|sessions?|errors?|lines?|words?|chars?|characters?|pages?|entries?|events?|messages?|orders?|tickets?|seats?|units?|percent)(?!\p{L}))/iu.test(
+      /^[ \t]*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro|dollars?)(?!\p{L}))/iu.test(
+        afterSlice,
+      )
+    ) {
+      return true;
+    }
+    if (
+      !hasExplicitPhoneCue &&
+      /^[ \t]*(?:users?|items?|bytes?|kb|mb|gb|tb|rows?|records?|files?|requests?|tokens?|views?|meters?|metres?|km|kg|mg|ml|cm|mm|px|ms|sec(?:onds?)?|min(?:utes?)?|hours?|days?|points?|pts|downloads?|clicks?|visits?|sessions?|errors?|lines?|words?|chars?|characters?|pages?|entries?|events?|messages?|orders?|tickets?|seats?|units?|percent)(?!\p{L})/iu.test(
         afterSlice,
       )
     ) {
