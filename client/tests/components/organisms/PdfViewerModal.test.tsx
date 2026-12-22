@@ -138,4 +138,68 @@ describe('PdfViewerModal', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/authentication tag mismatch/i);
   });
+
+  it('decodes text/plain OCR documents in RAM and clears preview on close or Vault Lock', () => {
+    const onClose = vi.fn();
+    const textBytes = new TextEncoder().encode('OCR decoded note: confidential receipt');
+
+    const { rerender } = render(
+      <PdfViewerModal
+        isOpen={true}
+        title="Scanned Receipt"
+        mimeType="text/plain"
+        decryptedBytes={textBytes}
+        hasActiveKey={true}
+        onClose={onClose}
+      />,
+    );
+
+    expect(createObjectURLMock).not.toHaveBeenCalled();
+    expect(screen.getByTestId('ocr-text-preview')).toHaveTextContent(
+      'OCR decoded note: confidential receipt',
+    );
+    expect(screen.queryByTestId('pdf-viewer-iframe')).not.toBeInTheDocument();
+
+    rerender(
+      <PdfViewerModal
+        isOpen={true}
+        title="Scanned Receipt"
+        mimeType="text/plain"
+        decryptedBytes={textBytes}
+        hasActiveKey={false}
+        onClose={onClose}
+      />,
+    );
+
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('ocr-text-preview')).not.toBeInTheDocument();
+  });
+
+  it('renders text/plain loading and empty states', () => {
+    const { rerender } = render(
+      <PdfViewerModal
+        isOpen={true}
+        title="Loading Note"
+        mimeType="text/plain"
+        decryptedBytes={null}
+        isLoading={true}
+        hasActiveKey={true}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole('status')).toHaveTextContent(/decrypting text note in browser ram/i);
+
+    rerender(
+      <PdfViewerModal
+        isOpen={true}
+        title="Empty Note"
+        mimeType="text/plain"
+        decryptedBytes={null}
+        isLoading={false}
+        hasActiveKey={true}
+        onClose={vi.fn()}
+      />,
+    );
+    expect(screen.getByText(/no text content available/i)).toBeInTheDocument();
+  });
 });

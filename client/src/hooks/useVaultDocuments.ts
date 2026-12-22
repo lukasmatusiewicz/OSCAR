@@ -5,6 +5,8 @@ import {
   DocumentMetadataPayloadSchema,
   EncryptedDocumentEntity,
   generateEntityId,
+  SUPPORTED_VAULT_MIME_TYPES,
+  type SupportedVaultMimeType,
 } from '@oscar/shared';
 import { ClientCryptoService } from '../services/ClientCryptoService';
 import { gatewayClient } from '../services/GatewayClient';
@@ -117,13 +119,23 @@ export function useVaultDocuments(hasActiveKey: boolean) {
       }
 
       const { file } = input;
-      const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
-      if (!isPdf) {
-        setError('Only PDF documents are supported in the Confidential Vault.');
+      const lowerName = file.name.toLowerCase();
+      let resolvedMimeType: SupportedVaultMimeType | null = null;
+      if (SUPPORTED_VAULT_MIME_TYPES.includes(file.type as SupportedVaultMimeType)) {
+        resolvedMimeType = file.type as SupportedVaultMimeType;
+      } else if (lowerName.endsWith('.pdf')) {
+        resolvedMimeType = 'application/pdf';
+      } else if (lowerName.endsWith('.txt')) {
+        resolvedMimeType = 'text/plain';
+      }
+      if (!resolvedMimeType) {
+        setError(
+          'Only PDF and plain text (.txt) documents are supported in the Confidential Vault.',
+        );
         return null;
       }
       if (file.size <= 0) {
-        setError('Cannot upload an empty PDF file.');
+        setError('Cannot upload an empty file.');
         return null;
       }
 
@@ -140,7 +152,9 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         const nowIso = new Date().toISOString();
         const storagePath = VaultStorageService.getBlobPath(docId);
         const cleanTitle =
-          input.title?.trim() || file.name.replace(/\.pdf$/i, '').trim() || 'Untitled Document';
+          input.title?.trim() ||
+          file.name.replace(/\.(pdf|txt)$/i, '').trim() ||
+          'Untitled Document';
         const cleanCollection = input.collection?.trim() || 'General';
         const cleanTags = (input.tags ?? [])
           .map((t) => t.trim())
@@ -152,7 +166,7 @@ export function useVaultDocuments(hasActiveKey: boolean) {
           collection: cleanCollection,
           tags: cleanTags,
           fileName: file.name,
-          mimeType: 'application/pdf',
+          mimeType: resolvedMimeType,
           sizeBytes: plainBytes.byteLength,
           storagePath,
           createdAt: nowIso,

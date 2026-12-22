@@ -574,8 +574,13 @@ export const VaultKeyBundleResponseSchema = z.object({
 export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
 ```
 
-### 7.3 Confidential Document Vault Contracts (v1.5c)
-Document metadata is encrypted client-side using the unlocked `DEK` into `EncryptedPayloadSchema` (`encryptedMetadata`) and stored at `users/{uid}/vault_documents/{docId}` via `/api/vault/documents`. Whole-PDF binary blobs (`[12B IV | ciphertext+tag]`) are uploaded directly to Firebase Cloud Storage (`users/{uid}/vault/blobs/{docId}.enc`) when `VITE_FIREBASE_STORAGE_BUCKET` is configured, or routed through `/api/vault/documents/:id/blob` (`application/octet-stream`, `express.raw` 32 MB limit) in local/dev/E2E fallback mode.
+### 7.3 Confidential Document Vault Contracts (v1.5c + v1.5d)
+Document metadata is encrypted client-side using the unlocked `DEK` into `EncryptedPayloadSchema` (`encryptedMetadata`) and stored at `users/{uid}/vault_documents/{docId}` via `/api/vault/documents`. Whole-PDF (`application/pdf`) and OCR-derived UTF-8 text (`text/plain`) binary blobs (`[12B IV | ciphertext+tag]`) are uploaded directly to Firebase Cloud Storage (`users/{uid}/vault/blobs/{docId}.enc`) when `VITE_FIREBASE_STORAGE_BUCKET` is configured, or routed through `/api/vault/documents/:id/blob` (`application/octet-stream`, `express.raw` 32 MB limit) in local/dev/E2E fallback mode.
+
+- **Supported Vault MIME Types & OCR Language Constants (`v1.5d`):**
+  - `SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'text/plain'] as const`
+  - `OCR_DEFAULT_LANGUAGES = 'pol+deu+eng' as const`
+  - `OCR_SUPPORTED_LANGUAGES = ['pol+deu+eng', 'pol', 'deu', 'eng'] as const`
 
 - **ID Validation (`DOCUMENT_ID_PREFIX`):** Document identifiers use `DOCUMENT_ID_PREFIX = 'doc_'` (`^doc_[a-zA-Z0-9_-]{16,32}$`). All `:id` path parameters on `/api/vault/documents/:id` and `/api/vault/documents/:id/blob` are validated against this prefix/format (`400` on invalid `:id`).
 - **Metadata-Existence Guard on Blob Upload:** `PUT /api/vault/documents/:id/blob` verifies that the corresponding encrypted metadata record exists for the authenticated `uid` before accepting or storing the binary blob (returning `404` if missing).
@@ -590,6 +595,13 @@ Document metadata is encrypted client-side using the unlocked `DEK` into `Encryp
 
 ```typescript
 export const DOCUMENT_ID_PREFIX = 'doc_' as const;
+
+export const SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'text/plain'] as const;
+export type SupportedVaultMimeType = (typeof SUPPORTED_VAULT_MIME_TYPES)[number];
+
+export const OCR_DEFAULT_LANGUAGES = 'pol+deu+eng' as const;
+export const OCR_SUPPORTED_LANGUAGES = ['pol+deu+eng', 'pol', 'deu', 'eng'] as const;
+export type OcrLanguageSelection = (typeof OCR_SUPPORTED_LANGUAGES)[number];
 
 export const DocumentIdSchema = z
   .string()

@@ -222,5 +222,33 @@ describe('useVaultDocuments', () => {
       await result.current.uploadDocument({ file: pdfFile });
     });
     expect(result.current.error).toBe('Failed to upload encrypted document.');
+
+    // Accepts text/plain OCR note with .txt extension fallback and preserves mimeType
+    const txtBytes = new TextEncoder().encode('Scanned OCR content');
+    const txtFile = new File([txtBytes], 'receipt-ocr.txt', { type: '' });
+    Object.defineProperty(txtFile, 'arrayBuffer', {
+      value: async () =>
+        txtBytes.buffer.slice(txtBytes.byteOffset, txtBytes.byteOffset + txtBytes.byteLength),
+    });
+    vi.spyOn(gatewayClient, 'createVaultDocument').mockImplementationOnce(async (input) => ({
+      id: input.id ?? 'doc_ocrtxt_0123456789abcd',
+      encryptedMetadata: input.encryptedMetadata,
+      createdAt: '2026-12-21T10:00:00.000Z',
+      updatedAt: '2026-12-21T10:00:00.000Z',
+    }));
+    vi.spyOn(VaultStorageService, 'uploadBlob').mockResolvedValueOnce(
+      'users/local/vault/blobs/ocr.enc',
+    );
+    let txtDoc: EncryptedDocumentEntity | null = null;
+    await act(async () => {
+      txtDoc = await result.current.uploadDocument({
+        file: txtFile,
+        collection: 'Scanned Notes',
+        tags: ['ocr'],
+      });
+    });
+    expect(txtDoc).not.toBeNull();
+    expect(result.current.decryptedMetadata[txtDoc!.id].mimeType).toBe('text/plain');
+    expect(result.current.decryptedMetadata[txtDoc!.id].title).toBe('receipt-ocr');
   });
 });
