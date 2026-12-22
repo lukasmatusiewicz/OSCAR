@@ -1,0 +1,17 @@
+.git
+.github
+**/node_modules
+**/.env*
+!.env.example
+client/
+coverage/
+.eval-harness/
+e2e/
+playwright-report/
+test-results/
+tests/
+*.md
+docs/*
+!docs/spec/
+docs/spec/*
+!docs/spec/openapi.yaml
