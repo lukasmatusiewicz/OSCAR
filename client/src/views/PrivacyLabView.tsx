@@ -82,18 +82,18 @@ export const PrivacyLabView: React.FC<PrivacyLabViewProps> = ({
             style={{
               padding: '1rem',
               borderRadius: '8px',
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
+              backgroundColor: 'var(--oscar-danger-bg)',
+              border: '1px solid var(--oscar-danger-border)',
               display: 'flex',
               justifyContent: 'space-between',
               alignItems: 'center',
             }}
           >
             <div>
-              <strong style={{ color: '#991b1b', display: 'block' }}>
+              <strong style={{ color: 'var(--oscar-danger-text)', display: 'block' }}>
                 Ephemeral Key Memory Cleared
               </strong>
-              <span style={{ fontSize: '0.8125rem', color: '#b91c1c' }}>
+              <span style={{ fontSize: '0.8125rem', color: 'var(--oscar-danger-text)' }}>
                 Key buffer zeroed. Use the &ldquo;Init Session Key&rdquo; control in the Privacy
                 Shield &amp; Audit panel to initialize a fresh session key to encrypt memos and
                 decrypt sensitive items.
@@ -109,13 +109,13 @@ export const PrivacyLabView: React.FC<PrivacyLabViewProps> = ({
             style={{
               padding: '0.75rem 1rem',
               borderRadius: '8px',
-              backgroundColor: '#fffbeb',
-              border: '1px solid #fde68a',
+              backgroundColor: 'var(--oscar-warning-bg)',
+              border: '1px solid var(--oscar-warning-border)',
               display: 'flex',
               alignItems: 'center',
               gap: '0.5rem',
               fontSize: '0.8125rem',
-              color: '#92400e',
+              color: 'var(--oscar-warning-text)',
             }}
           >
             <span style={{ fontSize: '1rem' }}>⚡</span>

@@ -9,13 +9,16 @@ import { ClientCryptoService } from '../services/ClientCryptoService';
 import { DeviceTrustMetadata, DeviceTrustStorage } from '../services/DeviceTrustStorage';
 import { gatewayClient } from '../services/GatewayClient';
 import { VaultKeyService } from '../services/VaultKeyService';
+import type { ThemeMode } from '../hooks/useTheme';
 
 export interface SettingsViewProps {
   bundle: VaultKeyBundle | null;
   hasActiveKey: boolean;
   onBundleUpdated: (bundle: VaultKeyBundle) => void;
-  onForgetDeviceAndLock: () => Promise<void> | void;
+  onForgetDeviceAndLock: () => Promise<boolean> | boolean | Promise<void> | void;
   onKeyInitialized?: (dek: Uint8Array) => void;
+  theme?: ThemeMode;
+  onThemeChange?: (theme: ThemeMode) => void;
 }
 
 /**
@@ -29,6 +32,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   onBundleUpdated,
   onForgetDeviceAndLock,
   onKeyInitialized,
+  theme = 'system',
+  onThemeChange,
 }) => {
   const [yubiKeyLabel, setYubiKeyLabel] = useState('');
   const [passphrase, setPassphrase] = useState('');
@@ -181,9 +186,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setIsBusy(true);
     try {
       if (ttlDays <= 0) {
-        await DeviceTrustStorage.forgetDevice();
-        setTrustMeta({ trusted: false, expiresAt: null, ttlDays: 0 });
-        setStatusMessage('Device trust disabled (session-only mode).');
+        const cleared = await DeviceTrustStorage.forgetDevice();
+        const meta = await DeviceTrustStorage.getTrustMetadata();
+        setTrustMeta(meta);
+        if (cleared && !meta.trusted) {
+          setStatusMessage('Device trust disabled (session-only mode).');
+        } else {
+          setError('Failed to clear device trust from IndexedDB.');
+        }
         return;
       }
 
@@ -214,9 +224,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     setStatusMessage(null);
     setIsBusy(true);
     try {
-      await onForgetDeviceAndLock();
-      setTrustMeta({ trusted: false, expiresAt: null, ttlDays: TRUST_DEVICE_DEFAULT_TTL_DAYS });
-      setStatusMessage('Device trust cleared and vault locked.');
+      const result = await onForgetDeviceAndLock();
+      const meta = await DeviceTrustStorage.getTrustMetadata();
+      setTrustMeta(meta);
+      if (result !== false && !meta.trusted) {
+        setStatusMessage('Device trust cleared and vault locked.');
+      } else {
+        setError('Failed to clear device trust from IndexedDB. Vault locked for this session.');
+      }
     } finally {
       setIsBusy(false);
     }
@@ -227,11 +242,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const canRemoveSlot = slots.length > 1;
 
   const cardStyle: React.CSSProperties = {
-    backgroundColor: '#ffffff',
-    border: '1px solid #e2e8f0',
+    backgroundColor: 'var(--oscar-surface)',
+    border: '1px solid var(--oscar-border)',
     borderRadius: '12px',
     padding: '1.25rem',
-    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
+    boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
   };
 
   return (
@@ -249,13 +264,15 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <div>
         <h2
           id="settings-view-heading"
-          style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: '#0f172a' }}
+          style={{ margin: 0, fontSize: '1.35rem', fontWeight: 700, color: 'var(--oscar-text)' }}
         >
           ⚙️ Vault & Device Trust Settings
         </h2>
-        <p style={{ margin: '0.35rem 0 0', fontSize: '0.875rem', color: '#475569' }}>
-          Manage hardware security keys (WebAuthn PRF), your PBKDF2 recovery passphrase, and local
-          device trust persistence.
+        <p
+          style={{ margin: '0.35rem 0 0', fontSize: '0.875rem', color: 'var(--oscar-text-muted)' }}
+        >
+          Manage hardware security keys (WebAuthn PRF), your PBKDF2 recovery passphrase, local
+          device trust persistence, and appearance.
         </p>
       </div>
 
@@ -263,9 +280,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         <div
           role="alert"
           style={{
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecaca',
-            color: '#b91c1c',
+            backgroundColor: 'var(--oscar-danger-bg)',
+            border: '1px solid var(--oscar-danger-border)',
+            color: 'var(--oscar-danger-text)',
             borderRadius: '8px',
             padding: '0.75rem 1rem',
             fontSize: '0.875rem',
@@ -280,9 +297,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           role="status"
           aria-live="polite"
           style={{
-            backgroundColor: '#f0fdf4',
-            border: '1px solid #bbf7d0',
-            color: '#166534',
+            backgroundColor: 'var(--oscar-success-bg)',
+            border: '1px solid var(--oscar-success-border)',
+            color: 'var(--oscar-success-text)',
             borderRadius: '8px',
             padding: '0.75rem 1rem',
             fontSize: '0.875rem',
@@ -292,15 +309,63 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
       )}
 
+      {/* 0. Appearance / Theme */}
+      {onThemeChange && (
+        <section aria-labelledby="appearance-heading" style={cardStyle}>
+          <h3
+            id="appearance-heading"
+            style={{
+              margin: '0 0 0.5rem',
+              fontSize: '1.05rem',
+              fontWeight: 600,
+              color: 'var(--oscar-text)',
+            }}
+          >
+            Appearance
+          </h3>
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', maxWidth: '240px' }}
+          >
+            <label
+              htmlFor="settings-theme-select"
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
+            >
+              Theme
+            </label>
+            <select
+              id="settings-theme-select"
+              data-testid="settings-theme-select"
+              value={theme}
+              onChange={(e) => onThemeChange(e.target.value as ThemeMode)}
+              style={{
+                padding: '0.5rem 0.75rem',
+                fontSize: '0.875rem',
+                border: '1px solid var(--oscar-border-strong)',
+                borderRadius: '8px',
+              }}
+            >
+              <option value="system">System</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </div>
+        </section>
+      )}
+
       {/* 1. Hardware Keys (WebAuthn PRF) */}
       <section aria-labelledby="hardware-keys-heading" style={cardStyle}>
         <h3
           id="hardware-keys-heading"
-          style={{ margin: '0 0 0.5rem', fontSize: '1.05rem', fontWeight: 600, color: '#0f172a' }}
+          style={{
+            margin: '0 0 0.5rem',
+            fontSize: '1.05rem',
+            fontWeight: 600,
+            color: 'var(--oscar-text)',
+          }}
         >
           🔑 Hardware Security Keys (WebAuthn PRF)
         </h3>
-        <p style={{ margin: '0 0 1rem', fontSize: '0.8125rem', color: '#475569' }}>
+        <p style={{ margin: '0 0 1rem', fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}>
           Enroll Primary and Backup YubiKeys to wrap your 256-bit Data Encryption Key without
           exposing key material to the server.
         </p>
@@ -324,7 +389,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             <label
               htmlFor="yubikey-label-input"
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e293b' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
             >
               Hardware Key Label
             </label>
@@ -339,7 +404,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               style={{
                 padding: '0.5rem 0.75rem',
                 fontSize: '0.875rem',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
               }}
             />
@@ -385,7 +450,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 key={slot.id}
                 data-testid={`vault-slot-${slot.id}`}
                 style={{
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--oscar-border)',
                   borderRadius: '8px',
                   padding: '0.75rem',
                   display: 'flex',
@@ -393,7 +458,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   alignItems: 'center',
                   flexWrap: 'wrap',
                   gap: '0.5rem',
-                  backgroundColor: '#f8fafc',
+                  backgroundColor: 'var(--oscar-surface-muted)',
                 }}
               >
                 <div style={{ minWidth: '200px', flex: 1 }}>
@@ -453,7 +518,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div style={{ fontWeight: 600, fontSize: '0.875rem', color: '#0f172a' }}>
+                      <div
+                        style={{
+                          fontWeight: 600,
+                          fontSize: '0.875rem',
+                          color: 'var(--oscar-text)',
+                        }}
+                      >
                         {slot.label}{' '}
                         <span
                           style={{
@@ -461,14 +532,26 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             fontWeight: 600,
                             padding: '0.1rem 0.4rem',
                             borderRadius: '4px',
-                            backgroundColor: slot.type === 'webauthn-prf' ? '#e0f2fe' : '#fef3c7',
-                            color: slot.type === 'webauthn-prf' ? '#0369a1' : '#92400e',
+                            backgroundColor:
+                              slot.type === 'webauthn-prf'
+                                ? 'var(--oscar-info-bg)'
+                                : 'var(--oscar-warning-bg)',
+                            color:
+                              slot.type === 'webauthn-prf'
+                                ? 'var(--oscar-info-text)'
+                                : 'var(--oscar-warning-text)',
                           }}
                         >
                           {slot.type}
                         </span>
                       </div>
-                      <div style={{ fontSize: '0.75rem', color: '#64748b', marginTop: '0.2rem' }}>
+                      <div
+                        style={{
+                          fontSize: '0.75rem',
+                          color: 'var(--oscar-text-subtle)',
+                          marginTop: '0.2rem',
+                        }}
+                      >
                         {slot.type === 'webauthn-prf'
                           ? `Credential: ${slot.credentialId.slice(0, 14)}…`
                           : `PBKDF2-SHA256 (${slot.iterations.toLocaleString()} iterations)`}
@@ -535,11 +618,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="recovery-passphrase-heading" style={cardStyle}>
         <h3
           id="recovery-passphrase-heading"
-          style={{ margin: '0 0 0.5rem', fontSize: '1.05rem', fontWeight: 600, color: '#0f172a' }}
+          style={{
+            margin: '0 0 0.5rem',
+            fontSize: '1.05rem',
+            fontWeight: 600,
+            color: 'var(--oscar-text)',
+          }}
         >
           🛡️ Recovery Passphrase (PBKDF2-SHA256)
         </h3>
-        <p style={{ margin: '0 0 1rem', fontSize: '0.8125rem', color: '#475569' }}>
+        <p style={{ margin: '0 0 1rem', fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}>
           {hasRecoverySlot
             ? 'A recovery passphrase slot is enrolled. You can rotate it below without changing your Data Encryption Key.'
             : 'Enroll a strong recovery passphrase (minimum 8 characters, 600,000 PBKDF2-SHA256 iterations) as a fallback if your hardware key is unavailable.'}
@@ -552,7 +640,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <label
               htmlFor="settings-recovery-passphrase"
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e293b' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
             >
               New Recovery Passphrase
             </label>
@@ -567,7 +655,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               style={{
                 padding: '0.5rem 0.75rem',
                 fontSize: '0.875rem',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
               }}
             />
@@ -576,7 +664,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <label
               htmlFor="settings-recovery-confirm"
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e293b' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
             >
               Confirm Recovery Passphrase
             </label>
@@ -591,7 +679,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               style={{
                 padding: '0.5rem 0.75rem',
                 fontSize: '0.875rem',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
               }}
             />
@@ -606,9 +694,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               padding: '0.55rem 1rem',
               fontSize: '0.875rem',
               fontWeight: 600,
-              color: '#0f172a',
-              backgroundColor: '#f1f5f9',
-              border: '1px solid #cbd5e1',
+              color: 'var(--oscar-text)',
+              backgroundColor: 'var(--oscar-surface-muted)',
+              border: '1px solid var(--oscar-border-strong)',
               borderRadius: '8px',
               cursor: isBusy ? 'not-allowed' : 'pointer',
             }}
@@ -622,11 +710,18 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       <section aria-labelledby="device-trust-heading" style={cardStyle}>
         <h3
           id="device-trust-heading"
-          style={{ margin: '0 0 0.5rem', fontSize: '1.05rem', fontWeight: 600, color: '#0f172a' }}
+          style={{
+            margin: '0 0 0.5rem',
+            fontSize: '1.05rem',
+            fontWeight: 600,
+            color: 'var(--oscar-text)',
+          }}
         >
           💻 Trust This Device (IndexedDB Non-Extractable Key)
         </h3>
-        <p style={{ margin: '0 0 0.75rem', fontSize: '0.8125rem', color: '#475569' }}>
+        <p
+          style={{ margin: '0 0 0.75rem', fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}
+        >
           Status:{' '}
           <strong>
             {trustMeta.trusted && trustMeta.expiresAt
@@ -647,7 +742,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <label
               htmlFor="settings-trust-ttl"
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#1e293b' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
             >
               Trust Duration (days, 0 = session-only)
             </label>
@@ -663,7 +758,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 width: '140px',
                 padding: '0.5rem 0.75rem',
                 fontSize: '0.875rem',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
               }}
             />
@@ -678,9 +773,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               padding: '0.55rem 1rem',
               fontSize: '0.875rem',
               fontWeight: 600,
-              color: '#0f172a',
-              backgroundColor: '#f1f5f9',
-              border: '1px solid #cbd5e1',
+              color: 'var(--oscar-text)',
+              backgroundColor: 'var(--oscar-surface-muted)',
+              border: '1px solid var(--oscar-border-strong)',
               borderRadius: '8px',
               cursor: isBusy ? 'not-allowed' : 'pointer',
             }}
@@ -689,7 +784,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </button>
         </div>
 
-        <div style={{ borderTop: '1px solid #e2e8f0', paddingTop: '0.9rem' }}>
+        <div style={{ borderTop: '1px solid var(--oscar-border)', paddingTop: '0.9rem' }}>
           <button
             type="button"
             disabled={isBusy}

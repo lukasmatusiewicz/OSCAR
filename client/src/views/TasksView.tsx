@@ -137,11 +137,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
       {/* Manual Zero-AI E2EE Task Creation Form */}
       <section
         style={{
-          backgroundColor: '#ffffff',
+          backgroundColor: 'var(--oscar-surface)',
           borderRadius: '12px',
-          border: '1px solid #e2e8f0',
+          border: '1px solid var(--oscar-border)',
           padding: '1.25rem',
-          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
         }}
       >
         <div
@@ -155,10 +155,23 @@ export const TasksView: React.FC<TasksViewProps> = ({
           }}
         >
           <div>
-            <h2 style={{ margin: 0, fontSize: '1.15rem', fontWeight: 700, color: '#0f172a' }}>
+            <h2
+              style={{
+                margin: 0,
+                fontSize: '1.15rem',
+                fontWeight: 700,
+                color: 'var(--oscar-text)',
+              }}
+            >
               Encrypted Tasks (Zero-AI)
             </h2>
-            <p style={{ margin: '0.2rem 0 0', fontSize: '0.84rem', color: '#475569' }}>
+            <p
+              style={{
+                margin: '0.2rem 0 0',
+                fontSize: '0.84rem',
+                color: 'var(--oscar-text-muted)',
+              }}
+            >
               Create and manage AES-256-GCM encrypted tasks directly without AI extraction.
             </p>
           </div>
@@ -169,7 +182,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
             style={{
               display: 'inline-flex',
               gap: '0.35rem',
-              backgroundColor: '#f1f5f9',
+              backgroundColor: 'var(--oscar-surface-muted)',
               padding: '0.25rem',
               borderRadius: '8px',
             }}
@@ -182,8 +195,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 padding: '0.35rem 0.85rem',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: viewMode === 'list' ? '#ffffff' : 'transparent',
-                color: '#0f172a',
+                backgroundColor: viewMode === 'list' ? 'var(--oscar-surface)' : 'transparent',
+                color: 'var(--oscar-text)',
                 fontWeight: 600,
                 fontSize: '0.8125rem',
                 cursor: 'pointer',
@@ -200,8 +213,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 padding: '0.35rem 0.85rem',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: viewMode === 'board' ? '#ffffff' : 'transparent',
-                color: '#0f172a',
+                backgroundColor: viewMode === 'board' ? 'var(--oscar-surface)' : 'transparent',
+                color: 'var(--oscar-text)',
                 fontWeight: 600,
                 fontSize: '0.8125rem',
                 cursor: 'pointer',
@@ -220,9 +233,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
             style={{
               padding: '0.7rem 1rem',
               borderRadius: '8px',
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#991b1b',
+              backgroundColor: 'var(--oscar-danger-bg)',
+              border: '1px solid var(--oscar-danger-border)',
+              color: 'var(--oscar-danger-text)',
               fontSize: '0.84rem',
               marginBottom: '0.85rem',
             }}
@@ -248,7 +261,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -265,7 +278,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
               }}
             />
@@ -278,7 +291,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -293,9 +306,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--oscar-surface)',
               }}
             >
               {PRIORITIES.map((p) => (
@@ -313,7 +326,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -328,9 +341,9 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--oscar-surface)',
               }}
             >
               {CATEGORIES.map((c) => (
@@ -348,7 +361,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -364,7 +377,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 width: '100%',
                 padding: '0.46rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
               }}
             />
@@ -386,7 +399,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   display: 'block',
                   fontSize: '0.8rem',
                   fontWeight: 600,
-                  color: '#334155',
+                  color: 'var(--oscar-text-muted)',
                   marginBottom: '0.25rem',
                 }}
               >
@@ -403,7 +416,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   width: '100%',
                   padding: '0.5rem 0.65rem',
                   borderRadius: '6px',
-                  border: '1px solid #cbd5e1',
+                  border: '1px solid var(--oscar-border-strong)',
                   fontSize: '0.875rem',
                 }}
               />
@@ -438,10 +451,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           style={{
             padding: '0.65rem 1rem',
             borderRadius: '8px',
-            backgroundColor: '#eff6ff',
-            border: '1px solid #bfdbfe',
+            backgroundColor: 'var(--oscar-info-bg)',
+            border: '1px solid var(--oscar-info-border)',
             fontSize: '0.8125rem',
-            color: '#1d4ed8',
+            color: 'var(--oscar-info-text)',
             fontWeight: 500,
           }}
         >
@@ -456,14 +469,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
           style={{
             padding: '0.75rem 1rem',
             borderRadius: '8px',
-            backgroundColor: '#fef2f2',
-            border: '1px solid #fecaca',
+            backgroundColor: 'var(--oscar-danger-bg)',
+            border: '1px solid var(--oscar-danger-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             gap: '0.75rem',
             fontSize: '0.8125rem',
-            color: '#991b1b',
+            color: 'var(--oscar-danger-text)',
           }}
         >
           <span>
@@ -497,10 +510,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           style={{
             padding: '0.75rem 1rem',
             borderRadius: '8px',
-            backgroundColor: '#fffbeb',
-            border: '1px solid #fde68a',
+            backgroundColor: 'var(--oscar-warning-bg)',
+            border: '1px solid var(--oscar-warning-border)',
             fontSize: '0.8125rem',
-            color: '#92400e',
+            color: 'var(--oscar-warning-text)',
           }}
         >
           <strong>Sync warning:</strong> {syncError} Changes are kept locally but not synced with
@@ -515,10 +528,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
           style={{
             padding: '0.75rem 1rem',
             borderRadius: '8px',
-            backgroundColor: '#fffbeb',
-            border: '1px solid #fde68a',
+            backgroundColor: 'var(--oscar-warning-bg)',
+            border: '1px solid var(--oscar-warning-border)',
             fontSize: '0.8125rem',
-            color: '#92400e',
+            color: 'var(--oscar-warning-text)',
           }}
         >
           Some tasks were encrypted with a previous session key (lost on page reload) and cannot be

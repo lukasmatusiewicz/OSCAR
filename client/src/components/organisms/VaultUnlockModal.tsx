@@ -93,7 +93,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
         position: 'fixed',
         inset: 0,
         zIndex: 50,
-        backgroundColor: 'rgba(15, 23, 42, 0.55)',
+        backgroundColor: 'var(--oscar-overlay)',
         backdropFilter: 'blur(4px)',
         display: 'flex',
         alignItems: 'center',
@@ -105,11 +105,11 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
         style={{
           width: '100%',
           maxWidth: '460px',
-          backgroundColor: '#ffffff',
-          border: '1px solid #e2e8f0',
+          backgroundColor: 'var(--oscar-surface)',
+          border: '1px solid var(--oscar-border)',
           borderRadius: '12px',
           padding: '1.75rem',
-          boxShadow: '0 20px 35px -10px rgba(15, 23, 42, 0.22)',
+          boxShadow: '0 20px 35px -10px rgba(15, 23, 42, 0.3)',
           display: 'flex',
           flexDirection: 'column',
           gap: '1.25rem',
@@ -118,11 +118,13 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
         <div>
           <h2
             id="vault-unlock-title"
-            style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: '#0f172a' }}
+            style={{ margin: 0, fontSize: '1.25rem', fontWeight: 700, color: 'var(--oscar-text)' }}
           >
             🔐 Unlock Confidential Vault
           </h2>
-          <p style={{ margin: '0.4rem 0 0', fontSize: '0.875rem', color: '#475569' }}>
+          <p
+            style={{ margin: '0.4rem 0 0', fontSize: '0.875rem', color: 'var(--oscar-text-muted)' }}
+          >
             Your tasks and memos are encrypted client-side. Unlock your Data Encryption Key using an
             enrolled hardware key or recovery passphrase.
           </p>
@@ -132,9 +134,9 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
           <div
             role="alert"
             style={{
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#b91c1c',
+              backgroundColor: 'var(--oscar-danger-bg)',
+              border: '1px solid var(--oscar-danger-border)',
+              color: 'var(--oscar-danger-text)',
               borderRadius: '8px',
               padding: '0.75rem 0.9rem',
               fontSize: '0.8125rem',
@@ -152,7 +154,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 margin: '0 0 0.5rem',
                 fontSize: '0.875rem',
                 fontWeight: 600,
-                color: '#1e293b',
+                color: 'var(--oscar-text)',
               }}
             >
               Hardware Security Key (WebAuthn PRF)
@@ -192,7 +194,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
           >
             <label
               htmlFor="vault-recovery-passphrase"
-              style={{ fontSize: '0.875rem', fontWeight: 600, color: '#1e293b' }}
+              style={{ fontSize: '0.875rem', fontWeight: 600, color: 'var(--oscar-text)' }}
             >
               Recovery Passphrase
             </label>
@@ -209,7 +211,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 width: '100%',
                 padding: '0.6rem 0.75rem',
                 fontSize: '0.875rem',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
               }}
             />
@@ -222,9 +224,9 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                 padding: '0.6rem 1rem',
                 fontSize: '0.875rem',
                 fontWeight: 600,
-                color: '#0f172a',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #cbd5e1',
+                color: 'var(--oscar-text)',
+                backgroundColor: 'var(--oscar-surface-muted)',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '8px',
                 cursor: isUnlocking || passphrase.length === 0 ? 'not-allowed' : 'pointer',
               }}
@@ -236,7 +238,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
 
         <div
           style={{
-            borderTop: '1px solid #e2e8f0',
+            borderTop: '1px solid var(--oscar-border)',
             paddingTop: '0.9rem',
             display: 'flex',
             flexDirection: 'column',
@@ -253,7 +255,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
             />
             <label
               htmlFor="vault-trust-device"
-              style={{ fontSize: '0.8125rem', fontWeight: 500, color: '#1e293b' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 500, color: 'var(--oscar-text)' }}
             >
               Trust this device (store non-extractable wrapping key in IndexedDB)
             </label>
@@ -261,7 +263,10 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
 
           {trustDevice && (
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-              <label htmlFor="vault-trust-ttl" style={{ fontSize: '0.8125rem', color: '#475569' }}>
+              <label
+                htmlFor="vault-trust-ttl"
+                style={{ fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}
+              >
                 Trust duration (days):
               </label>
               <input
@@ -276,7 +281,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                   width: '80px',
                   padding: '0.3rem 0.5rem',
                   fontSize: '0.8125rem',
-                  border: '1px solid #cbd5e1',
+                  border: '1px solid var(--oscar-border-strong)',
                   borderRadius: '6px',
                 }}
               />

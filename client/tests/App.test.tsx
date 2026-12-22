@@ -30,7 +30,7 @@ describe('App Root Component', () => {
       expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
     });
 
-    expect(screen.getByText(/🎙️ oscar/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /oscar/i })).toBeInTheDocument();
     const header = screen.getByRole('banner');
     const switcherBar = screen.getByTestId('view-switcher-bar');
     const switcherInner = screen.getByTestId('view-switcher-inner');
@@ -483,7 +483,7 @@ describe('App Root Component', () => {
       expect(ClientCryptoService.getSessionKey()).toEqual(dek);
 
       // Navigate to Settings and click Forget This Device / Lock Vault
-      const forgetSpy = vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValueOnce(undefined);
+      const forgetSpy = vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValueOnce(true);
       fireEvent.click(screen.getByRole('button', { name: /^settings$/i }));
       fireEvent.click(screen.getByRole('button', { name: /forget this device \/ lock vault/i }));
 

@@ -182,8 +182,8 @@ describe('SettingsView', () => {
       expiresAt: '2027-01-15T00:00:00.000Z',
       ttlDays: 14,
     });
-    vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValue(undefined);
-    const onForgetDeviceAndLock = vi.fn();
+    vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValue(true);
+    const onForgetDeviceAndLock = vi.fn().mockResolvedValue(true);
 
     render(
       <SettingsView
@@ -212,6 +212,94 @@ describe('SettingsView', () => {
     await waitFor(() => {
       expect(onForgetDeviceAndLock).toHaveBeenCalledTimes(1);
     });
+    expect(await screen.findByRole('status')).toHaveTextContent(
+      /Device trust cleared and vault locked/i,
+    );
+  });
+
+  it('reports error when Forget This Device fails to clear IndexedDB and refreshes metadata', async () => {
+    const getTrustMetaSpy = vi
+      .spyOn(DeviceTrustStorage, 'getTrustMetadata')
+      .mockResolvedValueOnce({
+        trusted: true,
+        expiresAt: '2027-01-15T00:00:00.000Z',
+        ttlDays: 30,
+      })
+      .mockResolvedValueOnce({
+        trusted: true,
+        expiresAt: '2027-01-15T00:00:00.000Z',
+        ttlDays: 30,
+      });
+
+    const onForgetDeviceAndLock = vi.fn().mockResolvedValue(false);
+
+    render(
+      <SettingsView
+        bundle={null}
+        hasActiveKey={true}
+        onBundleUpdated={vi.fn()}
+        onForgetDeviceAndLock={onForgetDeviceAndLock}
+      />,
+    );
+
+    expect(await screen.findByText(/trusted until/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: /forget this device \/ lock vault/i }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Failed to clear device trust from IndexedDB/i,
+    );
+    expect(getTrustMetaSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('reports error when applying TTL = 0 fails to clear IndexedDB', async () => {
+    vi.spyOn(DeviceTrustStorage, 'forgetDevice').mockResolvedValueOnce(false);
+    vi.spyOn(DeviceTrustStorage, 'getTrustMetadata')
+      .mockResolvedValueOnce({
+        trusted: true,
+        expiresAt: '2027-01-15T00:00:00.000Z',
+        ttlDays: 30,
+      })
+      .mockResolvedValueOnce({
+        trusted: true,
+        expiresAt: '2027-01-15T00:00:00.000Z',
+        ttlDays: 30,
+      });
+
+    render(
+      <SettingsView
+        bundle={null}
+        hasActiveKey={true}
+        onBundleUpdated={vi.fn()}
+        onForgetDeviceAndLock={vi.fn()}
+      />,
+    );
+
+    const ttlInput = screen.getByLabelText(/trust duration/i);
+    fireEvent.change(ttlInput, { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: /apply device trust/i }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      /Failed to clear device trust from IndexedDB/i,
+    );
+  });
+
+  it('renders theme selector and invokes onThemeChange', () => {
+    const onThemeChange = vi.fn();
+    render(
+      <SettingsView
+        bundle={null}
+        hasActiveKey={true}
+        onBundleUpdated={vi.fn()}
+        onForgetDeviceAndLock={vi.fn()}
+        theme="light"
+        onThemeChange={onThemeChange}
+      />,
+    );
+
+    const select = screen.getByLabelText(/^theme$/i);
+    expect(select).toHaveValue('light');
+    fireEvent.change(select, { target: { value: 'dark' } });
+    expect(onThemeChange).toHaveBeenCalledWith('dark');
   });
 
   it('handles validation and error states across enrollment, relabel, removal, and device trust', async () => {

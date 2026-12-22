@@ -5,6 +5,7 @@ import {
   signInWithGoogle,
   subscribeToAuthState,
 } from '../../services/firebaseAuth';
+import { BrandLogo } from '../atoms/BrandLogo';
 
 export interface AuthGateProps {
   children: React.ReactNode;
@@ -60,8 +61,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#f8fafc',
-          color: '#0f172a',
+          backgroundColor: 'var(--oscar-bg)',
+          color: 'var(--oscar-text)',
           padding: '1.5rem',
         }}
       >
@@ -69,14 +70,14 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           role="status"
           aria-live="polite"
           style={{
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
+            backgroundColor: 'var(--oscar-surface)',
+            border: '1px solid var(--oscar-border)',
             borderRadius: '12px',
             padding: '2rem',
             boxShadow: '0 4px 12px rgba(15, 23, 42, 0.06)',
             textAlign: 'center',
             fontSize: '0.95rem',
-            color: '#475569',
+            color: 'var(--oscar-text-muted)',
           }}
         >
           Checking authentication...
@@ -109,8 +110,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'center',
-          backgroundColor: '#f8fafc',
-          color: '#0f172a',
+          backgroundColor: 'var(--oscar-bg)',
+          color: 'var(--oscar-text)',
           padding: '1.5rem',
         }}
       >
@@ -119,8 +120,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({
           style={{
             width: '100%',
             maxWidth: '420px',
-            backgroundColor: '#ffffff',
-            border: '1px solid #e2e8f0',
+            backgroundColor: 'var(--oscar-surface)',
+            border: '1px solid var(--oscar-border)',
             borderRadius: '12px',
             padding: '2rem',
             boxShadow: '0 4px 16px rgba(15, 23, 42, 0.08)',
@@ -136,13 +137,23 @@ export const AuthGate: React.FC<AuthGateProps> = ({
                 margin: 0,
                 fontSize: '1.5rem',
                 fontWeight: 800,
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
                 letterSpacing: '-0.02em',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.5rem',
               }}
             >
-              🎙️ OSCAR
+              <BrandLogo size={28} />
+              OSCAR
             </h1>
-            <p style={{ margin: '0.5rem 0 0', fontSize: '0.875rem', color: '#475569' }}>
+            <p
+              style={{
+                margin: '0.5rem 0 0',
+                fontSize: '0.875rem',
+                color: 'var(--oscar-text-muted)',
+              }}
+            >
               Sign in with your authorized Google account to access your confidential enclave.
             </p>
           </div>
@@ -152,9 +163,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({
               role="alert"
               aria-live="assertive"
               style={{
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                color: '#b91c1c',
+                backgroundColor: 'var(--oscar-danger-bg)',
+                border: '1px solid var(--oscar-danger-border)',
+                color: 'var(--oscar-danger-text)',
                 borderRadius: '8px',
                 padding: '0.75rem 1rem',
                 fontSize: '0.875rem',
