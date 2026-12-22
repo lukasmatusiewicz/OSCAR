@@ -15,6 +15,7 @@
     "isolatedModules": true,
     "baseUrl": ".",
     "paths": {
+      "libphonenumber-js": ["../server/node_modules/libphonenumber-js"],
       "zod": ["../server/node_modules/zod"]
     }
   },

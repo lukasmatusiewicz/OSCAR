@@ -7,6 +7,7 @@ export default defineConfig({
   resolve: {
     alias: {
       '@oscar/shared': path.resolve(import.meta.dirname, '../shared/src'),
+      'libphonenumber-js': path.resolve(import.meta.dirname, './node_modules/libphonenumber-js'),
       zod: path.resolve(import.meta.dirname, './node_modules/zod'),
     },
   },

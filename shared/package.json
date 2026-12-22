@@ -18,5 +18,8 @@
     "./TemporalResolver": "./src/TemporalResolver.ts",
     "./PiiDetector": "./src/PiiDetector.ts",
     "./DeterministicFallbackExtractor": "./src/DeterministicFallbackExtractor.ts"
+  },
+  "dependencies": {
+    "libphonenumber-js": "^1.13.19"
   }
 }
