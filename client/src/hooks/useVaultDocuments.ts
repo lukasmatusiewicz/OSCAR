@@ -125,13 +125,11 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         resolvedMimeType = file.type as SupportedVaultMimeType;
       } else if (lowerName.endsWith('.pdf')) {
         resolvedMimeType = 'application/pdf';
-      } else if (lowerName.endsWith('.txt')) {
-        resolvedMimeType = 'text/plain';
+      } else if (lowerName.endsWith('.epub')) {
+        resolvedMimeType = 'application/epub+zip';
       }
       if (!resolvedMimeType) {
-        setError(
-          'Only PDF and plain text (.txt) documents are supported in the Confidential Vault.',
-        );
+        setError('Only PDF and EPUB (.epub) documents are supported in the Confidential Vault.');
         return null;
       }
       if (file.size <= 0) {
@@ -153,7 +151,7 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         const storagePath = VaultStorageService.getBlobPath(docId);
         const cleanTitle =
           input.title?.trim() ||
-          file.name.replace(/\.(pdf|txt)$/i, '').trim() ||
+          file.name.replace(/\.(pdf|epub)$/i, '').trim() ||
           'Untitled Document';
         const cleanCollection = input.collection?.trim() || 'General';
         const cleanTags = (input.tags ?? [])

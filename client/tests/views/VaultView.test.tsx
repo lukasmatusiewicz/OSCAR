@@ -86,7 +86,7 @@ describe('VaultView', () => {
       value: async () => pdfBytes.buffer.slice(pdfBytes.byteOffset, pdfBytes.byteOffset + pdfBytes.byteLength),
     });
 
-    fireEvent.change(screen.getByLabelText(/pdf document/i), {
+    fireEvent.change(screen.getByLabelText(/pdf or epub document/i), {
       target: { files: [pdfFile] },
     });
     fireEvent.change(screen.getByLabelText(/^title$/i), {
@@ -207,19 +207,19 @@ describe('VaultView', () => {
     });
     expect(screen.getByText(/cannot decrypt metadata with the active key/i)).toBeInTheDocument();
 
-    // Unsupported file rejection (e.g., image/png directly in PDF uploader)
+    // Unsupported file rejection (e.g., image/png directly in document uploader)
     const pngFile = new File([new Uint8Array([1, 2, 3])], 'scan.png', { type: 'image/png' });
-    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [pngFile] } });
+    fireEvent.change(screen.getByLabelText(/pdf or epub document/i), { target: { files: [pngFile] } });
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(
-        /only pdf and plain text/i,
+        /only pdf and epub/i,
       );
     });
 
     // Empty PDF file rejection
     const emptyPdf = new File([], 'empty.pdf', { type: 'application/pdf' });
-    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [emptyPdf] } });
+    fireEvent.change(screen.getByLabelText(/pdf or epub document/i), { target: { files: [emptyPdf] } });
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/empty file/i);
@@ -232,7 +232,7 @@ describe('VaultView', () => {
     Object.defineProperty(goodPdf, 'arrayBuffer', {
       value: async () => goodBytes.buffer.slice(goodBytes.byteOffset, goodBytes.byteOffset + goodBytes.byteLength),
     });
-    fireEvent.change(screen.getByLabelText(/pdf document/i), { target: { files: [goodPdf] } });
+    fireEvent.change(screen.getByLabelText(/pdf or epub document/i), { target: { files: [goodPdf] } });
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
     await waitFor(() => {
       expect(screen.getByTestId('vault-error-banner')).toHaveTextContent(/blob upload failed/i);
@@ -260,49 +260,62 @@ describe('VaultView', () => {
     expect(screen.getAllByText(/unlock vault dek to decrypt metadata/i).length).toBeGreaterThanOrEqual(1);
   });
 
-  it('opens OCR Intake modal, labels text/plain OCR notes clearly, and previews decrypted text in RAM', async () => {
-    const ocrBytes = new TextEncoder().encode('Extracted receipt total: 250 EUR');
-    const encryptedOcrBytes = await ClientCryptoService.encryptBytes(ocrBytes);
-    const ocrMeta = await ClientCryptoService.encrypt({
-      title: 'Medical Receipt OCR',
-      collection: 'Scanned Notes',
-      tags: ['ocr'],
-      fileName: 'medical-receipt-ocr.txt',
-      mimeType: 'text/plain',
-      sizeBytes: ocrBytes.byteLength,
-      storagePath: 'users/local/vault/blobs/doc_ocrnote_0123456789a.enc',
+  it('labels EPUB documents clearly and opens RAM download panel with original filename', async () => {
+    const epubBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    const encryptedEpubBytes = await ClientCryptoService.encryptBytes(epubBytes);
+    const epubMeta = await ClientCryptoService.encrypt({
+      title: 'Security Handbook',
+      collection: 'Books',
+      tags: ['epub'],
+      fileName: 'security-handbook.epub',
+      mimeType: 'application/epub+zip',
+      sizeBytes: epubBytes.byteLength,
+      storagePath: 'users/local/vault/blobs/doc_epubdoc_0123456789a.enc',
       createdAt: '2026-12-21T10:00:00.000Z',
       updatedAt: '2026-12-21T10:00:00.000Z',
     });
-    const ocrDoc: EncryptedDocumentEntity = {
-      id: 'doc_ocrnote_0123456789a',
-      encryptedMetadata: ocrMeta,
+    const epubDoc: EncryptedDocumentEntity = {
+      id: 'doc_epubdoc_0123456789a',
+      encryptedMetadata: epubMeta,
       createdAt: '2026-12-21T10:00:00.000Z',
       updatedAt: '2026-12-21T10:00:00.000Z',
     };
 
-    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([ocrDoc]);
-    vi.spyOn(VaultStorageService, 'downloadBlob').mockResolvedValueOnce(encryptedOcrBytes);
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValueOnce([epubDoc]);
+    vi.spyOn(VaultStorageService, 'downloadBlob').mockResolvedValueOnce(encryptedEpubBytes);
 
     render(<VaultView hasActiveKey={true} />);
 
     await waitFor(() => {
-      expect(screen.getByText('Medical Receipt OCR')).toBeInTheDocument();
+      expect(screen.getByText('Security Handbook')).toBeInTheDocument();
     });
-    expect(screen.getByText(/OCR Note • medical-receipt-ocr\.txt/i)).toBeInTheDocument();
+    expect(screen.getByText(/EPUB • security-handbook\.epub/i)).toBeInTheDocument();
 
-    // Open & close OCR intake modal
-    fireEvent.click(screen.getByTestId('vault-scan-ocr-btn'));
-    expect(screen.getByTestId('ocr-intake-modal')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('close-ocr-modal-btn'));
-    expect(screen.queryByTestId('ocr-intake-modal')).not.toBeInTheDocument();
-
-    // View OCR text note in RAM
     fireEvent.click(screen.getByRole('button', { name: /view \(ram\)/i }));
     await waitFor(() => {
-      expect(screen.getByTestId('ocr-text-preview')).toHaveTextContent(
-        'Extracted receipt total: 250 EUR',
-      );
+      expect(screen.getByTestId('epub-download-panel')).toBeInTheDocument();
     });
+    expect(screen.getByTestId('epub-download-link')).toHaveAttribute(
+      'download',
+      'security-handbook.epub',
+    );
+  });
+
+  it('shows ephemeral-key warning banner when isEphemeralMode is true and navigates to Settings', () => {
+    const onNavigateToSettings = vi.fn();
+    render(
+      <VaultView
+        hasActiveKey={true}
+        isEphemeralMode={true}
+        onNavigateToSettings={onNavigateToSettings}
+      />,
+    );
+
+    const banner = screen.getByTestId('ephemeral-key-warning');
+    expect(banner).toBeInTheDocument();
+    expect(banner).toHaveTextContent(/ephemeral session key/i);
+
+    fireEvent.click(screen.getByTestId('ephemeral-go-to-settings-btn'));
+    expect(onNavigateToSettings).toHaveBeenCalledTimes(1);
   });
 });

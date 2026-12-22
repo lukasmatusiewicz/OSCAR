@@ -223,32 +223,41 @@ describe('useVaultDocuments', () => {
     });
     expect(result.current.error).toBe('Failed to upload encrypted document.');
 
-    // Accepts text/plain OCR note with .txt extension fallback and preserves mimeType
-    const txtBytes = new TextEncoder().encode('Scanned OCR content');
-    const txtFile = new File([txtBytes], 'receipt-ocr.txt', { type: '' });
-    Object.defineProperty(txtFile, 'arrayBuffer', {
+    // Accepts EPUB with .epub extension fallback and preserves mimeType
+    const epubBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
+    const epubFile = new File([epubBytes], 'handbook.epub', { type: '' });
+    Object.defineProperty(epubFile, 'arrayBuffer', {
       value: async () =>
-        txtBytes.buffer.slice(txtBytes.byteOffset, txtBytes.byteOffset + txtBytes.byteLength),
+        epubBytes.buffer.slice(epubBytes.byteOffset, epubBytes.byteOffset + epubBytes.byteLength),
     });
     vi.spyOn(gatewayClient, 'createVaultDocument').mockImplementationOnce(async (input) => ({
-      id: input.id ?? 'doc_ocrtxt_0123456789abcd',
+      id: input.id ?? 'doc_epub_0123456789abcdef',
       encryptedMetadata: input.encryptedMetadata,
       createdAt: '2026-12-21T10:00:00.000Z',
       updatedAt: '2026-12-21T10:00:00.000Z',
     }));
     vi.spyOn(VaultStorageService, 'uploadBlob').mockResolvedValueOnce(
-      'users/local/vault/blobs/ocr.enc',
+      'users/local/vault/blobs/epub.enc',
     );
-    let txtDoc: EncryptedDocumentEntity | null = null;
+    let epubDoc: EncryptedDocumentEntity | null = null;
     await act(async () => {
-      txtDoc = await result.current.uploadDocument({
-        file: txtFile,
-        collection: 'Scanned Notes',
-        tags: ['ocr'],
+      epubDoc = await result.current.uploadDocument({
+        file: epubFile,
+        collection: 'Books',
+        tags: ['epub'],
       });
     });
-    expect(txtDoc).not.toBeNull();
-    expect(result.current.decryptedMetadata[txtDoc!.id].mimeType).toBe('text/plain');
-    expect(result.current.decryptedMetadata[txtDoc!.id].title).toBe('receipt-ocr');
+    expect(epubDoc).not.toBeNull();
+    expect(result.current.decryptedMetadata[epubDoc!.id].mimeType).toBe('application/epub+zip');
+    expect(result.current.decryptedMetadata[epubDoc!.id].title).toBe('handbook');
+
+    // Rejects legacy text/plain files
+    const txtFile = new File([new Uint8Array([65, 66])], 'note.txt', { type: 'text/plain' });
+    let rejectedTxt: EncryptedDocumentEntity | null = epubDoc;
+    await act(async () => {
+      rejectedTxt = await result.current.uploadDocument({ file: txtFile });
+    });
+    expect(rejectedTxt).toBeNull();
+    expect(result.current.error).toMatch(/only pdf and epub/i);
   });
 });

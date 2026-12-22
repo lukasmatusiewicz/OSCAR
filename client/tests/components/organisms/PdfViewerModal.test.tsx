@@ -41,7 +41,7 @@ describe('PdfViewerModal', () => {
     const iframe = screen.getByTestId('pdf-viewer-iframe');
     expect(iframe).toHaveAttribute('src', 'blob:https://oscar.local/ram-pdf-1');
 
-    fireEvent.click(screen.getByRole('button', { name: /close pdf viewer/i }));
+    fireEvent.click(screen.getByRole('button', { name: /close document viewer/i }));
     expect(onClose).toHaveBeenCalledTimes(1);
 
     rerender(
@@ -139,67 +139,72 @@ describe('PdfViewerModal', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(/authentication tag mismatch/i);
   });
 
-  it('decodes text/plain OCR documents in RAM and clears preview on close or Vault Lock', () => {
+  it('creates an EPUB Blob URL for download and revokes it on close or Vault Lock', () => {
     const onClose = vi.fn();
-    const textBytes = new TextEncoder().encode('OCR decoded note: confidential receipt');
+    const epubBytes = new Uint8Array([0x50, 0x4b, 0x03, 0x04]);
 
     const { rerender } = render(
       <PdfViewerModal
         isOpen={true}
-        title="Scanned Receipt"
-        mimeType="text/plain"
-        decryptedBytes={textBytes}
+        title="Confidential Handbook"
+        fileName="confidential-handbook.epub"
+        mimeType="application/epub+zip"
+        decryptedBytes={epubBytes}
         hasActiveKey={true}
         onClose={onClose}
       />,
     );
 
-    expect(createObjectURLMock).not.toHaveBeenCalled();
-    expect(screen.getByTestId('ocr-text-preview')).toHaveTextContent(
-      'OCR decoded note: confidential receipt',
-    );
+    expect(createObjectURLMock).toHaveBeenCalledTimes(1);
+    const panel = screen.getByTestId('epub-download-panel');
+    expect(panel).toBeInTheDocument();
+    const link = screen.getByTestId('epub-download-link');
+    expect(link).toHaveAttribute('href', 'blob:https://oscar.local/ram-pdf-1');
+    expect(link).toHaveAttribute('download', 'confidential-handbook.epub');
     expect(screen.queryByTestId('pdf-viewer-iframe')).not.toBeInTheDocument();
 
     rerender(
       <PdfViewerModal
         isOpen={true}
-        title="Scanned Receipt"
-        mimeType="text/plain"
-        decryptedBytes={textBytes}
+        title="Confidential Handbook"
+        fileName="confidential-handbook.epub"
+        mimeType="application/epub+zip"
+        decryptedBytes={epubBytes}
         hasActiveKey={false}
         onClose={onClose}
       />,
     );
 
+    expect(revokeObjectURLMock).toHaveBeenCalledWith('blob:https://oscar.local/ram-pdf-1');
     expect(onClose).toHaveBeenCalledTimes(1);
-    expect(screen.queryByTestId('ocr-text-preview')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('epub-download-panel')).not.toBeInTheDocument();
   });
 
-  it('renders text/plain loading and empty states', () => {
+  it('renders EPUB loading and empty states', () => {
     const { rerender } = render(
       <PdfViewerModal
         isOpen={true}
-        title="Loading Note"
-        mimeType="text/plain"
+        title="Loading Book"
+        mimeType="application/epub+zip"
         decryptedBytes={null}
         isLoading={true}
         hasActiveKey={true}
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent(/decrypting text note in browser ram/i);
+    expect(screen.getByRole('status')).toHaveTextContent(/decrypting epub in browser ram/i);
 
     rerender(
       <PdfViewerModal
         isOpen={true}
-        title="Empty Note"
-        mimeType="text/plain"
+        title="Empty Book"
+        mimeType="application/epub+zip"
         decryptedBytes={null}
         isLoading={false}
         hasActiveKey={true}
         onClose={vi.fn()}
       />,
     );
-    expect(screen.getByText(/no text content available/i)).toBeInTheDocument();
+    expect(screen.getByText(/no epub content available/i)).toBeInTheDocument();
   });
 });
