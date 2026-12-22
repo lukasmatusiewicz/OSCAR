@@ -5,7 +5,7 @@ This document defines the authoritative, runtime-enforced data contracts for **O
 
 Validation is strictly performed using **Zod** (`zod` v4+). These schemas serve a dual role:
 1. **Application-level runtime type safety:** Validating HTTP payloads, internal messages, and database documents.
-2. **AI Provider Guardrails:** Compiled directly into JSON Schemas and passed to Google Gemini's `generationConfig.responseSchema` to guarantee 100% deterministic structured outputs.
+2. **AI Provider Guardrails:** Compiled directly into JSON Schemas and passed to Google Gemini's `generationConfig.responseSchema` to enforce schema-constrained structured outputs.
 
 ---
 
@@ -534,24 +534,28 @@ export const PBKDF2_MIN_ITERATIONS = 600_000;
 export const WebAuthnPrfKeySlotSchema = z.object({
   id: z.string().min(1).max(64).describe('Unique slot identifier'),
   type: z.literal('webauthn-prf'),
-  label: z.string().min(1).max(80).describe('Human-readable hardware key label (e.g. Primary YubiKey)'),
+  label: z.string().trim().min(1).max(80).describe('Human-readable hardware key label (e.g. Primary YubiKey)'),
   credentialId: z.string().min(1).describe('Public WebAuthn credential identifier (Base64url/Base64)'),
   prfSalt: z.string().min(1).describe('Base64-encoded 32-byte salt for WebAuthn PRF + HKDF-SHA256'),
   wrappedDek: z.string().min(1).describe('Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext'),
   iv: z.string().min(1).describe('Base64-encoded 96-bit (12-byte) AES-GCM initialization vector'),
-  createdAt: FirestoreTimestampSchema.describe('Slot creation timestamp')
+  transports: z
+    .array(z.enum(['usb', 'nfc', 'ble', 'internal', 'hybrid']))
+    .optional()
+    .describe('Optional WebAuthn authenticator transports hint for physical security key targeting'),
+  createdAt: z.iso.datetime().describe('Slot creation timestamp')
 });
 export type WebAuthnPrfKeySlot = z.infer<typeof WebAuthnPrfKeySlotSchema>;
 
 export const Pbkdf2RecoveryKeySlotSchema = z.object({
   id: z.string().min(1).max(64).describe('Unique slot identifier'),
   type: z.literal('pbkdf2-recovery'),
-  label: z.string().min(1).max(80).describe('Human-readable recovery slot label'),
+  label: z.string().trim().min(1).max(80).describe('Human-readable recovery slot label'),
   salt: z.string().min(1).describe('Base64-encoded random 16-byte PBKDF2 salt'),
   iterations: z.number().int().min(PBKDF2_MIN_ITERATIONS).describe('PBKDF2-SHA256 iteration count (>= 600,000)'),
   wrappedDek: z.string().min(1).describe('Base64-encoded AES-GCM wrapped 256-bit DEK ciphertext'),
   iv: z.string().min(1).describe('Base64-encoded 96-bit (12-byte) AES-GCM initialization vector'),
-  createdAt: FirestoreTimestampSchema.describe('Slot creation timestamp')
+  createdAt: z.iso.datetime().describe('Slot creation timestamp')
 });
 export type Pbkdf2RecoveryKeySlot = z.infer<typeof Pbkdf2RecoveryKeySlotSchema>;
 
@@ -564,7 +568,7 @@ export type VaultKeySlot = z.infer<typeof VaultKeySlotSchema>;
 export const VaultKeyBundleSchema = z.object({
   version: z.literal(1).describe('Vault key bundle schema version'),
   slots: z.array(VaultKeySlotSchema).min(1).describe('At least one enrolled key-wrapping slot'),
-  updatedAt: FirestoreTimestampSchema.describe('Last bundle update timestamp')
+  updatedAt: z.iso.datetime().describe('Last bundle update timestamp')
 });
 export type VaultKeyBundle = z.infer<typeof VaultKeyBundleSchema>;
 
@@ -574,13 +578,12 @@ export const VaultKeyBundleResponseSchema = z.object({
 export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
 ```
 
-### 7.3 Confidential Document Vault Contracts (v1.5c + v1.5d)
-Document metadata is encrypted client-side using the unlocked `DEK` into `EncryptedPayloadSchema` (`encryptedMetadata`) and stored at `users/{uid}/vault_documents/{docId}` via `/api/vault/documents`. Whole-PDF (`application/pdf`) and OCR-derived UTF-8 text (`text/plain`) binary blobs (`[12B IV | ciphertext+tag]`) are uploaded directly to Firebase Cloud Storage (`users/{uid}/vault/blobs/{docId}.enc`) when `VITE_FIREBASE_STORAGE_BUCKET` is configured, or routed through `/api/vault/documents/:id/blob` (`application/octet-stream`, `express.raw` 32 MB limit) in local/dev/E2E fallback mode.
+### 7.3 Confidential Document Vault Contracts (v1.5c / v1.5 Closing)
+Document metadata is encrypted client-side using the unlocked `DEK` into `EncryptedPayloadSchema` (`encryptedMetadata`) and stored at `users/{uid}/vault_documents/{docId}` via `/api/vault/documents`. Whole-PDF (`application/pdf`) and EPUB (`application/epub+zip`) binary blobs (`[12B IV | ciphertext+tag]`) are uploaded directly to Firebase Cloud Storage (`users/{uid}/vault/blobs/{docId}.enc`) when `VITE_FIREBASE_STORAGE_BUCKET` is configured, or routed through `/api/vault/documents/:id/blob` (`application/octet-stream`, `express.raw` 32 MB limit) in local/dev/E2E fallback mode.
 
-- **Supported Vault MIME Types & OCR Language Constants (`v1.5d`):**
-  - `SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'text/plain'] as const`
-  - `OCR_DEFAULT_LANGUAGES = 'pol+deu+eng' as const`
-  - `OCR_SUPPORTED_LANGUAGES = ['pol+deu+eng', 'pol', 'deu', 'eng'] as const`
+- **Supported Vault MIME Types:**
+  - `SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'application/epub+zip'] as const`
+  - `SupportedVaultMimeTypeSchema = z.enum(SUPPORTED_VAULT_MIME_TYPES)`
 
 - **ID Validation (`DOCUMENT_ID_PREFIX`):** Document identifiers use `DOCUMENT_ID_PREFIX = 'doc_'` (`^doc_[a-zA-Z0-9_-]{16,32}$`). All `:id` path parameters on `/api/vault/documents/:id` and `/api/vault/documents/:id/blob` are validated against this prefix/format (`400` on invalid `:id`).
 - **Metadata-Existence Guard on Blob Upload:** `PUT /api/vault/documents/:id/blob` verifies that the corresponding encrypted metadata record exists for the authenticated `uid` before accepting or storing the binary blob (returning `404` if missing).
@@ -595,13 +598,12 @@ Document metadata is encrypted client-side using the unlocked `DEK` into `Encryp
 
 ```typescript
 export const DOCUMENT_ID_PREFIX = 'doc_' as const;
+export const MAX_DOCUMENT_BLOB_BYTES = 200 * 1024 * 1024;
+export const LOCAL_BLOB_MAX_BYTES = 32 * 1024 * 1024;
 
-export const SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'text/plain'] as const;
-export type SupportedVaultMimeType = (typeof SUPPORTED_VAULT_MIME_TYPES)[number];
-
-export const OCR_DEFAULT_LANGUAGES = 'pol+deu+eng' as const;
-export const OCR_SUPPORTED_LANGUAGES = ['pol+deu+eng', 'pol', 'deu', 'eng'] as const;
-export type OcrLanguageSelection = (typeof OCR_SUPPORTED_LANGUAGES)[number];
+export const SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'application/epub+zip'] as const;
+export const SupportedVaultMimeTypeSchema = z.enum(SUPPORTED_VAULT_MIME_TYPES);
+export type SupportedVaultMimeType = z.infer<typeof SupportedVaultMimeTypeSchema>;
 
 export const DocumentIdSchema = z
   .string()
@@ -612,20 +614,20 @@ export const DocumentMetadataPayloadSchema = z.object({
   title: z.string().trim().min(1).max(200).describe('Human-readable document title (encrypted at rest)'),
   collection: z.string().trim().min(1).max(80).default('General').describe('Vault collection name'),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]).describe('User-assigned document tags'),
-  fileName: z.string().trim().min(1).max(255).describe('Original PDF file name'),
+  fileName: z.string().trim().min(1).max(255).describe('Original PDF or EPUB file name'),
   mimeType: z.string().trim().min(1).max(120).describe('Document MIME type'),
-  sizeBytes: z.number().int().positive().describe('Original plaintext PDF byte length'),
+  sizeBytes: z.number().int().positive().describe('Original plaintext document byte length'),
   storagePath: z.string().trim().min(1).max(512).describe('Encrypted blob path (users/{uid}/vault/blobs/{docId}.enc)'),
-  createdAt: FirestoreTimestampSchema.describe('Creation timestamp'),
-  updatedAt: FirestoreTimestampSchema.describe('Last update timestamp')
+  createdAt: z.iso.datetime().describe('Creation timestamp'),
+  updatedAt: z.iso.datetime().describe('Last update timestamp')
 });
 export type DocumentMetadataPayload = z.infer<typeof DocumentMetadataPayloadSchema>;
 
 export const EncryptedDocumentEntitySchema = z.object({
   id: DocumentIdSchema.describe('Unique document identifier with doc_ prefix'),
   encryptedMetadata: EncryptedPayloadSchema.describe('Client-side AES-256-GCM encrypted DocumentMetadataPayload'),
-  createdAt: FirestoreTimestampSchema.describe('Creation timestamp'),
-  updatedAt: FirestoreTimestampSchema.describe('Last update timestamp')
+  createdAt: z.iso.datetime().describe('Creation timestamp'),
+  updatedAt: z.iso.datetime().describe('Last update timestamp')
 });
 export type EncryptedDocumentEntity = z.infer<typeof EncryptedDocumentEntitySchema>;
 
