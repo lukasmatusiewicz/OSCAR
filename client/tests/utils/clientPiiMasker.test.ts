@@ -54,4 +54,24 @@ describe('clientPiiMasker', () => {
     expect(result.detectedTokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(true);
     expect(result.detectedTokens.some((t) => t.type === 'HEALTH_DATA')).toBe(true);
   });
+
+  it('handles duplicate PESEL/email entities and unnumbered pre-existing tokens safely', () => {
+    const raw = 'PESEL: 12345678901, email a@b.com and a@b.com [CUSTOM_TAG]';
+    const tagIdx = raw.indexOf('[CUSTOM_TAG]');
+    const result = maskClientPii(raw, [
+      {
+        token: '[CUSTOM_TAG]',
+        type: 'PERSON',
+        originalValue: '[CUSTOM_TAG]',
+        startIndex: tagIdx,
+        endIndex: tagIdx + '[CUSTOM_TAG]'.length,
+      },
+    ]);
+
+    expect(result.hasPII).toBe(true);
+    expect(result.sanitizedText).toContain('[NATIONAL_ID_1]');
+    expect(result.sanitizedText).toContain('[EMAIL_1]');
+    expect(result.sanitizedText).toContain('[CUSTOM_TAG]');
+    expect(result.detectedTokens.filter((t) => t.token === '[EMAIL_1]').length).toBe(2);
+  });
 });

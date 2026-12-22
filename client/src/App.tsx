@@ -20,20 +20,11 @@ export type AppTab = 'vault' | 'tasks' | 'privacy-lab' | 'settings';
 
 const AuthenticatedApp: React.FC = () => {
   const [activeTab, setActiveTab] = useState<AppTab>('vault');
-  const [simulateOffline, setSimulateOffline] = useState(false);
   const [vaultBundle, setVaultBundle] = useState<VaultKeyBundle | null>(null);
   const [needsVaultUnlock, setNeedsVaultUnlock] = useState(false);
   const { theme, setTheme } = useTheme();
 
-  const {
-    hasActiveKey,
-    totalTokensMasked,
-    tokensByType,
-    sessionRiskLevel,
-    recordMaskedTokens,
-    logoutAndZeroKey,
-    initializeKey,
-  } = usePrivacyShield();
+  const { hasActiveKey, logoutAndZeroKey, initializeKey } = usePrivacyShield();
 
   const {
     tasks,
@@ -50,9 +41,7 @@ const AuthenticatedApp: React.FC = () => {
     deleteTask,
     fetchTasks,
     toggleSubtask,
-    decryptAllTasks,
     clearDecryptedPayloads,
-    draftsCount,
   } = useTasks([], hasActiveKey);
 
   useEffect(() => {
@@ -127,11 +116,6 @@ const AuthenticatedApp: React.FC = () => {
     initializeKey(dek);
     setNeedsVaultUnlock(false);
     void fetchTasks();
-  };
-
-  const handleInitKey = () => {
-    initializeKey();
-    void decryptAllTasks(tasks);
   };
 
   return (
@@ -299,19 +283,7 @@ const AuthenticatedApp: React.FC = () => {
             onDelete={deleteTask}
           />
         ) : activeTab === 'privacy-lab' ? (
-          <PrivacyLabView
-            hasActiveKey={hasActiveKey}
-            totalTokensMasked={totalTokensMasked}
-            tokensByType={tokensByType}
-            sessionRiskLevel={sessionRiskLevel}
-            draftsCount={draftsCount}
-            recordMaskedTokens={recordMaskedTokens}
-            onTaskCreated={addTask}
-            onLogoutAndZeroKey={handleLockAndZero}
-            onInitializeKey={handleInitKey}
-            simulateOffline={simulateOffline}
-            onToggleSimulateOffline={() => setSimulateOffline((prev) => !prev)}
-          />
+          <PrivacyLabView />
         ) : (
           <SettingsView
             bundle={vaultBundle}

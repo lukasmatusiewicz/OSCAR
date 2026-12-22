@@ -61,7 +61,7 @@ describe('App Root Component', () => {
     expect(ClientCryptoService.hasSessionKey()).toBe(true);
     expect(screen.getByTestId('vault-view')).toBeInTheDocument();
 
-    // Verify top header is clean (privacy badge, offline toggle, and lock/key button moved to PrivacyAuditPanel)
+    // Verify top header is clean (privacy badge, offline toggle, and lock/key button are not in the header)
     expect(within(header).queryByTestId('simulate-offline-toggle')).not.toBeInTheDocument();
     expect(within(header).queryByText(/no pii detected/i)).not.toBeInTheDocument();
     expect(within(header).queryByRole('button', { name: /zero session key & logout/i })).not.toBeInTheDocument();
@@ -136,87 +136,8 @@ describe('App Root Component', () => {
 
     fireEvent.click(privacyLabBtn);
     expect(privacyLabBtn).toHaveAttribute('aria-current', 'page');
-    expect(screen.getByText(/new confidential voice\/text memo/i)).toBeInTheDocument();
-  });
-
-  it('locks session and zeroes key only after lock confirmation in PrivacyAuditPanel', async () => {
-    render(<App />);
-    await waitFor(() => {
-      expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
-    });
-
-    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-    const auditPanel = screen.getByRole('complementary', {
-      name: /privacy and security audit panel/i,
-    });
-    const lockBtn = within(auditPanel).getByTestId('logout-zero-key-btn');
-    fireEvent.click(lockBtn);
-
-    // Confirmation dialog opens without zeroing key immediately
-    const confirmDialog = within(auditPanel).getByTestId('lock-confirm-dialog');
-    expect(confirmDialog).toHaveAttribute('role', 'alertdialog');
-    expect(confirmDialog).toHaveTextContent(/irreversible/i);
-    expect(ClientCryptoService.hasSessionKey()).toBe(true);
-
-    // Cancelling preserves the key
-    fireEvent.click(within(auditPanel).getByTestId('cancel-lock-key-btn'));
-    expect(within(auditPanel).queryByTestId('lock-confirm-dialog')).not.toBeInTheDocument();
-    expect(ClientCryptoService.hasSessionKey()).toBe(true);
-    expect(window.sessionStorage.getItem('oscar_session_key')).toBeTruthy();
-
-    // Confirming zeroes both RAM and sessionStorage
-    fireEvent.click(within(auditPanel).getByTestId('logout-zero-key-btn'));
-    fireEvent.click(within(auditPanel).getByTestId('confirm-lock-key-btn'));
-
-    expect(ClientCryptoService.hasSessionKey()).toBe(false);
-    expect(window.sessionStorage.getItem('oscar_session_key')).toBeNull();
-    const initBtn = within(auditPanel).getByRole('button', { name: /init session key/i });
-    expect(initBtn).toBeInTheDocument();
-    fireEvent.click(initBtn);
-    expect(ClientCryptoService.hasSessionKey()).toBe(true);
-    expect(window.sessionStorage.getItem('oscar_session_key')).toBeTruthy();
-  });
-
-  it('persists created tasks across tabs and displays them in Tasks Board View', async () => {
-    render(<App />);
-    await waitFor(() => {
-      expect(gatewayClient.fetchTasks).toHaveBeenCalledTimes(1);
-    });
-
-    // In Privacy Lab, submit a new memo
-    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-    const textarea = screen.getByLabelText(/confidential memo input/i);
-    fireEvent.change(textarea, {
-      target: { value: 'Launch project kickoff meeting with team' },
-    });
-
-    const submitBtn = screen.getByRole('button', { name: /encrypt & process/i });
-    fireEvent.click(submitBtn);
-
-    // Switch to Tasks tab and Board View
-    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
-    await waitFor(() => {
-      expect(screen.getByText('#voice-memo')).toBeInTheDocument();
-    });
-    fireEvent.click(screen.getByRole('button', { name: /board view/i }));
-
-    // Verify task is present on the Task Board immediately without re-fetching
-    expect(screen.getAllByText('Launch project kickoff meeting with team').length).toBeGreaterThanOrEqual(1);
-    expect(screen.getByText('#voice-memo')).toBeInTheDocument();
-
-    // Switch to Privacy Lab to lock & zero key via PrivacyAuditPanel, then return to Tasks
-    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-
-    const lockBtn = screen.getByTestId('logout-zero-key-btn');
-    fireEvent.click(lockBtn);
-    fireEvent.click(screen.getByTestId('confirm-lock-key-btn'));
-
-    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
-
-    // Once locked and zeroed, cleartext payload is cleared
-    expect(ClientCryptoService.hasSessionKey()).toBe(false);
-    expect(screen.queryAllByText('Launch project kickoff meeting with team').length).toBe(0);
-    expect(screen.getByText('🔒 Encrypted Task Content')).toBeInTheDocument();
+    expect(screen.getByTestId('privacy-lab-view')).toBeInTheDocument();
+    expect(screen.getByTestId('privacy-lab-input')).toBeInTheDocument();
   });
 
   it('renders install app button in header when beforeinstallprompt event is dispatched', async () => {
@@ -520,10 +441,8 @@ describe('App Root Component', () => {
       fireEvent.click(screen.getByRole('button', { name: /^settings$/i }));
       expect(await screen.findByTestId('vault-slot-slot_rec_1')).toBeInTheDocument();
 
-      // Locking on Privacy Lab when vaultBundle is enrolled re-opens VaultUnlockModal
-      fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-      fireEvent.click(screen.getByTestId('logout-zero-key-btn'));
-      fireEvent.click(screen.getByTestId('confirm-lock-key-btn'));
+      // Locking in Settings when vaultBundle is enrolled re-opens VaultUnlockModal
+      fireEvent.click(screen.getByRole('button', { name: /forget this device \/ lock vault/i }));
       expect(await screen.findByRole('dialog')).toBeInTheDocument();
     });
   });

@@ -46,9 +46,34 @@ export function maskClientPii(
       workingText.substring(0, tok.startIndex) + tok.token + workingText.substring(tok.endIndex);
   }
 
-  const normalizedWorking = workingText.normalize('NFC');
+  let normalizedWorking = workingText.normalize('NFC');
   const existingTokenSpans: Array<{ start: number; end: number }> = [];
   const tokenRegex = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
+  for (const m of normalizedWorking.matchAll(tokenRegex)) {
+    if (m.index !== undefined) {
+      existingTokenSpans.push({ start: m.index, end: m.index + m[0].length });
+    }
+  }
+
+  // Client preview defense-in-depth: mask unvalidated 11-digit numbers explicitly labeled PESEL
+  // before shared PHONE detection can misclassify them.
+  const peselLabelRegex = /(?<=\bpesel\s*[:#-]?\s*)\d{11}\b/gi;
+  const peselReplacements: Array<{ start: number; end: number; token: string }> = [];
+  for (const m of normalizedWorking.matchAll(peselLabelRegex)) {
+    if (m.index !== undefined) {
+      const nextCount = (typeCounters.NATIONAL_ID ?? 0) + 1;
+      typeCounters.NATIONAL_ID = nextCount;
+      const token = `[NATIONAL_ID_${nextCount}]`;
+      peselReplacements.push({ start: m.index, end: m.index + m[0].length, token });
+      detectedTokens.push({ token, type: 'NATIONAL_ID' });
+    }
+  }
+  for (let i = peselReplacements.length - 1; i >= 0; i--) {
+    const rep = peselReplacements[i];
+    normalizedWorking =
+      normalizedWorking.substring(0, rep.start) + rep.token + normalizedWorking.substring(rep.end);
+  }
+  existingTokenSpans.length = 0;
   for (const m of normalizedWorking.matchAll(tokenRegex)) {
     if (m.index !== undefined) {
       existingTokenSpans.push({ start: m.index, end: m.index + m[0].length });
@@ -80,24 +105,6 @@ export function maskClientPii(
   let sanitizedText = normalizedWorking;
   const rtlReplacements = [...replacements].sort((a, b) => b.start - a.start);
   for (const rep of rtlReplacements) {
-    sanitizedText =
-      sanitizedText.substring(0, rep.start) + rep.token + sanitizedText.substring(rep.end);
-  }
-
-  // Client preview defense-in-depth: mask unvalidated 11-digit numbers explicitly labeled PESEL
-  const peselLabelRegex = /(?<=\bpesel\s*[:#-]?\s*)\d{11}\b/gi;
-  const peselReplacements: Array<{ start: number; end: number; token: string }> = [];
-  for (const m of sanitizedText.matchAll(peselLabelRegex)) {
-    if (m.index !== undefined) {
-      const nextCount = (typeCounters.NATIONAL_ID ?? 0) + 1;
-      typeCounters.NATIONAL_ID = nextCount;
-      const token = `[NATIONAL_ID_${nextCount}]`;
-      peselReplacements.push({ start: m.index, end: m.index + m[0].length, token });
-      detectedTokens.push({ token, type: 'NATIONAL_ID' });
-    }
-  }
-  for (let i = peselReplacements.length - 1; i >= 0; i--) {
-    const rep = peselReplacements[i];
     sanitizedText =
       sanitizedText.substring(0, rep.start) + rep.token + sanitizedText.substring(rep.end);
   }

@@ -1,11 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor, renderHook, act, within } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, renderHook, act } from '@testing-library/react';
 import { TaskCard } from '../../src/components/organisms/TaskCard';
 import { useTasks } from '../../src/hooks/useTasks';
-import { useMemos } from '../../src/hooks/useMemos';
-import { GatewayClient } from '../../src/services/GatewayClient';
+import { GatewayClient, gatewayClient } from '../../src/services/GatewayClient';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
-import { gatewayClient } from '../../src/services/GatewayClient';
 import { App } from '../../src/App';
 import { TaskEntity } from '@oscar/shared';
 
@@ -192,35 +190,13 @@ describe('PR 5: Key-Loss UX, Timeouts/Errors, Offline Simulation & F-12', () => 
     });
   });
 
-  describe('useMemos & App Simulate Offline toggle', () => {
-    it('useMemos skips gatewayClient.submitMemo when simulateOffline is true', async () => {
-      const submitSpy = vi.spyOn(gatewayClient, 'submitMemo');
-      const onTaskCreated = vi.fn();
-
-      const { result } = renderHook(() =>
-        useMemos({
-          simulateOffline: true,
-          onTaskCreated,
-        }),
-      );
-
-      await act(async () => {
-        await result.current.submitMemo('Call Dr. Schmidt tomorrow at 14:00', []);
-      });
-
-      expect(submitSpy).not.toHaveBeenCalled();
-      expect(result.current.isOfflineFallback).toBe(true);
-      expect(result.current.warning).toMatch(/simulated offline/i);
-      expect(onTaskCreated).toHaveBeenCalledTimes(1);
-    });
-
-    it('App toggles Simulate Offline, routes memo to Art. 13 fallback, and surfaces fetchError with Retry', async () => {
+  describe('App fetchError Retry & TaskCard metadata', () => {
+    it('App surfaces fetchError with Retry in Tasks tab', async () => {
       const fetchSpy = vi
         .spyOn(gatewayClient, 'fetchTasks')
         .mockRejectedValueOnce(new Error('503 Service Unavailable'))
         .mockResolvedValueOnce([]);
       vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
-      const submitSpy = vi.spyOn(gatewayClient, 'submitMemo');
 
       render(<App />);
 
@@ -237,68 +213,6 @@ describe('PR 5: Key-Loss UX, Timeouts/Errors, Offline Simulation & F-12', () => 
         expect(fetchSpy).toHaveBeenCalledTimes(2);
         expect(screen.queryByTestId('fetch-error-banner')).not.toBeInTheDocument();
       });
-
-      // F-12: PrivacyAuditPanel PrivacyShieldBadge only (not duplicated in Header or MemoEditor), with "No PII Detected" (no "Zero Risk")
-      fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-      expect(screen.queryByText(/zero risk/i)).not.toBeInTheDocument();
-      expect(screen.getAllByText(/no pii detected/i)).toHaveLength(1);
-      const auditPanel = screen.getByRole('complementary', {
-        name: /privacy and security audit panel/i,
-      });
-      expect(within(auditPanel).getByText(/no pii detected/i)).toBeInTheDocument();
-      expect(within(auditPanel).getByTestId('simulate-offline-toggle')).toBeInTheDocument();
-
-      // Demo feature: Simulate Offline toggle
-      const toggle = screen.getByRole('switch', { name: /simulate offline/i });
-      expect(toggle).toHaveAttribute('aria-checked', 'false');
-      fireEvent.click(toggle);
-      expect(toggle).toHaveAttribute('aria-checked', 'true');
-
-      const textarea = screen.getByLabelText(/confidential memo input/i);
-      fireEvent.change(textarea, {
-        target: { value: 'Prepare quarterly audit report for Berlin office' },
-      });
-      fireEvent.click(screen.getByRole('button', { name: /encrypt & process/i }));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('memo-offline-warning')).toHaveTextContent(
-          /offline fallback mode \(eu ai act art\. 13\): simulated offline/i,
-        );
-      });
-      expect(submitSpy).not.toHaveBeenCalled();
-    });
-
-    it('masks raw PII in offline fallback sanitizedContentPreview and sets hasPII accurately when tokens are omitted', async () => {
-      const onTaskCreated = vi.fn();
-      const { result } = renderHook(() =>
-        useMemos({
-          simulateOffline: true,
-          onTaskCreated,
-        }),
-      );
-
-      let memoEntity: Awaited<ReturnType<typeof result.current.submitMemo>> | undefined;
-      await act(async () => {
-        memoEntity = await result.current.submitMemo(
-          'Pay 5000 EUR to alice@corp.com, phone +48 501 234 567, IBAN DE89370400440532013000, PESEL 90010112345, key sk-proj-abc1234567890, with Anna Nowak',
-        );
-      });
-
-      expect(memoEntity).toBeDefined();
-      expect(memoEntity!.hasPII).toBe(true);
-      expect(memoEntity!.maskedFieldsCount).toBeGreaterThanOrEqual(6);
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('alice@corp.com');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('5000 EUR');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('+48 501 234 567');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('DE89370400440532013000');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('90010112345');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('sk-proj-abc1234567890');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('Anna Nowak');
-
-      const [createdTask] = onTaskCreated.mock.calls[0];
-      expect(createdTask).not.toHaveProperty('location');
-      expect(createdTask).not.toHaveProperty('contactPerson');
-      expect(createdTask).not.toHaveProperty('amount');
     });
 
     it('TaskCard renders location, contactPerson, and amount from decryptedPayload without outer TaskEntity fields', () => {

@@ -1,7 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen, fireEvent, waitFor, within, renderHook, act } from '@testing-library/react';
-import App from '../../src/App';
-import { MemoEditor } from '../../src/components/organisms/MemoEditor';
+import { render, screen, fireEvent, waitFor, renderHook, act } from '@testing-library/react';
 import { TaskCard } from '../../src/components/organisms/TaskCard';
 import { useTasks } from '../../src/hooks/useTasks';
 import { gatewayClient } from '../../src/services/GatewayClient';
@@ -42,7 +40,7 @@ const makePayload = (overrides: Partial<DecryptedTaskPayload> = {}): DecryptedTa
   ...overrides,
 });
 
-describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & Category Edit', () => {
+describe('PR 11: Local-Only Guard & Category Edit', () => {
   beforeEach(() => {
     window.sessionStorage.clear();
     ClientCryptoService.initializeSessionKey();
@@ -52,98 +50,6 @@ describe('PR 11: Badge Deduplication, Offline Banner Reset, Local-Only Guard & C
     vi.restoreAllMocks();
     ClientCryptoService.logout();
     window.sessionStorage.clear();
-  });
-
-  it('renders PrivacyShieldBadge ("No PII Detected") only inside PrivacyAuditPanel and not in MemoEditor', async () => {
-    vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValueOnce([]);
-    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
-
-    const { unmount } = render(<MemoEditor onSubmit={vi.fn()} />);
-    expect(screen.queryByText(/no pii detected/i)).not.toBeInTheDocument();
-    unmount();
-
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-    await waitFor(() => {
-      expect(screen.getAllByText(/no pii detected/i)).toHaveLength(1);
-    });
-
-    const auditPanel = screen.getByRole('complementary', {
-      name: /privacy and security audit panel/i,
-    });
-    expect(within(auditPanel).getByText(/no pii detected/i)).toBeInTheDocument();
-  });
-
-  it('clears Offline Fallback Mode banner on Simulate Offline toggle-off and skips server sync for local-only tasks', async () => {
-    vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValueOnce([]);
-    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
-    const updateSpy = vi.spyOn(gatewayClient, 'updateTask');
-    const patchSpy = vi.spyOn(gatewayClient, 'patchTask');
-    const deleteSpy = vi.spyOn(gatewayClient, 'deleteTask');
-
-    render(<App />);
-    fireEvent.click(screen.getByRole('button', { name: /^privacy lab$/i }));
-
-    // Enable Simulate Offline and submit a memo
-    const toggle = screen.getByRole('switch', { name: /simulate offline/i });
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-checked', 'true');
-
-    fireEvent.change(screen.getByLabelText(/confidential memo input/i), {
-      target: { value: 'Schedule quarterly review meeting tomorrow' },
-    });
-    fireEvent.click(screen.getByRole('button', { name: /encrypt & process/i }));
-
-    await waitFor(() => {
-      expect(screen.getByTestId('memo-offline-warning')).toBeInTheDocument();
-    });
-
-    // Toggle Simulate Offline OFF -> banner clears immediately
-    fireEvent.click(toggle);
-    expect(toggle).toHaveAttribute('aria-checked', 'false');
-    await waitFor(() => {
-      expect(screen.queryByTestId('memo-offline-warning')).not.toBeInTheDocument();
-    });
-
-    // Switch to Tasks tab to inspect and edit the local-only task -> no PATCH/sync warning
-    fireEvent.click(screen.getByRole('button', { name: /^tasks$/i }));
-    await waitFor(() => {
-      expect(
-        screen.getByRole('heading', { name: /schedule quarterly review meeting tomorrow/i }),
-      ).toBeInTheDocument();
-    });
-
-    // Edit the local-only task (title + category) -> no PATCH/sync warning
-    const taskCard = screen.getByRole('article');
-    const editDraftBtn = await within(taskCard).findByRole('button', { name: /edit draft/i });
-    fireEvent.click(editDraftBtn);
-    fireEvent.change(within(taskCard).getByLabelText(/^title$/i), {
-      target: { value: 'Updated offline review' },
-    });
-    fireEvent.change(within(taskCard).getByLabelText(/^category$/i), {
-      target: { value: 'FINANCE' },
-    });
-    fireEvent.click(within(taskCard).getByRole('button', { name: /confirm & save task/i }));
-
-    await waitFor(() => {
-      expect(screen.getByText('Updated offline review')).toBeInTheDocument();
-    });
-    expect(screen.getByLabelText('Category: FINANCE')).toBeInTheDocument();
-
-    // Toggle priority & status locally -> no PATCH/sync warning
-    fireEvent.click(screen.getByRole('radio', { name: /high/i }));
-    fireEvent.click(screen.getByRole('button', { name: /mark done/i }));
-
-    // Delete local-only task -> no DELETE/sync warning
-    fireEvent.click(screen.getByRole('button', { name: /delete task/i }));
-
-    await waitFor(() => {
-      expect(screen.queryByText('Updated offline review')).not.toBeInTheDocument();
-    });
-    expect(updateSpy).not.toHaveBeenCalled();
-    expect(patchSpy).not.toHaveBeenCalled();
-    expect(deleteSpy).not.toHaveBeenCalled();
-    expect(screen.queryByTestId('sync-error-banner')).not.toBeInTheDocument();
   });
 
   it('useTasks skips gateway PATCH for local-only tasks and sends category in PATCH for server-backed tasks', async () => {

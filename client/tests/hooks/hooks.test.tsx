@@ -2,18 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { usePrivacyShield } from '../../src/hooks/usePrivacyShield';
 import { useTasks } from '../../src/hooks/useTasks';
-import { useMemos } from '../../src/hooks/useMemos';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
 import { gatewayClient } from '../../src/services/GatewayClient';
-import {
-  TaskEntity,
-  MemoEntitySchema,
-  EntityIdSchema,
-  DecryptedTaskPayload,
-  PIITokenMap,
-  MEMO_ID_PREFIX,
-  TASK_ID_PREFIX,
-} from '@oscar/shared';
+import { TaskEntity } from '@oscar/shared';
 
 describe('Reactive State Hooks', () => {
   beforeEach(() => {
@@ -211,447 +202,6 @@ describe('Reactive State Hooks', () => {
     });
   });
 
-  describe('useMemos', () => {
-    it('submits raw memo, creates valid MemoEntity conforming to schema, and invokes callbacks', async () => {
-      let createdTask: TaskEntity | null = null;
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (task) => {
-            createdTask = task;
-          },
-        }),
-      );
-
-      const rawMemo = 'Send payment to client@partner.com before tomorrow morning';
-      const tokens = [
-        {
-          token: '[EMAIL_1]',
-          type: 'EMAIL' as const,
-          originalValue: 'client@partner.com',
-          startIndex: 16,
-          endIndex: 34,
-        },
-      ];
-
-      let memoEntity;
-      await act(async () => {
-        memoEntity = await result.current.submitMemo(rawMemo, tokens);
-      });
-
-      // Verify MemoEntity conforms to MemoEntitySchema
-      expect(MemoEntitySchema.safeParse(memoEntity).success).toBe(true);
-      expect(EntityIdSchema.parse(memoEntity!.id)).toBe(memoEntity!.id);
-      expect(memoEntity!.id.startsWith(MEMO_ID_PREFIX)).toBe(true);
-      expect(memoEntity!.sanitizedContentPreview).toContain('[EMAIL_1]');
-      expect(memoEntity!.sanitizedContentPreview).not.toContain('client@partner.com');
-      expect(memoEntity!.hasPII).toBe(true);
-      expect(memoEntity!.maskedFieldsCount).toBe(1);
-      expect(result.current.memos.length).toBe(1);
-
-      // Verify task creation callback and deterministic fallback transparency
-      expect(createdTask).not.toBeNull();
-      expect(EntityIdSchema.parse(createdTask!.id)).toBe(createdTask!.id);
-      expect(createdTask!.id.startsWith(TASK_ID_PREFIX)).toBe(true);
-      expect(EntityIdSchema.parse(createdTask!.memoId)).toBe(createdTask!.memoId);
-      expect(createdTask!.memoId).toBe(memoEntity!.id);
-      expect(createdTask!.status).toBe('DRAFT');
-      expect(createdTask!.provenance).toBe('DETERMINISTIC_FALLBACK');
-      expect(createdTask!.modelVersion).toBe('rule-based-v1');
-      expect(result.current.isOfflineFallback).toBe(true);
-      expect(result.current.warning).toContain('Deterministic rule-based fallback');
-    });
-
-    it('synthesizes clean clause title and logs gateway error on offline fallback', async () => {
-      let createdDecryptedPayload: DecryptedTaskPayload | null = null;
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecryptedPayload = decrypted;
-          },
-        }),
-      );
-
-      const rawMemo =
-        'spotkanie z kazikiem bąkiem. za tydzień o 15. berlinerstr. 123. note: 15 tys euro.';
-
-      await act(async () => {
-        await result.current.submitMemo(rawMemo);
-      });
-
-      expect(createdDecryptedPayload).not.toBeNull();
-      expect(createdDecryptedPayload!.title).toBe('Spotkanie z kazikiem bąkiem');
-      expect(consoleErrorSpy).toHaveBeenCalledWith(
-        '%cERROR',
-        expect.any(String),
-        '[useMemos]',
-        'Gateway submission error:',
-        expect.anything(),
-      );
-
-      consoleErrorSpy.mockRestore();
-    });
-
-    it('strips card metadata markers from title during offline fallback extraction', async () => {
-      let createdDecryptedPayload: DecryptedTaskPayload | null = null;
-      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecryptedPayload = decrypted;
-          },
-        }),
-      );
-
-      const rawMemo =
-        'Spotkanie z Beatą Kozidrak\n• 👤 Contact: Beata Kozidrak\n• 📍 Location: Hamburgerstr. 123';
-
-      await act(async () => {
-        await result.current.submitMemo(rawMemo);
-      });
-
-      expect(createdDecryptedPayload).not.toBeNull();
-      expect(createdDecryptedPayload!.title).toBe('Spotkanie z Beatą Kozidrak');
-      expect(createdDecryptedPayload!.contactPerson).toBe('Beata Kozidrak');
-      expect(createdDecryptedPayload!.location).toBe('Hamburgerstr. 123');
-
-      consoleErrorSpy.mockRestore();
-    });
-
-    it('correctly extracts temporal boundaries and normalized time during offline fallback', async () => {
-      let createdDecryptedPayload: DecryptedTaskPayload | null = null;
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const formatIso = (d: Date) => {
-        const year = d.getFullYear();
-        const month = String(d.getMonth() + 1).padStart(2, '0');
-        const day = String(d.getDate()).padStart(2, '0');
-        return `${year}-${month}-${day}`;
-      };
-
-      const getTomorrow = () => {
-        const d = new Date();
-        d.setDate(d.getDate() + 1);
-        return formatIso(d);
-      };
-
-      const getUpcomingWednesday = () => {
-        const d = new Date();
-        const currentDay = d.getDay();
-        let diff = (3 - currentDay + 7) % 7;
-        if (diff === 0) diff = 7;
-        d.setDate(d.getDate() + diff);
-        return formatIso(d);
-      };
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecryptedPayload = decrypted;
-          },
-        }),
-      );
-
-      // 1. "Spotkanie z Marcinem Jutro o 12"
-      await act(async () => {
-        await result.current.submitMemo('Spotkanie z Marcinem Jutro o 12');
-      });
-      expect(createdDecryptedPayload!.contactPerson).toBe('Marcin');
-      expect(createdDecryptedPayload!.scheduledDate).toBe(getTomorrow());
-      expect(createdDecryptedPayload!.scheduledTime).toBe('12:00');
-
-      // 2. "Środa o 15"
-      await act(async () => {
-        await result.current.submitMemo('Środa o 15');
-      });
-      expect(createdDecryptedPayload!.scheduledDate).toBe(getUpcomingWednesday());
-      expect(createdDecryptedPayload!.scheduledTime).toBe('15:00');
-
-      // 3. German: "Treffen mit Markus morgen um 14"
-      await act(async () => {
-        await result.current.submitMemo('Treffen mit Markus morgen um 14');
-      });
-      expect(createdDecryptedPayload!.contactPerson).toBe('Markus');
-      expect(createdDecryptedPayload!.scheduledDate).toBe(getTomorrow());
-      expect(createdDecryptedPayload!.scheduledTime).toBe('14:00');
-
-      // 4. English: "Call with Sarah tomorrow at 3pm"
-      await act(async () => {
-        await result.current.submitMemo('Call with Sarah tomorrow at 3pm');
-      });
-      expect(createdDecryptedPayload!.contactPerson).toBe('Sarah');
-      expect(createdDecryptedPayload!.scheduledDate).toBe(getTomorrow());
-      expect(createdDecryptedPayload!.scheduledTime).toBe('15:00');
-    });
-
-    it('synthesizes Google Calendar-style structured summary with tokens in offline fallback', async () => {
-      let createdDecrypted: DecryptedTaskPayload | null = null;
-      let createdTask: TaskEntity | null = null;
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (task, decrypted) => {
-            createdTask = task;
-            createdDecrypted = decrypted;
-          },
-        }),
-      );
-
-      const rawMemo =
-        'Project sync with [PERSON_1] at [ADDRESS_1] regarding budget [AMOUNT_MONEY_1] tomorrow at 14:00';
-      const tokens: PIITokenMap[] = [
-        {
-          token: '[PERSON_1]',
-          type: 'PERSON',
-          originalValue: 'Dr. Alice',
-          startIndex: 18,
-          endIndex: 28,
-        },
-        {
-          token: '[ADDRESS_1]',
-          type: 'ADDRESS',
-          originalValue: 'Berlin Office',
-          startIndex: 32,
-          endIndex: 43,
-        },
-        {
-          token: '[AMOUNT_MONEY_1]',
-          type: 'AMOUNT_MONEY',
-          originalValue: '1000 EUR',
-          startIndex: 61,
-          endIndex: 77,
-        },
-        {
-          token: '[SECRET_KEY_1]',
-          type: 'SECRET_KEY',
-          originalValue: 'sk-12345678901234567890',
-          startIndex: 0,
-          endIndex: 0,
-        },
-      ];
-
-      await act(async () => {
-        await result.current.submitMemo(rawMemo, tokens);
-      });
-
-      expect(createdTask).not.toBeNull();
-      expect(createdTask!.priority).toBe('URGENT'); // SECRET_KEY token triggers URGENT
-      expect(createdTask!.scheduledDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
-      expect(createdDecrypted).not.toBeNull();
-      expect(createdDecrypted!.contactPerson).toBe('Dr. Alice');
-      expect(createdDecrypted!.location).toBe('Berlin Office');
-      expect(createdDecrypted!.amount).toBe('1000 EUR');
-      expect(createdDecrypted!.scheduledTime).toBe('14:00');
-      expect(createdDecrypted!.summary).toContain('👤 Contact: Dr. Alice');
-      expect(createdDecrypted!.summary).toContain('📍 Location: Berlin Office');
-      expect(createdDecrypted!.summary).toContain('💰 Amount: 1000 EUR');
-      expect(createdDecrypted!.summary).toContain('⏰ Time: 14:00');
-      expect(createdDecrypted!.summary).toContain('📝 Notes: sk-12345678901234567890');
-    });
-
-    it('extracts metadata via regex and pads short summary in offline fallback', async () => {
-      let createdDecrypted: DecryptedTaskPayload | null = null;
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecrypted = decrypted;
-          },
-        }),
-      );
-
-      const rawMemo = 'Call Mr. Smith in Paris about 500 EUR today at 10:00. note: follow up';
-
-      await act(async () => {
-        await result.current.submitMemo(rawMemo);
-      });
-
-      expect(createdDecrypted).not.toBeNull();
-      expect(createdDecrypted!.contactPerson).toBe('Mr. Smith');
-      expect(createdDecrypted!.location).toBe('Paris');
-      expect(createdDecrypted!.amount).toBe('500 EUR');
-      expect(createdDecrypted!.summary).toContain('👤 Contact: Mr. Smith');
-      expect(createdDecrypted!.summary).toContain('📍 Location: Paris');
-      expect(createdDecrypted!.summary).toContain('💰 Amount: 500 EUR');
-      expect(createdDecrypted!.summary).toContain('📝 Notes: follow up');
-    });
-
-    it('submits memo successfully through gatewayClient when online', async () => {
-      let createdTask: TaskEntity | null = null;
-      let detectedTokensCount = 0;
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (task) => {
-            createdTask = task;
-          },
-          onTokensDetected: (tokens) => {
-            detectedTokensCount = tokens.length;
-          },
-        }),
-      );
-
-      const encPayload = await ClientCryptoService.encrypt({
-        title: 'Online Gemini Task',
-        summary: 'Processed successfully by backend',
-        subtasks: [{ title: 'Verify gateway response', completed: false }],
-      });
-
-      const mockOnlineTask: TaskEntity = {
-        id: 'task_gateway_online_123',
-        memoId: 'memo_gateway_online_123',
-        userId: 'usr_mock_session_active',
-        encryptedPayload: encPayload,
-        category: 'WORK',
-        priority: 'MEDIUM',
-        status: 'DRAFT',
-        scheduledDate: null,
-        tags: ['online'],
-        provenance: 'GEMINI_FLASH',
-        modelVersion: 'gemini-2.5-flash-001',
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      const mockOnlineMemo = {
-        id: 'memo_gateway_online_123',
-        userId: 'usr_mock_session_active',
-        encryptedPayload: encPayload,
-        sanitizedContentPreview: 'Online memo content',
-        hasPII: false,
-        maskedFieldsCount: 0,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-      };
-
-      const spy = vi.spyOn(gatewayClient, 'submitMemo').mockResolvedValueOnce({
-        task: mockOnlineTask,
-        tasks: [mockOnlineTask],
-        memo: mockOnlineMemo,
-        piiStats: {
-          detectedEntityCount: 0,
-          maskedTokens: [],
-          riskLevel: 'NONE',
-        },
-      });
-
-      await act(async () => {
-        await result.current.submitMemo('Submit online memo');
-      });
-
-      expect(spy).toHaveBeenCalled();
-      expect(result.current.isOfflineFallback).toBe(false);
-      expect(result.current.warning).toBeNull();
-      expect(result.current.memos.length).toBe(1);
-      expect(createdTask).not.toBeNull();
-      expect(detectedTokensCount).toBe(0);
-    });
-
-    it('extracts metadata from card markers, streets, and tests bounds in offline fallback', async () => {
-      let createdDecrypted: DecryptedTaskPayload | null = null;
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecrypted = decrypted;
-          },
-        }),
-      );
-
-      // Card markers for contact, location, amount, time, and street regex
-      const rawMemo =
-        'Quarterly Strategy Review in ul. Marszałkowska 10\n• 👤 Contact: Dr. Klaus Schmidt\n• 📍 Location: Kassel Office\n• 💰 Amount: 50,000 EUR\n• ⏰ Time: End of Day Q3 Sprint';
-
-      await act(async () => {
-        await result.current.submitMemo(rawMemo);
-      });
-
-      expect(createdDecrypted).not.toBeNull();
-      expect(createdDecrypted!.contactPerson).toBe('Dr. Klaus Schmidt');
-      expect(createdDecrypted!.amount).toBe('50,000 EUR');
-      expect(createdDecrypted!.scheduledTime).toBe('End of Day Q3 Sprint');
-      expect(createdDecrypted!.location).toBeDefined();
-    });
-
-    it('handles short titles, long titles, long summaries, and tokens without originalValue in offline fallback', async () => {
-      let createdDecrypted: DecryptedTaskPayload | null = null;
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-
-      const { result } = renderHook(() =>
-        useMemos({
-          onTaskCreated: (_task, decrypted) => {
-            createdDecrypted = decrypted;
-          },
-        }),
-      );
-
-      // 1. Short title fallback (< 3 chars)
-      await act(async () => {
-        await result.current.submitMemo('Do');
-      });
-      expect(createdDecrypted!.title).toBe('Voice Memo Action Items');
-
-      // 2. Long title truncation (> 80 chars) and long summary truncation (> 500 chars)
-      const longTitleMemo = 'A'.repeat(90) + '. ' + 'Detailed notes '.repeat(40);
-      await act(async () => {
-        await result.current.submitMemo(longTitleMemo);
-      });
-      expect(createdDecrypted!.title.length).toBeLessThanOrEqual(80);
-      expect(createdDecrypted!.title.endsWith('...')).toBe(true);
-      expect(createdDecrypted!.summary.length).toBeLessThanOrEqual(500);
-
-      // 3. Tokens with undefined originalValue
-      const tokenWithoutVal = [
-        {
-          token: '[ADDRESS_1]',
-          type: 'ADDRESS' as const,
-          originalValue: '',
-          startIndex: 0,
-          endIndex: 11,
-        },
-        {
-          token: '[AMOUNT_MONEY_1]',
-          type: 'AMOUNT_MONEY' as const,
-          originalValue: '',
-          startIndex: 12,
-          endIndex: 28,
-        },
-      ];
-      await act(async () => {
-        await result.current.submitMemo('[ADDRESS_1] [AMOUNT_MONEY_1]', tokenWithoutVal);
-      });
-      expect(createdDecrypted!.location).toBe('[ADDRESS_1]');
-      expect(createdDecrypted!.amount).toBe('[AMOUNT_MONEY_1]');
-    });
-
-    it('handles submission errors and sets error state in useMemos', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const encryptSpy = vi
-        .spyOn(ClientCryptoService, 'encrypt')
-        .mockRejectedValueOnce(new Error('Fatal crypto failure'));
-
-      const { result } = renderHook(() => useMemos());
-
-      let submitError: unknown = null;
-      await act(async () => {
-        try {
-          await result.current.submitMemo('Trigger crypto failure');
-        } catch (err) {
-          submitError = err;
-        }
-      });
-
-      expect(submitError).toBeDefined();
-      expect((submitError as Error).message).toBe('Fatal crypto failure');
-      expect(result.current.error).toBe('Fatal crypto failure');
-      encryptSpy.mockRestore();
-    });
-  });
-
   describe('useTasks extended branch coverage', () => {
     it('decrypts task asynchronously when added without decrypted payload', async () => {
       const { result } = renderHook(() => useTasks());
@@ -733,6 +283,100 @@ describe('Reactive State Hooks', () => {
       expect(result.current.tasks.some((t) => t.id === 'task_delete_target_123')).toBe(false);
       expect(result.current.decryptedPayloads['task_delete_target_123']).toBeUndefined();
       expect(deleteSpy).toHaveBeenCalledWith('task_delete_target_123');
+      deleteSpy.mockRestore();
+    });
+
+    it('handles local-only status/priority/delete without gateway calls and surfaces delete syncError', async () => {
+      const updateSpy = vi.spyOn(gatewayClient, 'updateTask').mockRejectedValue(new Error('offline'));
+      const deleteSpy = vi
+        .spyOn(gatewayClient, 'deleteTask')
+        .mockRejectedValueOnce(new Error('Delete gateway failed'));
+
+      const { result } = renderHook(() => useTasks());
+      const makeMock = (id: string): TaskEntity => ({
+        id,
+        memoId: `memo_${id}`,
+        userId: 'usr_mock',
+        encryptedPayload: {
+          ciphertext: 'AAAA',
+          iv: 'AAAAAAAAAAAAAAAA',
+          authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+          keyId: 'v1',
+        },
+        category: 'WORK',
+        priority: 'LOW',
+        status: 'PENDING',
+        scheduledDate: null,
+        tags: [],
+        provenance: 'DETERMINISTIC_FALLBACK',
+        modelVersion: 'rule-based-v1',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      });
+
+      act(() => {
+        result.current.addTask(
+          makeMock('task_local_only_1'),
+          { title: 'Local', summary: 'S', subtasks: [] },
+          { isLocalOnly: true },
+        );
+        result.current.addTask(makeMock('task_remote_del_1'), {
+          title: 'Remote',
+          summary: 'S',
+          subtasks: [],
+        });
+      });
+
+      act(() => {
+        result.current.updateTaskStatus('task_local_only_1', 'COMPLETED');
+        result.current.updateTaskPriority('task_local_only_1', 'HIGH');
+        result.current.deleteTask('task_local_only_1');
+      });
+
+      expect(result.current.localOnlyIds['task_local_only_1']).toBeUndefined();
+      expect(updateSpy).not.toHaveBeenCalled();
+
+      act(() => {
+        result.current.deleteTask('task_remote_del_1');
+      });
+
+      await waitFor(() => {
+        expect(result.current.syncError).toBe('Delete gateway failed');
+      });
+      expect(deleteSpy).toHaveBeenCalledWith('task_remote_del_1');
+
+      act(() => {
+        result.current.clearSyncError();
+      });
+      expect(result.current.syncError).toBeNull();
+
+      // Priority sync success path + delete of unsynced/undecryptable task
+      updateSpy.mockResolvedValueOnce(makeMock('task_unsynced_del'));
+      updateSpy.mockRejectedValueOnce(new Error('fail'));
+      deleteSpy.mockResolvedValueOnce(true);
+
+      act(() => {
+        result.current.addTask(makeMock('task_unsynced_del'));
+      });
+      await waitFor(() => {
+        expect(result.current.undecryptableIds['task_unsynced_del']).toBe(true);
+      });
+      act(() => {
+        result.current.updateTaskPriority('task_unsynced_del', 'HIGH');
+      });
+      act(() => {
+        result.current.updateTaskStatus('task_unsynced_del', 'IN_PROGRESS');
+      });
+      await waitFor(() => {
+        expect(result.current.unsyncedIds['task_unsynced_del']).toBe(true);
+      });
+      act(() => {
+        result.current.deleteTask('task_unsynced_del');
+      });
+      expect(result.current.undecryptableIds['task_unsynced_del']).toBeUndefined();
+      expect(result.current.unsyncedIds['task_unsynced_del']).toBeUndefined();
+
+      updateSpy.mockRestore();
       deleteSpy.mockRestore();
     });
   });

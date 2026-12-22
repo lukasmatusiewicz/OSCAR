@@ -162,13 +162,13 @@ describe('Client Structured Multi-Level Logger Suite', () => {
 
     it('invokes console.warn with multiple metadata arguments', () => {
       logger.setLevel('warn');
-      logger.warn('useMemos', 'Gateway timeout, fallback active', 'offline', { retry: false });
+      logger.warn('useTasks', 'Gateway timeout, fallback active', 'offline', { retry: false });
 
       expect(warnSpy).toHaveBeenCalledTimes(1);
       expect(warnSpy).toHaveBeenCalledWith(
         '%cWARN',
         CLIENT_LOG_STYLES.warn.css,
-        '[useMemos]',
+        '[useTasks]',
         'Gateway timeout, fallback active',
         'offline',
         { retry: false },
