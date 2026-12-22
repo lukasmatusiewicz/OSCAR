@@ -29,9 +29,6 @@ import {
   LOCAL_BLOB_MAX_BYTES,
   SUPPORTED_VAULT_MIME_TYPES,
   SupportedVaultMimeTypeSchema,
-  OCR_DEFAULT_LANGUAGES,
-  OCR_SUPPORTED_LANGUAGES,
-  OcrLanguageSchema,
   DocumentIdSchema,
   DocumentMetadataPayloadSchema,
   EncryptedDocumentEntitySchema,
@@ -227,6 +224,20 @@ describe('Shared Domain Contracts Suite', () => {
     it('validates WebAuthnPrfKeySlotSchema and trims label whitespace', () => {
       const parsed = WebAuthnPrfKeySlotSchema.parse(validWebAuthnSlot);
       expect(parsed.label).toBe('Primary Passkey');
+      expect(parsed.transports).toBeUndefined();
+
+      const withTransports = WebAuthnPrfKeySlotSchema.parse({
+        ...validWebAuthnSlot,
+        transports: ['usb', 'nfc', 'ble'],
+      });
+      expect(withTransports.transports).toEqual(['usb', 'nfc', 'ble']);
+
+      expect(
+        WebAuthnPrfKeySlotSchema.safeParse({
+          ...validWebAuthnSlot,
+          transports: ['invalid-transport'],
+        }).success,
+      ).toBe(false);
 
       expect(
         WebAuthnPrfKeySlotSchema.safeParse({
@@ -341,31 +352,20 @@ describe('Shared Domain Contracts Suite', () => {
     });
 
     it('exports and validates SUPPORTED_VAULT_MIME_TYPES and SupportedVaultMimeTypeSchema', () => {
-      expect(SUPPORTED_VAULT_MIME_TYPES).toEqual(['application/pdf', 'text/plain']);
-      expect(SupportedVaultMimeTypeSchema.options).toEqual(['application/pdf', 'text/plain']);
+      expect(SUPPORTED_VAULT_MIME_TYPES).toEqual(['application/pdf', 'application/epub+zip']);
+      expect(SupportedVaultMimeTypeSchema.options).toEqual([
+        'application/pdf',
+        'application/epub+zip',
+      ]);
 
       for (const mimeType of SUPPORTED_VAULT_MIME_TYPES) {
         expect(SupportedVaultMimeTypeSchema.safeParse(mimeType).success).toBe(true);
       }
 
+      expect(SupportedVaultMimeTypeSchema.safeParse('text/plain').success).toBe(false);
       expect(SupportedVaultMimeTypeSchema.safeParse('image/png').success).toBe(false);
       expect(SupportedVaultMimeTypeSchema.safeParse('application/json').success).toBe(false);
       expect(SupportedVaultMimeTypeSchema.safeParse('').success).toBe(false);
-    });
-
-    it('exports and validates OCR language constants and OcrLanguageSchema', () => {
-      expect(OCR_DEFAULT_LANGUAGES).toBe('pol+deu+eng');
-      expect(OCR_SUPPORTED_LANGUAGES).toEqual(['pol+deu+eng', 'pol', 'deu', 'eng']);
-      expect(OcrLanguageSchema.options).toEqual(['pol+deu+eng', 'pol', 'deu', 'eng']);
-      expect(OcrLanguageSchema.parse(OCR_DEFAULT_LANGUAGES)).toBe('pol+deu+eng');
-
-      for (const lang of OCR_SUPPORTED_LANGUAGES) {
-        expect(OcrLanguageSchema.safeParse(lang).success).toBe(true);
-      }
-
-      expect(OcrLanguageSchema.safeParse('fra').success).toBe(false);
-      expect(OcrLanguageSchema.safeParse('eng+pol').success).toBe(false);
-      expect(OcrLanguageSchema.safeParse('').success).toBe(false);
     });
 
     it('validates DocumentIdSchema and compatibility with EntityIdSchema', () => {

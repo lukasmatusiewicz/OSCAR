@@ -531,6 +531,7 @@ export const WebAuthnPrfKeySlotSchema = z.object({
   prfSalt: z.string().min(1),
   wrappedDek: z.string().min(1),
   iv: z.string().min(1),
+  transports: z.array(z.enum(['usb', 'nfc', 'ble', 'internal', 'hybrid'])).optional(),
   createdAt: z.iso.datetime(),
 });
 
@@ -578,14 +579,9 @@ export const DOCUMENT_ID_PREFIX = 'doc_';
 export const MAX_DOCUMENT_BLOB_BYTES = 200 * 1024 * 1024;
 export const LOCAL_BLOB_MAX_BYTES = 32 * 1024 * 1024;
 
-export const SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'text/plain'] as const;
+export const SUPPORTED_VAULT_MIME_TYPES = ['application/pdf', 'application/epub+zip'] as const;
 export const SupportedVaultMimeTypeSchema = z.enum(SUPPORTED_VAULT_MIME_TYPES);
 export type SupportedVaultMimeType = z.infer<typeof SupportedVaultMimeTypeSchema>;
-
-export const OCR_DEFAULT_LANGUAGES = 'pol+deu+eng' as const;
-export const OCR_SUPPORTED_LANGUAGES = ['pol+deu+eng', 'pol', 'deu', 'eng'] as const;
-export const OcrLanguageSchema = z.enum(OCR_SUPPORTED_LANGUAGES);
-export type OcrLanguage = z.infer<typeof OcrLanguageSchema>;
 
 export const DocumentIdSchema = z
   .string()

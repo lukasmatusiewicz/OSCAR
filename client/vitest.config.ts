@@ -13,6 +13,9 @@ export default defineConfig({
   test: {
     globals: true,
     environment: 'jsdom',
+    env: {
+      VITE_FIREBASE_API_KEY: '',
+    },
     setupFiles: ['./tests/setup.ts'],
     coverage: {
       provider: 'v8',

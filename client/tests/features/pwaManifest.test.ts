@@ -53,6 +53,10 @@ describe('PWA Manifest & PNG Icons', () => {
   it('references icon-192.png as apple-touch-icon and uses clean UTF-8 em-dash in index.html', () => {
     const html = fs.readFileSync(indexHtmlPath, 'utf-8');
     expect(html).toContain('<link rel="apple-touch-icon" href="/icon-192.png" />');
-    expect(html).toContain('<title>OSCAR — Confidential AI Voice & Task Agent</title>');
+    expect(html).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
+    expect(html).toContain('<meta name="mobile-web-app-capable" content="yes" />');
+    expect(html).toContain(
+      '<title>OSCAR — Confidential Document Vault &amp; Privacy Assistant</title>',
+    );
   });
 });

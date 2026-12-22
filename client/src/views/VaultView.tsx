@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useVaultDocuments } from '../hooks/useVaultDocuments';
 import { PdfViewerModal } from '../components/organisms/PdfViewerModal';
-import { OcrIntakeModal, type OcrSaveMetadata } from '../components/organisms/OcrIntakeModal';
 
 export interface VaultViewProps {
   hasActiveKey: boolean;
+  isEphemeralMode?: boolean;
+  onNavigateToSettings?: () => void;
 }
 
 function formatBytes(bytes: number): string {
@@ -15,10 +16,14 @@ function formatBytes(bytes: number): string {
 
 /**
  * Confidential Document Vault view (v1.5c).
- * Encrypts whole PDFs and metadata client-side with AES-256-GCM before upload,
- * supports collection filtering and search, and renders decrypted PDFs in browser RAM only.
+ * Encrypts whole PDF and EPUB documents plus metadata client-side with AES-256-GCM before upload,
+ * supports collection filtering and search, and decrypts documents in browser RAM only.
  */
-export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
+export const VaultView: React.FC<VaultViewProps> = ({
+  hasActiveKey,
+  isEphemeralMode = false,
+  onNavigateToSettings,
+}) => {
   const {
     filteredDocuments,
     decryptedMetadata,
@@ -50,14 +55,15 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
 
   const [viewerOpen, setViewerOpen] = useState(false);
   const [viewerTitle, setViewerTitle] = useState('');
+  const [viewerFileName, setViewerFileName] = useState<string | undefined>(undefined);
   const [viewerMimeType, setViewerMimeType] = useState('application/pdf');
   const [viewerBytes, setViewerBytes] = useState<Uint8Array | null>(null);
   const [viewerLoading, setViewerLoading] = useState(false);
   const [viewerError, setViewerError] = useState<string | null>(null);
-  const [ocrModalOpen, setOcrModalOpen] = useState(false);
 
   const handleCloseViewer = useCallback(() => {
     setViewerOpen(false);
+    setViewerFileName(undefined);
     setViewerMimeType('application/pdf');
     setViewerBytes(null);
     setViewerError(null);
@@ -65,15 +71,10 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
   }, []);
 
   useEffect(() => {
-    if (!hasActiveKey) {
-      if (viewerOpen) {
-        handleCloseViewer();
-      }
-      if (ocrModalOpen) {
-        setOcrModalOpen(false);
-      }
+    if (!hasActiveKey && viewerOpen) {
+      handleCloseViewer();
     }
-  }, [hasActiveKey, viewerOpen, ocrModalOpen, handleCloseViewer]);
+  }, [hasActiveKey, viewerOpen, handleCloseViewer]);
 
   const handleUploadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,25 +102,14 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
     }
   };
 
-  const handleOcrSave = useCallback(
-    async (file: File, metadata: OcrSaveMetadata): Promise<boolean> => {
-      const created = await uploadDocument({
-        file,
-        title: metadata.title,
-        collection: metadata.collection,
-        tags: metadata.tags,
-      });
-      return created !== null;
-    },
-    [uploadDocument],
-  );
-
   const handleOpenViewer = async (
     docId: string,
     docTitle: string,
     docMimeType = 'application/pdf',
+    docFileName?: string,
   ) => {
     setViewerTitle(docTitle);
+    setViewerFileName(docFileName);
     setViewerMimeType(docMimeType);
     setViewerBytes(null);
     setViewerError(null);
@@ -179,11 +169,11 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
     >
       <section
         style={{
-          backgroundColor: '#ffffff',
+          backgroundColor: 'var(--oscar-surface)',
           borderRadius: '12px',
-          border: '1px solid #e2e8f0',
+          border: '1px solid var(--oscar-border)',
           padding: '1.25rem',
-          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
+          boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
         }}
       >
         <div
@@ -202,37 +192,65 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 margin: '0 0 0.25rem',
                 fontSize: '1.15rem',
                 fontWeight: 700,
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
               }}
             >
               Confidential Document Vault
             </h2>
-            <p style={{ margin: 0, fontSize: '0.84rem', color: '#475569' }}>
-              PDFs and OCR text notes are encrypted client-side with AES-256-GCM before leaving your
+            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--oscar-text-muted)' }}>
+              PDF and EPUB documents are encrypted client-side with AES-256-GCM before leaving your
               browser.
             </p>
           </div>
-          <button
-            type="button"
-            disabled={!hasActiveKey}
-            data-testid="vault-scan-ocr-btn"
-            onClick={() => setOcrModalOpen(true)}
-            className="oscar-btn"
+        </div>
+
+        {isEphemeralMode && (
+          <div
+            role="status"
+            data-testid="ephemeral-key-warning"
             style={{
-              padding: '0.5rem 0.9rem',
-              borderRadius: '6px',
-              border: '1px solid #1d4ed8',
-              backgroundColor: hasActiveKey ? '#eff6ff' : '#f1f5f9',
-              color: hasActiveKey ? '#1d4ed8' : '#94a3b8',
-              fontWeight: 600,
+              padding: '0.85rem 1rem',
+              borderRadius: '8px',
+              backgroundColor: 'var(--oscar-warning-bg)',
+              border: '1px solid var(--oscar-warning-border)',
+              color: 'var(--oscar-warning-text)',
               fontSize: '0.84rem',
-              cursor: hasActiveKey ? 'pointer' : 'not-allowed',
-              whiteSpace: 'nowrap',
+              marginBottom: '1rem',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.75rem',
             }}
           >
-            Scan Photo (OCR)
-          </button>
-        </div>
+            <span>
+              <strong>Ephemeral session key active:</strong> Uploads are currently encrypted with a
+              temporary key that will be lost when this tab closes. Enroll a hardware key or
+              recovery passphrase in Settings before uploading important documents.
+            </span>
+            {onNavigateToSettings && (
+              <button
+                type="button"
+                onClick={onNavigateToSettings}
+                data-testid="ephemeral-go-to-settings-btn"
+                className="oscar-btn"
+                style={{
+                  padding: '0.4rem 0.85rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-warning-border)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                Go to Settings
+              </button>
+            )}
+          </div>
+        )}
 
         {!hasActiveKey && (
           <div
@@ -241,9 +259,9 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
             style={{
               padding: '0.85rem 1rem',
               borderRadius: '8px',
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#991b1b',
+              backgroundColor: 'var(--oscar-danger-bg)',
+              border: '1px solid var(--oscar-danger-border)',
+              color: 'var(--oscar-danger-text)',
               fontSize: '0.84rem',
               marginBottom: '1rem',
             }}
@@ -260,9 +278,9 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
             style={{
               padding: '0.75rem 1rem',
               borderRadius: '8px',
-              backgroundColor: '#fef2f2',
-              border: '1px solid #fecaca',
-              color: '#991b1b',
+              backgroundColor: 'var(--oscar-danger-bg)',
+              border: '1px solid var(--oscar-danger-border)',
+              color: 'var(--oscar-danger-text)',
               fontSize: '0.84rem',
               marginBottom: '1rem',
             }}
@@ -273,7 +291,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
 
         <form
           onSubmit={(e) => void handleUploadSubmit(e)}
-          aria-label="Upload encrypted PDF"
+          aria-label="Upload encrypted document"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
@@ -288,20 +306,20 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
-              PDF Document
+              PDF or EPUB Document
             </label>
             <input
               ref={fileInputRef}
               id="vault-pdf-file"
               type="file"
-              accept="application/pdf,.pdf"
+              accept="application/pdf,application/epub+zip,.pdf,.epub"
               disabled={!hasActiveKey || isUploading}
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-              style={{ width: '100%', fontSize: '0.84rem' }}
+              style={{ width: '100%', fontSize: '0.84rem', color: 'var(--oscar-text)' }}
             />
           </div>
 
@@ -312,7 +330,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -329,7 +347,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
               }}
             />
@@ -342,7 +360,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -359,7 +377,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
               }}
             />
@@ -372,7 +390,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 display: 'block',
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                color: '#334155',
+                color: 'var(--oscar-text-muted)',
                 marginBottom: '0.25rem',
               }}
             >
@@ -389,7 +407,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 width: '100%',
                 padding: '0.5rem 0.65rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.875rem',
               }}
             />
@@ -407,14 +425,16 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 borderRadius: '6px',
                 border: 'none',
                 backgroundColor:
-                  !hasActiveKey || !selectedFile || isUploading ? '#94a3b8' : '#2563eb',
-                color: '#ffffff',
+                  !hasActiveKey || !selectedFile || isUploading
+                    ? '#64748b'
+                    : 'var(--oscar-primary)',
+                color: 'var(--oscar-primary-text)',
                 fontWeight: 600,
                 fontSize: '0.875rem',
                 cursor: !hasActiveKey || !selectedFile || isUploading ? 'not-allowed' : 'pointer',
               }}
             >
-              {isUploading ? 'Encrypting & Uploading...' : 'Encrypt & Upload PDF'}
+              {isUploading ? 'Encrypting & Uploading...' : 'Encrypt & Upload Document'}
             </button>
           </div>
         </form>
@@ -442,9 +462,13 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
             style={{
               padding: '0.35rem 0.75rem',
               borderRadius: '9999px',
-              border: '1px solid #cbd5e1',
-              backgroundColor: selectedCollection === 'ALL' ? '#0f172a' : '#ffffff',
-              color: selectedCollection === 'ALL' ? '#ffffff' : '#334155',
+              border: '1px solid var(--oscar-border-strong)',
+              backgroundColor:
+                selectedCollection === 'ALL' ? 'var(--oscar-primary)' : 'var(--oscar-surface)',
+              color:
+                selectedCollection === 'ALL'
+                  ? 'var(--oscar-primary-text)'
+                  : 'var(--oscar-text-muted)',
               fontSize: '0.8rem',
               fontWeight: 600,
               cursor: 'pointer',
@@ -461,9 +485,13 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
               style={{
                 padding: '0.35rem 0.75rem',
                 borderRadius: '9999px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: selectedCollection === col ? '#0f172a' : '#ffffff',
-                color: selectedCollection === col ? '#ffffff' : '#334155',
+                border: '1px solid var(--oscar-border-strong)',
+                backgroundColor:
+                  selectedCollection === col ? 'var(--oscar-primary)' : 'var(--oscar-surface)',
+                color:
+                  selectedCollection === col
+                    ? 'var(--oscar-primary-text)'
+                    : 'var(--oscar-text-muted)',
                 fontSize: '0.8rem',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -484,7 +512,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
             minWidth: '220px',
             padding: '0.45rem 0.75rem',
             borderRadius: '8px',
-            border: '1px solid #cbd5e1',
+            border: '1px solid var(--oscar-border-strong)',
             fontSize: '0.84rem',
           }}
         />
@@ -492,7 +520,10 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
 
       {/* Document Cards */}
       {isLoading ? (
-        <div role="status" style={{ padding: '1rem', color: '#475569', fontSize: '0.875rem' }}>
+        <div
+          role="status"
+          style={{ padding: '1rem', color: 'var(--oscar-text-muted)', fontSize: '0.875rem' }}
+        >
           Loading encrypted vault documents...
         </div>
       ) : filteredDocuments.length === 0 ? (
@@ -501,10 +532,10 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
           style={{
             padding: '2rem',
             textAlign: 'center',
-            backgroundColor: '#ffffff',
+            backgroundColor: 'var(--oscar-surface)',
             borderRadius: '12px',
-            border: '1px dashed #cbd5e1',
-            color: '#475569',
+            border: '1px dashed var(--oscar-border-strong)',
+            color: 'var(--oscar-text-muted)',
             fontSize: '0.875rem',
           }}
         >
@@ -528,22 +559,28 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                 key={doc.id}
                 data-testid={`vault-doc-card-${doc.id}`}
                 style={{
-                  backgroundColor: '#ffffff',
+                  backgroundColor: 'var(--oscar-surface)',
                   borderRadius: '12px',
-                  border: '1px solid #e2e8f0',
+                  border: '1px solid var(--oscar-border)',
                   padding: '1rem',
                   display: 'flex',
                   flexDirection: 'column',
                   gap: '0.65rem',
-                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.05)',
+                  boxShadow: '0 1px 3px rgba(15, 23, 42, 0.08)',
                 }}
               >
                 {isUndecryptable || !meta ? (
                   <div>
-                    <strong style={{ color: '#991b1b', fontSize: '0.9rem' }}>
+                    <strong style={{ color: 'var(--oscar-danger-text)', fontSize: '0.9rem' }}>
                       🔒 Encrypted Document ({doc.id})
                     </strong>
-                    <p style={{ margin: '0.25rem 0 0', fontSize: '0.8rem', color: '#64748b' }}>
+                    <p
+                      style={{
+                        margin: '0.25rem 0 0',
+                        fontSize: '0.8rem',
+                        color: 'var(--oscar-text-subtle)',
+                      }}
+                    >
                       {isUndecryptable
                         ? 'Cannot decrypt metadata with the active key.'
                         : 'Unlock Vault DEK to decrypt metadata.'}
@@ -639,7 +676,7 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                           margin: 0,
                           fontSize: '0.95rem',
                           fontWeight: 700,
-                          color: '#0f172a',
+                          color: 'var(--oscar-text)',
                         }}
                       >
                         {meta.title}
@@ -650,9 +687,9 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                           fontWeight: 600,
                           padding: '0.15rem 0.5rem',
                           borderRadius: '9999px',
-                          backgroundColor: '#eff6ff',
-                          color: '#1d4ed8',
-                          border: '1px solid #bfdbfe',
+                          backgroundColor: 'var(--oscar-info-bg)',
+                          color: 'var(--oscar-info-text)',
+                          border: '1px solid var(--oscar-info-border)',
                           whiteSpace: 'nowrap',
                         }}
                       >
@@ -660,8 +697,8 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                       </span>
                     </div>
 
-                    <div style={{ fontSize: '0.78rem', color: '#475569' }}>
-                      {meta.mimeType === 'text/plain' ? 'OCR Note • ' : 'PDF • '}
+                    <div style={{ fontSize: '0.78rem', color: 'var(--oscar-text-muted)' }}>
+                      {meta.mimeType === 'application/epub+zip' ? 'EPUB • ' : 'PDF • '}
                       {meta.fileName} • {formatBytes(meta.sizeBytes)}
                     </div>
 
@@ -674,8 +711,8 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                               fontSize: '0.72rem',
                               padding: '0.1rem 0.45rem',
                               borderRadius: '4px',
-                              backgroundColor: '#f1f5f9',
-                              color: '#334155',
+                              backgroundColor: 'var(--oscar-surface-muted)',
+                              color: 'var(--oscar-text-muted)',
                             }}
                           >
                             #{tag}
@@ -699,14 +736,16 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                     <>
                       <button
                         type="button"
-                        onClick={() => void handleOpenViewer(doc.id, meta.title, meta.mimeType)}
+                        onClick={() =>
+                          void handleOpenViewer(doc.id, meta.title, meta.mimeType, meta.fileName)
+                        }
                         className="oscar-btn"
                         style={{
                           padding: '0.35rem 0.7rem',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: '#0f172a',
-                          color: '#ffffff',
+                          backgroundColor: 'var(--oscar-primary)',
+                          color: 'var(--oscar-primary-text)',
                           fontSize: '0.78rem',
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -721,9 +760,9 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                         style={{
                           padding: '0.35rem 0.7rem',
                           borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          backgroundColor: '#ffffff',
-                          color: '#334155',
+                          border: '1px solid var(--oscar-border-strong)',
+                          backgroundColor: 'var(--oscar-surface)',
+                          color: 'var(--oscar-text)',
                           fontSize: '0.78rem',
                           fontWeight: 600,
                           cursor: 'pointer',
@@ -740,9 +779,9 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
                     style={{
                       padding: '0.35rem 0.7rem',
                       borderRadius: '6px',
-                      border: '1px solid #fecaca',
-                      backgroundColor: '#fef2f2',
-                      color: '#b91c1c',
+                      border: '1px solid var(--oscar-danger-border)',
+                      backgroundColor: 'var(--oscar-danger-bg)',
+                      color: 'var(--oscar-danger-text)',
                       fontSize: '0.78rem',
                       fontWeight: 600,
                       cursor: 'pointer',
@@ -760,19 +799,13 @@ export const VaultView: React.FC<VaultViewProps> = ({ hasActiveKey }) => {
       <PdfViewerModal
         isOpen={viewerOpen}
         title={viewerTitle}
+        fileName={viewerFileName}
         mimeType={viewerMimeType}
         decryptedBytes={viewerBytes}
         isLoading={viewerLoading}
         error={viewerError}
         hasActiveKey={hasActiveKey}
         onClose={handleCloseViewer}
-      />
-
-      <OcrIntakeModal
-        isOpen={ocrModalOpen}
-        hasActiveKey={hasActiveKey}
-        onClose={() => setOcrModalOpen(false)}
-        onSave={handleOcrSave}
       />
     </div>
   );

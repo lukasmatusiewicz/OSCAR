@@ -6,6 +6,8 @@ import { PrivacyLabView } from './views/PrivacyLabView';
 import { SettingsView } from './views/SettingsView';
 import { useTasks } from './hooks/useTasks';
 import { usePrivacyShield } from './hooks/usePrivacyShield';
+import { useTheme } from './hooks/useTheme';
+import { BrandLogo } from './components/atoms/BrandLogo';
 import { InstallPrompt } from './components/atoms/InstallPrompt';
 import { AuthGate } from './components/organisms/AuthGate';
 import { VaultUnlockModal } from './components/organisms/VaultUnlockModal';
@@ -21,6 +23,7 @@ const AuthenticatedApp: React.FC = () => {
   const [simulateOffline, setSimulateOffline] = useState(false);
   const [vaultBundle, setVaultBundle] = useState<VaultKeyBundle | null>(null);
   const [needsVaultUnlock, setNeedsVaultUnlock] = useState(false);
+  const { theme, setTheme } = useTheme();
 
   const {
     hasActiveKey,
@@ -114,9 +117,10 @@ const AuthenticatedApp: React.FC = () => {
     }
   };
 
-  const handleForgetDeviceAndLock = async () => {
-    await DeviceTrustStorage.forgetDevice();
+  const handleForgetDeviceAndLock = async (): Promise<boolean> => {
+    const cleared = await DeviceTrustStorage.forgetDevice();
     handleLockAndZero();
+    return cleared;
   };
 
   const handleVaultUnlocked = (dek: Uint8Array) => {
@@ -134,8 +138,8 @@ const AuthenticatedApp: React.FC = () => {
     <div
       style={{
         minHeight: '100vh',
-        backgroundColor: '#f8fafc',
-        color: '#0f172a',
+        backgroundColor: 'var(--oscar-bg)',
+        color: 'var(--oscar-text)',
         display: 'flex',
         flexDirection: 'column',
       }}
@@ -144,8 +148,8 @@ const AuthenticatedApp: React.FC = () => {
       <header
         className="oscar-app-header"
         style={{
-          backgroundColor: '#ffffff',
-          borderBottom: '1px solid #e2e8f0',
+          backgroundColor: 'var(--oscar-surface)',
+          borderBottom: '1px solid var(--oscar-border)',
           padding: '0.75rem 1.5rem',
           display: 'flex',
           justifyContent: 'space-between',
@@ -165,30 +169,32 @@ const AuthenticatedApp: React.FC = () => {
                 margin: 0,
                 fontSize: '1.25rem',
                 fontWeight: 800,
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
                 letterSpacing: '-0.02em',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '0.4rem',
+                gap: '0.45rem',
               }}
             >
-              🎙️ OSCAR
+              <BrandLogo size={24} />
+              OSCAR
               <span
                 style={{
                   fontSize: '0.7rem',
                   fontWeight: 600,
-                  color: '#2563eb',
-                  backgroundColor: '#eff6ff',
+                  color: 'var(--oscar-info-text)',
+                  backgroundColor: 'var(--oscar-info-bg)',
                   padding: '0.1rem 0.4rem',
                   borderRadius: '4px',
-                  border: '1px solid #bfdbfe',
+                  border: '1px solid var(--oscar-info-border)',
                 }}
               >
                 CLIENT ENCLAVE
               </span>
             </h1>
-            <p style={{ margin: 0, fontSize: '0.75rem', color: '#475569' }}>
-              Confidential AI Voice & Task Agent • Client-Side WebCrypto AES-256-GCM
+            <p style={{ margin: 0, fontSize: '0.75rem', color: 'var(--oscar-text-muted)' }}>
+              Confidential Document Vault &amp; Privacy Assistant • Client-Side WebCrypto
+              AES-256-GCM
             </p>
           </div>
         </div>
@@ -205,9 +211,9 @@ const AuthenticatedApp: React.FC = () => {
                 padding: '0.4rem 0.85rem',
                 fontSize: '0.8125rem',
                 fontWeight: 600,
-                color: '#1e293b',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #cbd5e1',
+                color: 'var(--oscar-text)',
+                backgroundColor: 'var(--oscar-surface-muted)',
+                border: '1px solid var(--oscar-border-strong)',
                 borderRadius: '6px',
                 cursor: 'pointer',
               }}
@@ -269,7 +275,11 @@ const AuthenticatedApp: React.FC = () => {
         }}
       >
         {activeTab === 'vault' ? (
-          <VaultView hasActiveKey={hasActiveKey} />
+          <VaultView
+            hasActiveKey={hasActiveKey}
+            isEphemeralMode={isFirebaseAuthConfigured() && vaultBundle === null}
+            onNavigateToSettings={() => setActiveTab('settings')}
+          />
         ) : activeTab === 'tasks' ? (
           <TasksView
             tasks={tasks}
@@ -309,6 +319,8 @@ const AuthenticatedApp: React.FC = () => {
             onBundleUpdated={setVaultBundle}
             onForgetDeviceAndLock={handleForgetDeviceAndLock}
             onKeyInitialized={(dek) => initializeKey(dek)}
+            theme={theme}
+            onThemeChange={setTheme}
           />
         )}
       </div>
@@ -320,12 +332,12 @@ const AuthenticatedApp: React.FC = () => {
       {/* Footer */}
       <footer
         style={{
-          borderTop: '1px solid #e2e8f0',
-          backgroundColor: '#ffffff',
+          borderTop: '1px solid var(--oscar-border)',
+          backgroundColor: 'var(--oscar-surface)',
           padding: '0.75rem 1.5rem',
           textAlign: 'center',
           fontSize: '0.75rem',
-          color: '#475569',
+          color: 'var(--oscar-text-muted)',
           width: '100%',
           maxWidth: '100%',
           boxSizing: 'border-box',

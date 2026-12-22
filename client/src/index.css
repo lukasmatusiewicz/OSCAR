@@ -1,3 +1,67 @@
+:root {
+  --oscar-bg: #f8fafc;
+  --oscar-surface: #ffffff;
+  --oscar-surface-muted: #f1f5f9;
+  --oscar-surface-elevated: #e2e8f0;
+  --oscar-header-glass: rgba(248, 250, 252, 0.92);
+  --oscar-border: #e2e8f0;
+  --oscar-border-strong: #cbd5e1;
+  --oscar-text: #0f172a;
+  --oscar-text-muted: #475569;
+  --oscar-text-subtle: #64748b;
+  --oscar-primary: #2563eb;
+  --oscar-primary-hover: #1d4ed8;
+  --oscar-primary-text: #ffffff;
+  --oscar-info-bg: #eff6ff;
+  --oscar-info-border: #bfdbfe;
+  --oscar-info-text: #1d4ed8;
+  --oscar-danger-bg: #fef2f2;
+  --oscar-danger-border: #fecaca;
+  --oscar-danger-text: #991b1b;
+  --oscar-danger-solid: #dc2626;
+  --oscar-danger-solid-border: #b91c1c;
+  --oscar-success-bg: #f0fdf4;
+  --oscar-success-border: #bbf7d0;
+  --oscar-success-text: #166534;
+  --oscar-warning-bg: #fffbeb;
+  --oscar-warning-border: #fde68a;
+  --oscar-warning-text: #92400e;
+  --oscar-overlay: rgba(15, 23, 42, 0.65);
+  color-scheme: light;
+}
+
+[data-theme='dark'] {
+  --oscar-bg: #0b1120;
+  --oscar-surface: #111827;
+  --oscar-surface-muted: #1e293b;
+  --oscar-surface-elevated: #334155;
+  --oscar-header-glass: rgba(11, 17, 32, 0.92);
+  --oscar-border: #1e293b;
+  --oscar-border-strong: #334155;
+  --oscar-text: #f1f5f9;
+  --oscar-text-muted: #cbd5e1;
+  --oscar-text-subtle: #94a3b8;
+  --oscar-primary: #3b82f6;
+  --oscar-primary-hover: #2563eb;
+  --oscar-primary-text: #ffffff;
+  --oscar-info-bg: #172554;
+  --oscar-info-border: #1d4ed8;
+  --oscar-info-text: #bfdbfe;
+  --oscar-danger-bg: #450a0a;
+  --oscar-danger-border: #991b1b;
+  --oscar-danger-text: #fecaca;
+  --oscar-danger-solid: #dc2626;
+  --oscar-danger-solid-border: #ef4444;
+  --oscar-success-bg: #052e16;
+  --oscar-success-border: #166534;
+  --oscar-success-text: #bbf7d0;
+  --oscar-warning-bg: #451a03;
+  --oscar-warning-border: #b45309;
+  --oscar-warning-text: #fde68a;
+  --oscar-overlay: rgba(2, 6, 23, 0.8);
+  color-scheme: dark;
+}
+
 *,
 *::before,
 *::after {
@@ -19,8 +83,8 @@ body {
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  background-color: #f8fafc;
-  color: #0f172a;
+  background-color: var(--oscar-bg);
+  color: var(--oscar-text);
 }
 
 button,
@@ -31,8 +95,16 @@ textarea {
   box-sizing: border-box;
 }
 
+input:not([type='checkbox']):not([type='radio']):not([type='file']),
+select,
+textarea {
+  background-color: var(--oscar-surface);
+  color: var(--oscar-text);
+  border-color: var(--oscar-border-strong);
+}
+
 :focus-visible {
-  outline: 2px solid #2563eb;
+  outline: 2px solid var(--oscar-primary);
   outline-offset: 2px;
 }
 
@@ -51,8 +123,8 @@ textarea {
    ========================================================================== */
 
 .oscar-app-header {
-  background-color: #ffffff;
-  border-bottom: 1px solid #e2e8f0;
+  background-color: var(--oscar-surface);
+  border-bottom: 1px solid var(--oscar-border);
   padding: 0.75rem 1.5rem;
   display: flex;
   justify-content: space-between;
@@ -66,10 +138,10 @@ textarea {
 }
 
 .oscar-view-switcher-bar {
-  background-color: rgba(248, 250, 252, 0.92);
+  background-color: var(--oscar-header-glass);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  border-bottom: 1px solid #e2e8f0;
+  border-bottom: 1px solid var(--oscar-border);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
   padding: 0.625rem 1rem;
   display: flex;
@@ -95,8 +167,8 @@ textarea {
   padding: 0.25rem;
   gap: 0.25rem;
   border-radius: 9999px;
-  background-color: #e2e8f0;
-  border: 1px solid #cbd5e1;
+  background-color: var(--oscar-surface-elevated);
+  border: 1px solid var(--oscar-border-strong);
   box-shadow: inset 0 1px 2px rgba(15, 23, 42, 0.08);
   max-width: 100%;
   box-sizing: border-box;
@@ -110,7 +182,7 @@ textarea {
   border-radius: 9999px;
   padding: 0.5rem 1.125rem;
   background-color: transparent;
-  color: #334155;
+  color: var(--oscar-text-muted);
   font-weight: 500;
   font-size: 0.875rem;
   line-height: 1.25;
@@ -125,8 +197,8 @@ textarea {
 }
 
 .oscar-nav-pill:not(.oscar-nav-pill--active):hover {
-  color: #0f172a;
-  background-color: rgba(255, 255, 255, 0.6);
+  color: var(--oscar-text);
+  background-color: var(--oscar-surface-muted);
 }
 
 .oscar-nav-pill:active {
@@ -134,17 +206,17 @@ textarea {
 }
 
 .oscar-nav-pill:focus-visible {
-  outline: 2px solid #0284c7;
+  outline: 2px solid var(--oscar-primary);
   outline-offset: 2px;
 }
 
 .oscar-nav-pill--active {
-  background-color: #ffffff;
-  color: #0f172a;
+  background-color: var(--oscar-surface);
+  color: var(--oscar-text);
   font-weight: 600;
   box-shadow:
-    0 2px 6px rgba(15, 23, 42, 0.1),
-    0 1px 2px rgba(15, 23, 42, 0.06);
+    0 2px 6px rgba(15, 23, 42, 0.12),
+    0 1px 2px rgba(15, 23, 42, 0.08);
 }
 
 .oscar-dashboard-view {

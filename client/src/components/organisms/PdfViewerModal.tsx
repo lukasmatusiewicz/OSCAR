@@ -3,6 +3,7 @@ import React, { useEffect, useId, useState } from 'react';
 export interface PdfViewerModalProps {
   isOpen: boolean;
   title: string;
+  fileName?: string;
   mimeType?: string;
   decryptedBytes: Uint8Array | null;
   isLoading?: boolean;
@@ -15,12 +16,13 @@ export interface PdfViewerModalProps {
  * Browser-RAM Document Viewer modal (v1.5c / v1.5d).
  * - For `application/pdf`: creates an ephemeral Blob URL strictly in browser memory and
  *   revokes it immediately on close, unmount, or Vault Lock (`hasActiveKey === false`).
- * - For `text/plain` (OCR notes): decodes UTF-8 bytes safely in browser RAM and clears
- *   the decoded text on close, unmount, or Vault Lock.
+ * - For `application/epub+zip`: creates an ephemeral Blob URL and renders a safe
+ *   RAM-decrypted download link, revoking the Blob URL on close, unmount, or Vault Lock.
  */
 export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   isOpen,
   title,
+  fileName,
   mimeType = 'application/pdf',
   decryptedBytes,
   isLoading = false,
@@ -29,9 +31,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   onClose,
 }) => {
   const titleId = useId();
-  const isTextDocument = mimeType === 'text/plain';
+  const isEpubDocument = mimeType === 'application/epub+zip';
   const [blobUrl, setBlobUrl] = useState<string | null>(null);
-  const [decodedText, setDecodedText] = useState<string | null>(null);
 
   useEffect(() => {
     if (isOpen && !hasActiveKey) {
@@ -42,21 +43,11 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
   useEffect(() => {
     if (!isOpen || !hasActiveKey || !decryptedBytes) {
       setBlobUrl(null);
-      setDecodedText(null);
       return;
     }
 
-    if (isTextDocument) {
-      setBlobUrl(null);
-      const text = new TextDecoder().decode(decryptedBytes);
-      setDecodedText(text);
-      return () => {
-        setDecodedText(null);
-      };
-    }
-
-    setDecodedText(null);
-    const blob = new Blob([decryptedBytes as BlobPart], { type: 'application/pdf' });
+    const blobType = isEpubDocument ? 'application/epub+zip' : 'application/pdf';
+    const blob = new Blob([decryptedBytes as BlobPart], { type: blobType });
     const createdUrl = URL.createObjectURL(blob);
     setBlobUrl(createdUrl);
 
@@ -64,7 +55,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       URL.revokeObjectURL(createdUrl);
       setBlobUrl(null);
     };
-  }, [isOpen, hasActiveKey, decryptedBytes, isTextDocument]);
+  }, [isOpen, hasActiveKey, decryptedBytes, isEpubDocument]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -83,6 +74,14 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
     return null;
   }
 
+  const trimmedFileName = fileName?.trim();
+  const fallbackBase = title.trim().replace(/[^a-zA-Z0-9._-]+/g, '_') || 'document';
+  const safeDownloadName = trimmedFileName
+    ? trimmedFileName.toLowerCase().endsWith('.epub')
+      ? trimmedFileName
+      : `${trimmedFileName}.epub`
+    : `${fallbackBase}.epub`;
+
   return (
     <div
       role="dialog"
@@ -93,7 +92,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         position: 'fixed',
         inset: 0,
         zIndex: 1100,
-        backgroundColor: 'rgba(15, 23, 42, 0.72)',
+        backgroundColor: 'var(--oscar-overlay)',
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'center',
@@ -103,12 +102,13 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
       <div
         style={{
           width: '100%',
-          maxWidth: '960px',
-          height: '85vh',
-          backgroundColor: '#ffffff',
+          maxWidth: isEpubDocument ? '560px' : '960px',
+          height: isEpubDocument ? 'auto' : '85vh',
+          minHeight: isEpubDocument ? '280px' : undefined,
+          backgroundColor: 'var(--oscar-surface)',
           borderRadius: '12px',
-          border: '1px solid #cbd5e1',
-          boxShadow: '0 24px 48px rgba(15, 23, 42, 0.25)',
+          border: '1px solid var(--oscar-border-strong)',
+          boxShadow: '0 24px 48px rgba(15, 23, 42, 0.35)',
           display: 'flex',
           flexDirection: 'column',
           overflow: 'hidden',
@@ -117,7 +117,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         <div
           style={{
             padding: '0.85rem 1.25rem',
-            borderBottom: '1px solid #e2e8f0',
+            borderBottom: '1px solid var(--oscar-border)',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
@@ -131,7 +131,7 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 margin: 0,
                 fontSize: '1rem',
                 fontWeight: 700,
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap',
@@ -139,25 +139,29 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
             >
               {title}
             </h2>
-            <p style={{ margin: '0.15rem 0 0', fontSize: '0.75rem', color: '#475569' }}>
-              {isTextDocument
-                ? 'Decrypted in browser RAM only • Cleared on close or Vault Lock'
-                : 'Decrypted in browser RAM only • Blob URL revoked on close or Vault Lock'}
+            <p
+              style={{
+                margin: '0.15rem 0 0',
+                fontSize: '0.75rem',
+                color: 'var(--oscar-text-muted)',
+              }}
+            >
+              Decrypted in browser RAM only • Blob URL revoked on close or Vault Lock
             </p>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close PDF viewer"
+            aria-label="Close document viewer"
             data-testid="close-pdf-viewer-btn"
             className="oscar-btn"
             style={{
               padding: '0.45rem 0.9rem',
               fontSize: '0.8125rem',
               fontWeight: 600,
-              color: '#0f172a',
-              backgroundColor: '#f1f5f9',
-              border: '1px solid #cbd5e1',
+              color: 'var(--oscar-text)',
+              backgroundColor: 'var(--oscar-surface-muted)',
+              border: '1px solid var(--oscar-border-strong)',
               borderRadius: '6px',
               cursor: 'pointer',
               flexShrink: 0,
@@ -170,17 +174,21 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
         <div
           style={{
             flex: 1,
-            backgroundColor: '#f8fafc',
+            backgroundColor: 'var(--oscar-bg)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
             overflow: 'hidden',
+            padding: isEpubDocument ? '2rem 1.5rem' : 0,
           }}
         >
           {isLoading ? (
-            <div role="status" style={{ fontSize: '0.9rem', color: '#334155', fontWeight: 500 }}>
-              {isTextDocument
-                ? 'Decrypting text note in browser RAM...'
+            <div
+              role="status"
+              style={{ fontSize: '0.9rem', color: 'var(--oscar-text-muted)', fontWeight: 500 }}
+            >
+              {isEpubDocument
+                ? 'Decrypting EPUB in browser RAM...'
                 : 'Decrypting PDF in browser RAM...'}
             </div>
           ) : error ? (
@@ -190,34 +198,59 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
                 padding: '1rem',
                 maxWidth: '420px',
                 borderRadius: '8px',
-                backgroundColor: '#fef2f2',
-                border: '1px solid #fecaca',
-                color: '#991b1b',
+                backgroundColor: 'var(--oscar-danger-bg)',
+                border: '1px solid var(--oscar-danger-border)',
+                color: 'var(--oscar-danger-text)',
                 fontSize: '0.875rem',
               }}
             >
               {error}
             </div>
-          ) : isTextDocument && decodedText !== null ? (
-            <pre
-              data-testid="ocr-text-preview"
+          ) : isEpubDocument && blobUrl ? (
+            <div
+              data-testid="epub-download-panel"
               style={{
-                width: '100%',
-                height: '100%',
-                margin: 0,
-                padding: '1.25rem',
-                boxSizing: 'border-box',
-                overflow: 'auto',
-                whiteSpace: 'pre-wrap',
-                wordBreak: 'break-word',
-                fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
-                fontSize: '0.875rem',
-                color: '#0f172a',
-                backgroundColor: '#ffffff',
+                textAlign: 'center',
+                maxWidth: '440px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: '0.85rem',
               }}
             >
-              {decodedText}
-            </pre>
+              <p
+                style={{
+                  margin: 0,
+                  fontSize: '0.9rem',
+                  color: 'var(--oscar-text)',
+                  lineHeight: 1.5,
+                }}
+              >
+                Browsers cannot natively preview EPUB e-books inline. Your file has been decrypted
+                in browser memory and is ready for local download.
+              </p>
+              <p style={{ margin: 0, fontSize: '0.78rem', color: 'var(--oscar-text-muted)' }}>
+                File: <strong>{safeDownloadName}</strong>
+              </p>
+              <a
+                href={blobUrl}
+                download={safeDownloadName}
+                data-testid="epub-download-link"
+                className="oscar-btn"
+                style={{
+                  display: 'inline-block',
+                  padding: '0.6rem 1.15rem',
+                  borderRadius: '8px',
+                  backgroundColor: 'var(--oscar-primary)',
+                  color: 'var(--oscar-primary-text)',
+                  textDecoration: 'none',
+                  fontSize: '0.875rem',
+                  fontWeight: 600,
+                }}
+              >
+                Download Decrypted EPUB
+              </a>
+            </div>
           ) : blobUrl ? (
             <iframe
               title={`PDF Preview: ${title}`}
@@ -226,8 +259,8 @@ export const PdfViewerModal: React.FC<PdfViewerModalProps> = ({
               style={{ width: '100%', height: '100%', border: 'none' }}
             />
           ) : (
-            <div style={{ fontSize: '0.875rem', color: '#64748b' }}>
-              {isTextDocument ? 'No text content available.' : 'No PDF content available.'}
+            <div style={{ fontSize: '0.875rem', color: 'var(--oscar-text-subtle)' }}>
+              {isEpubDocument ? 'No EPUB content available.' : 'No PDF content available.'}
             </div>
           )}
         </div>
