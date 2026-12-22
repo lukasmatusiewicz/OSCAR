@@ -9,7 +9,7 @@ import { PrivacyGuard, rehydrate } from '../server/src/privacy/PrivacyGuard.js';
 type Masked = ReturnType<typeof PrivacyGuard.mask>;
 
 const typesOf = (r: Masked): string[] => r.tokens.map((t) => t.type);
-const digitsOnly = (s: string): string => s.replace(/\D/g, '');
+const digitsOnly = (s: string): string => s.normalize('NFKC').replace(/\D/g, '');
 
 function expectPhoneMasked(phone: string, wrap: (p: string) => string = (p) => `Call ${p} today`) {
   const input = wrap(phone);
@@ -262,7 +262,7 @@ describe('Adversarial Holdout — PiiDetector resilience', () => {
       ['capitalized word flood', pad('Jan Anna ')],
       ['apostrophe/hyphen name flood', pad("O'Neil-Smith ")],
       ['lowercase letter run', 'a'.repeat(MAX_LEN)],
-      ['near-miss "itis" pathology suffix', pad('abcdefghi') .slice(0, MAX_LEN - 4) + 'itis'],
+      ['near-miss "itis" pathology suffix', pad('abcdefghi').slice(0, MAX_LEN - 4) + 'itis'],
       ['email-like local part flood', 'a.'.repeat(MAX_LEN / 2 - 2) + '@x'],
       ['email-like domain flood', 'a@' + 'b.'.repeat(MAX_LEN / 2 - 2)],
       ['IBAN-like alnum run', pad('PL61 1090 ')],
