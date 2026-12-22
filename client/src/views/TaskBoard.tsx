@@ -7,6 +7,7 @@ import {
   TaskStatus,
 } from '@oscar/shared';
 import { TaskCard } from '../components/organisms/TaskCard';
+import { TaskCategoryItem } from '../hooks/useTaskCategories';
 
 export interface TaskBoardProps {
   tasks: TaskEntity[];
@@ -14,13 +15,16 @@ export interface TaskBoardProps {
   isDecrypted?: boolean;
   undecryptableIds?: Record<string, boolean>;
   unsyncedIds?: Record<string, boolean>;
+  categories?: readonly TaskCategoryItem[];
+  resolveTaskCategoryId?: (task: Pick<TaskEntity, 'category' | 'tags'>) => string;
+  resolveCategoryLabel?: (id: string) => string;
   onStatusChange?: (taskId: string, newStatus: TaskStatus) => void;
   onPriorityChange?: (taskId: string, newPriority: TaskPriority) => void;
   onSubtaskToggle?: (taskId: string, subtaskIndex: number, completed: boolean) => void;
   onTaskUpdate?: (
     taskId: string,
     updatedPayload: DecryptedTaskPayload,
-    updates?: { category?: TaskCategory },
+    updates?: { category?: TaskCategory; tags?: string[] },
   ) => void;
   onDelete?: (taskId: string) => void;
   className?: string;
@@ -32,6 +36,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   isDecrypted = true,
   undecryptableIds = {},
   unsyncedIds = {},
+  categories,
+  resolveTaskCategoryId,
+  resolveCategoryLabel,
   onStatusChange,
   onPriorityChange,
   onSubtaskToggle,
@@ -39,11 +46,41 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
   onDelete,
   className = '',
 }) => {
-  const columns: { status: TaskStatus; title: string; color: string; badgeBg: string }[] = [
-    { status: 'DRAFT', title: '⚖️ Review (Drafts)', color: '#b45309', badgeBg: '#fef3c7' },
-    { status: 'PENDING', title: '📋 Active Backlog', color: '#1d4ed8', badgeBg: '#eff6ff' },
-    { status: 'IN_PROGRESS', title: '⚡ In Progress', color: '#7e22ce', badgeBg: '#f3e8ff' },
-    { status: 'COMPLETED', title: '✅ Done', color: '#15803d', badgeBg: '#dcfce7' },
+  const columns: {
+    status: TaskStatus;
+    title: string;
+    color: string;
+    badgeBg: string;
+    badgeBorder: string;
+  }[] = [
+    {
+      status: 'DRAFT',
+      title: '⚖️ Review (Drafts)',
+      color: 'var(--oscar-warning-text)',
+      badgeBg: 'var(--oscar-warning-bg)',
+      badgeBorder: 'var(--oscar-warning-border)',
+    },
+    {
+      status: 'PENDING',
+      title: '📋 Active Backlog',
+      color: 'var(--oscar-info-text)',
+      badgeBg: 'var(--oscar-info-bg)',
+      badgeBorder: 'var(--oscar-info-border)',
+    },
+    {
+      status: 'IN_PROGRESS',
+      title: '⚡ In Progress',
+      color: 'var(--oscar-info-text)',
+      badgeBg: 'var(--oscar-info-bg)',
+      badgeBorder: 'var(--oscar-info-border)',
+    },
+    {
+      status: 'COMPLETED',
+      title: '✅ Done',
+      color: 'var(--oscar-success-text)',
+      badgeBg: 'var(--oscar-success-bg)',
+      badgeBorder: 'var(--oscar-success-border)',
+    },
   ];
 
   return (
@@ -63,9 +100,9 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
             key={col.status}
             data-testid={`taskboard-column-${col.status.toLowerCase()}`}
             style={{
-              backgroundColor: '#f8fafc',
+              backgroundColor: 'var(--oscar-surface-muted)',
               borderRadius: '12px',
-              border: '1px solid #e2e8f0',
+              border: '1px solid var(--oscar-border)',
               padding: '1rem',
               display: 'flex',
               flexDirection: 'column',
@@ -80,10 +117,17 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                 justifyContent: 'space-between',
                 alignItems: 'center',
                 paddingBottom: '0.5rem',
-                borderBottom: '1px solid #e2e8f0',
+                borderBottom: '1px solid var(--oscar-border-strong)',
               }}
             >
-              <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 700, color: '#1e293b' }}>
+              <h3
+                style={{
+                  margin: 0,
+                  fontSize: '0.9375rem',
+                  fontWeight: 700,
+                  color: 'var(--oscar-text)',
+                }}
+              >
                 {col.title}
               </h3>
               <span
@@ -94,6 +138,7 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   borderRadius: '9999px',
                   backgroundColor: col.badgeBg,
                   color: col.color,
+                  border: `1px solid ${col.badgeBorder}`,
                 }}
               >
                 {colTasks.length}
@@ -107,28 +152,36 @@ export const TaskBoard: React.FC<TaskBoardProps> = ({
                   style={{
                     textAlign: 'center',
                     padding: '2rem 0.5rem',
-                    color: '#475569',
+                    color: 'var(--oscar-text-muted)',
                     fontSize: '0.8125rem',
                   }}
                 >
                   No tasks
                 </div>
               ) : (
-                colTasks.map((t) => (
-                  <TaskCard
-                    key={t.id}
-                    task={t}
-                    decryptedPayload={decryptedPayloads[t.id]}
-                    isDecrypted={isDecrypted}
-                    isUndecryptable={Boolean(undecryptableIds[t.id])}
-                    isUnsynced={Boolean(unsyncedIds[t.id])}
-                    onStatusChange={onStatusChange}
-                    onPriorityChange={onPriorityChange}
-                    onSubtaskToggle={onSubtaskToggle}
-                    onTaskUpdate={onTaskUpdate}
-                    onDelete={onDelete}
-                  />
-                ))
+                colTasks.map((t) => {
+                  const catId = resolveTaskCategoryId ? resolveTaskCategoryId(t) : undefined;
+                  const catLabel =
+                    catId && resolveCategoryLabel ? resolveCategoryLabel(catId) : undefined;
+                  return (
+                    <TaskCard
+                      key={t.id}
+                      task={t}
+                      decryptedPayload={decryptedPayloads[t.id]}
+                      isDecrypted={isDecrypted}
+                      isUndecryptable={Boolean(undecryptableIds[t.id])}
+                      isUnsynced={Boolean(unsyncedIds[t.id])}
+                      categories={categories}
+                      resolvedCategoryId={catId}
+                      resolvedCategoryLabel={catLabel}
+                      onStatusChange={onStatusChange}
+                      onPriorityChange={onPriorityChange}
+                      onSubtaskToggle={onSubtaskToggle}
+                      onTaskUpdate={onTaskUpdate}
+                      onDelete={onDelete}
+                    />
+                  );
+                })
               )}
             </div>
           </div>

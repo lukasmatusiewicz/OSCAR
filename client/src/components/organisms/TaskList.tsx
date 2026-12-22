@@ -9,6 +9,7 @@ import {
 import { Button } from '../atoms/Button';
 import { SearchBox } from '../molecules/SearchBox';
 import { TaskCard } from './TaskCard';
+import { TaskCategoryItem } from '../../hooks/useTaskCategories';
 
 export interface TaskListProps {
   tasks: TaskEntity[];
@@ -16,13 +17,16 @@ export interface TaskListProps {
   isDecrypted?: boolean;
   undecryptableIds?: Record<string, boolean>;
   unsyncedIds?: Record<string, boolean>;
+  categories?: readonly TaskCategoryItem[];
+  resolveTaskCategoryId?: (task: Pick<TaskEntity, 'category' | 'tags'>) => string;
+  resolveCategoryLabel?: (id: string) => string;
   onStatusChange?: (taskId: string, newStatus: TaskStatus) => void;
   onPriorityChange?: (taskId: string, newPriority: TaskPriority) => void;
   onSubtaskToggle?: (taskId: string, subtaskIndex: number, completed: boolean) => void;
   onTaskUpdate?: (
     taskId: string,
     updatedPayload: DecryptedTaskPayload,
-    updates?: { category?: TaskCategory },
+    updates?: { category?: TaskCategory; tags?: string[] },
   ) => void;
   onDelete?: (taskId: string) => void;
   className?: string;
@@ -34,6 +38,9 @@ export const TaskList: React.FC<TaskListProps> = ({
   isDecrypted = true,
   undecryptableIds = {},
   unsyncedIds = {},
+  categories,
+  resolveTaskCategoryId,
+  resolveCategoryLabel,
   onStatusChange,
   onPriorityChange,
   onSubtaskToggle,
@@ -42,7 +49,7 @@ export const TaskList: React.FC<TaskListProps> = ({
   className = '',
 }) => {
   const [search, setSearch] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<TaskCategory | 'ALL'>('ALL');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
   const [selectedPriority, setSelectedPriority] = useState<TaskPriority | 'ALL'>('ALL');
   const [selectedStatus, setSelectedStatus] = useState<TaskStatus | 'ALL'>('ALL');
 
@@ -51,7 +58,10 @@ export const TaskList: React.FC<TaskListProps> = ({
       // Status filter
       if (selectedStatus !== 'ALL' && t.status !== selectedStatus) return false;
       // Category filter
-      if (selectedCategory !== 'ALL' && t.category !== selectedCategory) return false;
+      if (selectedCategory !== 'ALL') {
+        const effectiveCat = resolveTaskCategoryId ? resolveTaskCategoryId(t) : t.category;
+        if (effectiveCat !== selectedCategory) return false;
+      }
       // Priority filter
       if (selectedPriority !== 'ALL' && t.priority !== selectedPriority) return false;
       // Search filter across decrypted title/summary and tags
@@ -65,17 +75,27 @@ export const TaskList: React.FC<TaskListProps> = ({
       }
       return true;
     });
-  }, [tasks, decryptedPayloads, search, selectedCategory, selectedPriority, selectedStatus]);
+  }, [
+    tasks,
+    decryptedPayloads,
+    resolveTaskCategoryId,
+    search,
+    selectedCategory,
+    selectedPriority,
+    selectedStatus,
+  ]);
 
-  const categories: (TaskCategory | 'ALL')[] = [
-    'ALL',
-    'WORK',
-    'INTERVIEW_PREP',
-    'FINANCE',
-    'PERSONAL',
-    'HEALTH',
-    'OTHER',
-  ];
+  const categoryOptions: { id: string; label: string }[] = categories
+    ? [{ id: 'ALL', label: 'ALL' }, ...categories.map((c) => ({ id: c.id, label: c.label }))]
+    : [
+        { id: 'ALL', label: 'ALL' },
+        { id: 'WORK', label: 'WORK' },
+        { id: 'INTERVIEW_PREP', label: 'INTERVIEW_PREP' },
+        { id: 'FINANCE', label: 'FINANCE' },
+        { id: 'PERSONAL', label: 'PERSONAL' },
+        { id: 'HEALTH', label: 'HEALTH' },
+        { id: 'OTHER', label: 'OTHER' },
+      ];
 
   const statuses: (TaskStatus | 'ALL')[] = [
     'ALL',
@@ -105,10 +125,10 @@ export const TaskList: React.FC<TaskListProps> = ({
           display: 'flex',
           flexDirection: 'column',
           gap: '0.75rem',
-          backgroundColor: '#ffffff',
+          backgroundColor: 'var(--oscar-surface)',
           borderRadius: '10px',
           padding: '1rem',
-          border: '1px solid #e2e8f0',
+          border: '1px solid var(--oscar-border)',
           boxShadow: '0 1px 3px rgba(0,0,0,0.04)',
           width: '100%',
           maxWidth: '100%',
@@ -133,7 +153,7 @@ export const TaskList: React.FC<TaskListProps> = ({
         >
           {/* Status filter buttons */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flexWrap: 'wrap' }}>
-            <span style={{ fontWeight: 600, color: '#64748b' }}>Status:</span>
+            <span style={{ fontWeight: 600, color: 'var(--oscar-text-muted)' }}>Status:</span>
             {statuses.map((s) => (
               <button
                 key={s}
@@ -143,9 +163,12 @@ export const TaskList: React.FC<TaskListProps> = ({
                   padding: '0.2rem 0.5rem',
                   borderRadius: '4px',
                   border: '1px solid',
-                  borderColor: selectedStatus === s ? '#2563eb' : '#e2e8f0',
-                  backgroundColor: selectedStatus === s ? '#eff6ff' : '#ffffff',
-                  color: selectedStatus === s ? '#1d4ed8' : '#475569',
+                  borderColor:
+                    selectedStatus === s ? 'var(--oscar-primary)' : 'var(--oscar-border)',
+                  backgroundColor:
+                    selectedStatus === s ? 'var(--oscar-info-bg)' : 'var(--oscar-surface)',
+                  color:
+                    selectedStatus === s ? 'var(--oscar-info-text)' : 'var(--oscar-text-muted)',
                   fontWeight: selectedStatus === s ? 700 : 500,
                   fontSize: '0.75rem',
                   cursor: 'pointer',
@@ -158,24 +181,28 @@ export const TaskList: React.FC<TaskListProps> = ({
 
           {/* Category filter select */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <label htmlFor="category-filter-select" style={{ fontWeight: 600, color: '#64748b' }}>
+            <label
+              htmlFor="category-filter-select"
+              style={{ fontWeight: 600, color: 'var(--oscar-text-muted)' }}
+            >
               Category:
             </label>
             <select
               id="category-filter-select"
               value={selectedCategory}
-              onChange={(e) => setSelectedCategory(e.target.value as TaskCategory | 'ALL')}
+              onChange={(e) => setSelectedCategory(e.target.value)}
               style={{
                 padding: '0.25rem 0.5rem',
                 borderRadius: '4px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.75rem',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--oscar-surface)',
+                color: 'var(--oscar-text)',
               }}
             >
-              {categories.map((c) => (
-                <option key={c} value={c}>
-                  {c}
+              {categoryOptions.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.label}
                 </option>
               ))}
             </select>
@@ -183,7 +210,10 @@ export const TaskList: React.FC<TaskListProps> = ({
 
           {/* Priority filter select */}
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-            <label htmlFor="priority-filter-select" style={{ fontWeight: 600, color: '#64748b' }}>
+            <label
+              htmlFor="priority-filter-select"
+              style={{ fontWeight: 600, color: 'var(--oscar-text-muted)' }}
+            >
               Priority:
             </label>
             <select
@@ -193,9 +223,10 @@ export const TaskList: React.FC<TaskListProps> = ({
               style={{
                 padding: '0.25rem 0.5rem',
                 borderRadius: '4px',
-                border: '1px solid #cbd5e1',
+                border: '1px solid var(--oscar-border-strong)',
                 fontSize: '0.75rem',
-                backgroundColor: '#ffffff',
+                backgroundColor: 'var(--oscar-surface)',
+                color: 'var(--oscar-text)',
               }}
             >
               <option value="ALL">ALL</option>
@@ -235,7 +266,9 @@ export const TaskList: React.FC<TaskListProps> = ({
           padding: '0 0.25rem',
         }}
       >
-        <h3 style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: '#334155' }}>
+        <h3
+          style={{ margin: 0, fontSize: '0.9375rem', fontWeight: 600, color: 'var(--oscar-text)' }}
+        >
           Tasks ({filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'} found)
         </h3>
       </div>
@@ -245,38 +278,46 @@ export const TaskList: React.FC<TaskListProps> = ({
         <div
           data-testid="task-list-empty"
           style={{
-            backgroundColor: '#ffffff',
+            backgroundColor: 'var(--oscar-surface)',
             borderRadius: '12px',
-            border: '2px dashed #e2e8f0',
+            border: '2px dashed var(--oscar-border-strong)',
             padding: '2.5rem 1rem',
             textAlign: 'center',
-            color: '#475569',
+            color: 'var(--oscar-text-muted)',
           }}
         >
           <p style={{ margin: '0 0 0.5rem 0', fontSize: '1rem', fontWeight: 500 }}>
             No tasks found matching your criteria.
           </p>
-          <span style={{ fontSize: '0.8125rem', color: '#475569' }}>
-            Compose a confidential memo above to extract actionable structured tasks.
+          <span style={{ fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}>
+            Create an encrypted task above or adjust your active filters.
           </span>
         </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.875rem' }}>
-          {filteredTasks.map((t) => (
-            <TaskCard
-              key={t.id}
-              task={t}
-              decryptedPayload={decryptedPayloads[t.id]}
-              isDecrypted={isDecrypted}
-              isUndecryptable={Boolean(undecryptableIds[t.id])}
-              isUnsynced={Boolean(unsyncedIds[t.id])}
-              onStatusChange={onStatusChange}
-              onPriorityChange={onPriorityChange}
-              onSubtaskToggle={onSubtaskToggle}
-              onTaskUpdate={onTaskUpdate}
-              onDelete={onDelete}
-            />
-          ))}
+          {filteredTasks.map((t) => {
+            const catId = resolveTaskCategoryId ? resolveTaskCategoryId(t) : undefined;
+            const catLabel =
+              catId && resolveCategoryLabel ? resolveCategoryLabel(catId) : undefined;
+            return (
+              <TaskCard
+                key={t.id}
+                task={t}
+                decryptedPayload={decryptedPayloads[t.id]}
+                isDecrypted={isDecrypted}
+                isUndecryptable={Boolean(undecryptableIds[t.id])}
+                isUnsynced={Boolean(unsyncedIds[t.id])}
+                categories={categories}
+                resolvedCategoryId={catId}
+                resolvedCategoryLabel={catLabel}
+                onStatusChange={onStatusChange}
+                onPriorityChange={onPriorityChange}
+                onSubtaskToggle={onSubtaskToggle}
+                onTaskUpdate={onTaskUpdate}
+                onDelete={onDelete}
+              />
+            );
+          })}
         </div>
       )}
     </section>

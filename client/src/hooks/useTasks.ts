@@ -322,7 +322,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
     (
       taskId: string,
       updatedPayload: DecryptedTaskPayload,
-      updates?: { category?: TaskCategory },
+      updates?: { category?: TaskCategory; tags?: string[] },
     ) => {
       logger.info('useTasks', `Updating task payload for ${taskId}`);
       decryptedPayloadsRef.current = {
@@ -336,6 +336,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
             return {
               ...t,
               category: updates?.category ?? t.category,
+              tags: updates?.tags ?? t.tags,
               scheduledTime: updatedPayload.scheduledTime ?? t.scheduledTime,
               scheduledDate:
                 updatedPayload.scheduledDate !== undefined
@@ -382,6 +383,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
             scheduledTime: updatedPayload.scheduledTime,
             scheduledDate: updatedPayload.scheduledDate,
             ...(updates?.category ? { category: updates.category } : {}),
+            ...(updates?.tags !== undefined ? { tags: updates.tags } : {}),
           })
           .then(() => clearUnsynced(taskId))
           .catch((err: unknown) => markUnsynced(taskId, err, 'Failed to sync task update'));
