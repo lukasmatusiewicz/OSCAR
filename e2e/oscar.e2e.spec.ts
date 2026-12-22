@@ -157,7 +157,7 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     expect(tracker.revoked).toContain(tracker.created[0]);
   });
 
-  test('Tasks: manual zero-AI E2EE task creation & F5 session-key reload persistence', async ({
+  test('Tasks: manual E2EE task creation, clean cards, custom category tabs & F5 reload persistence', async ({
     page,
   }) => {
     await openAppWithActiveSessionKey(page);
@@ -171,11 +171,12 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     await page.getByRole('button', { name: /^tasks$/i }).click();
     await expect(page.getByTestId('tasks-view')).toBeVisible();
 
+    // 1. Create a manual task WITHOUT date/time -> .ics button must be hidden
     const form = page.getByRole('form', { name: /create encrypted task/i });
-    await form.getByLabel(/task title/i).fill('Verify Hardware Key Backup');
+    await form.getByLabel(/^title$/i).fill('Verify Hardware Key Backup');
     await form.getByLabel(/priority/i).selectOption('HIGH');
     await form.getByLabel(/category/i).selectOption('WORK');
-    await form.getByLabel(/summary/i).fill('Confirm secondary YubiKey slot in Settings.');
+    await form.getByLabel(/description/i).fill('Confirm secondary YubiKey slot in Settings.');
 
     const createTaskPromise = page.waitForResponse(
       (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === 'POST',
@@ -187,6 +188,43 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     await expect(taskCard).toBeVisible();
     await expect(taskCard).not.toContainText(ENCRYPTED_PLACEHOLDER_TEXT);
     await expect(taskCard).toContainText('Verify Hardware Key Backup');
+    await expect(taskCard).not.toContainText(/offline fallback/i);
+    await expect(taskCard).not.toContainText('#fallback');
+    await expect(taskCard).not.toContainText('#other');
+    await expect(
+      taskCard.getByRole('button', { name: /add to calendar \(\.ics\)/i }),
+    ).toBeHidden();
+
+    // 2. Create a custom category via Manage Categories and add a scheduled task in it
+    await page.getByTestId('manage-categories-toggle').click();
+    await expect(page.getByTestId('manage-categories-panel')).toBeVisible();
+    await page.getByLabel(/new category/i).fill('Security Ops');
+    await page.getByTestId('add-category-btn').click();
+    await expect(page.getByTestId('category-tab-SECURITY_OPS')).toHaveText('Security Ops (0)');
+
+    await form.getByLabel(/^title$/i).fill('Scheduled Key Rotation');
+    await form.getByLabel(/category/i).selectOption('SECURITY_OPS');
+    await form.getByLabel(/scheduled date/i).fill('2026-12-31');
+    await form.getByLabel(/description/i).fill('Rotate offline backup keys.');
+
+    const createScheduledPromise = page.waitForResponse(
+      (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === 'POST',
+    );
+    await page.getByTestId('create-manual-task-btn').click();
+    expect((await createScheduledPromise).status()).toBe(HTTP_CREATED);
+
+    // Live category tab counts update and scheduled task shows .ics button
+    await expect(page.getByTestId('category-tab-ALL')).toHaveText('All (2)');
+    await expect(page.getByTestId('category-tab-WORK')).toHaveText('Work (1)');
+    await expect(page.getByTestId('category-tab-SECURITY_OPS')).toHaveText('Security Ops (1)');
+
+    await page.getByTestId('category-tab-SECURITY_OPS').click();
+    const scheduledCard = page.locator('article[data-testid^="task-card-"]').first();
+    await expect(scheduledCard).toContainText('Scheduled Key Rotation');
+    await expect(
+      scheduledCard.getByRole('button', { name: /add to calendar \(\.ics\)/i }),
+    ).toBeVisible();
+    await expect(scheduledCard).not.toContainText(/#cat:/i);
 
     // F5 reload persistence
     const fetchTasksPromise = page.waitForResponse(
@@ -202,9 +240,10 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     expect(reloadedSessionKey).toBe(initialSessionKey);
 
     await page.getByRole('button', { name: /^tasks$/i }).click();
-    const persistedCard = page.locator('article[data-testid^="task-card-"]').first();
-    await expect(persistedCard).toBeVisible();
-    await expect(persistedCard).toContainText('Verify Hardware Key Backup');
+    await expect(page.getByTestId('category-tab-ALL')).toHaveText('All (2)');
+    await expect(page.getByTestId('category-tab-WORK')).toHaveText('Work (1)');
+    await expect(page.getByTestId('category-tab-SECURITY_OPS')).toHaveText('Security Ops (1)');
+    await expect(page.getByRole('heading', { name: 'Verify Hardware Key Backup' })).toBeVisible();
     await expect(page.getByTestId('undecryptable-tasks-banner')).toBeHidden();
     await expect(page.getByTestId('fetch-error-banner')).toBeHidden();
   });

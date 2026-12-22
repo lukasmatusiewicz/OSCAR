@@ -128,4 +128,32 @@ describe('TaskList', () => {
     fireEvent.click(resetBtn);
     expect(screen.getByText('Review invoice ledger')).toBeInTheDocument();
   });
+
+  it('filters using custom categories and resolveTaskCategoryId when provided', () => {
+    render(
+      <TaskList
+        tasks={tasks}
+        decryptedPayloads={decryptedMap}
+        isDecrypted={true}
+        categories={[
+          { id: 'FINANCE', label: 'Finance', baseCategory: 'FINANCE', isDefault: true },
+          { id: 'WELLNESS', label: 'Wellness', baseCategory: 'HEALTH', isDefault: false },
+        ]}
+        resolveTaskCategoryId={(t) => (t.category === 'HEALTH' ? 'WELLNESS' : t.category)}
+        resolveCategoryLabel={(id) => (id === 'WELLNESS' ? 'Wellness' : id)}
+      />,
+    );
+
+    const categorySelect = screen.getByRole('combobox', { name: /^Category:$/i });
+    fireEvent.change(categorySelect, { target: { value: 'WELLNESS' } });
+
+    expect(screen.getByText('Annual health checkup')).toBeInTheDocument();
+    expect(screen.queryByText('Review invoice ledger')).not.toBeInTheDocument();
+
+    // Missing tags/payload search fallback
+    const searchInput = screen.getByPlaceholderText(/search decrypted tasks/i);
+    fireEvent.change(categorySelect, { target: { value: 'ALL' } });
+    fireEvent.change(searchInput, { target: { value: 'no-match-zzz' } });
+    expect(screen.getByTestId('task-list-empty')).toBeInTheDocument();
+  });
 });

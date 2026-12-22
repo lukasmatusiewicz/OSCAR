@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   DecryptedTaskPayload,
+  MANUAL_MEMO_ID_PREFIX,
   TaskCategory,
   TaskEntity,
   TaskPriority,
@@ -12,6 +13,11 @@ import { Input } from '../atoms/Input';
 import { CategoryBadge } from '../molecules/CategoryBadge';
 import { PrioritySelector } from '../molecules/PrioritySelector';
 import { downloadICalendarFile } from '../../utils/calendarExport';
+import {
+  buildCategoryTags,
+  resolveTaskCategoryIdFromList,
+  TaskCategoryItem,
+} from '../../hooks/useTaskCategories';
 
 export interface TaskCardProps {
   task: TaskEntity;
@@ -19,19 +25,22 @@ export interface TaskCardProps {
   isDecrypted?: boolean;
   isUndecryptable?: boolean;
   isUnsynced?: boolean;
+  categories?: readonly TaskCategoryItem[];
+  resolvedCategoryId?: string;
+  resolvedCategoryLabel?: string;
   onStatusChange?: (taskId: string, newStatus: TaskStatus) => void;
   onPriorityChange?: (taskId: string, newPriority: TaskPriority) => void;
   onSubtaskToggle?: (taskId: string, subtaskIndex: number, completed: boolean) => void;
   onTaskUpdate?: (
     taskId: string,
     updatedPayload: DecryptedTaskPayload,
-    updates?: { category?: TaskCategory },
+    updates?: { category?: TaskCategory; tags?: string[] },
   ) => void;
   onDelete?: (taskId: string) => void;
   className?: string;
 }
 
-const TASK_CATEGORY_OPTIONS: { value: TaskCategory; label: string }[] = [
+const DEFAULT_TASK_CATEGORY_OPTIONS: { value: TaskCategory; label: string }[] = [
   { value: 'WORK', label: '💼 Work' },
   { value: 'FINANCE', label: '💳 Finance' },
   { value: 'HEALTH', label: '🩺 Health' },
@@ -46,6 +55,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   isDecrypted = true,
   isUndecryptable = false,
   isUnsynced = false,
+  categories,
+  resolvedCategoryId,
+  resolvedCategoryLabel,
   onStatusChange,
   onPriorityChange,
   onSubtaskToggle,
@@ -55,12 +67,19 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 }) => {
   const isDraft = task.status === 'DRAFT';
   const isCompleted = task.status === 'COMPLETED';
+  const isManualTask =
+    task.memoId.startsWith(MANUAL_MEMO_ID_PREFIX) ||
+    (task.provenance === 'DETERMINISTIC_FALLBACK' && task.status !== 'DRAFT');
+
+  const currentCategoryId =
+    resolvedCategoryId ??
+    (categories ? resolveTaskCategoryIdFromList(task, categories) : task.category);
 
   // Interactive Edit Mode state
   const [isEditing, setIsEditing] = useState(false);
   const [editTitle, setEditTitle] = useState(decryptedPayload?.title || '');
-  const [editSummary, setEditSummary] = useState(decryptedPayload?.summary || '');
-  const [editCategory, setEditCategory] = useState<TaskCategory>(task.category);
+  const [editDescription, setEditDescription] = useState(decryptedPayload?.summary || '');
+  const [editCategoryId, setEditCategoryId] = useState<string>(currentCategoryId);
   const [editLocation, setEditLocation] = useState(decryptedPayload?.location || '');
   const [editContactPerson, setEditContactPerson] = useState(decryptedPayload?.contactPerson || '');
   const [editAmount, setEditAmount] = useState(decryptedPayload?.amount || '');
@@ -76,15 +95,15 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const syncEditFieldsFromProps = useCallback(() => {
     setEditTitle(decryptedPayload?.title || '');
-    setEditSummary(decryptedPayload?.summary || '');
-    setEditCategory(task.category);
+    setEditDescription(decryptedPayload?.summary || '');
+    setEditCategoryId(currentCategoryId);
     setEditLocation(decryptedPayload?.location || '');
     setEditContactPerson(decryptedPayload?.contactPerson || '');
     setEditAmount(decryptedPayload?.amount || '');
     setEditScheduledTime(decryptedPayload?.scheduledTime || task.scheduledTime || '');
     setEditScheduledDate(decryptedPayload?.scheduledDate || task.scheduledDate || '');
     setEditSubtasks(decryptedPayload?.subtasks ? [...decryptedPayload.subtasks] : []);
-  }, [decryptedPayload, task]);
+  }, [currentCategoryId, decryptedPayload, task]);
 
   // Synchronize edit fields when incoming props change
   useEffect(() => {
@@ -98,7 +117,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
     const updatedPayload: DecryptedTaskPayload = {
       title: editTitle.trim() || decryptedPayload?.title || 'Untitled Task',
-      summary: editSummary.trim() || decryptedPayload?.summary || '',
+      summary: editDescription.trim() || decryptedPayload?.summary || '',
       subtasks:
         finalSubtasks.length > 0 ? finalSubtasks : [{ title: 'Action Item', completed: false }],
       location: editLocation.trim() || null,
@@ -108,11 +127,28 @@ export const TaskCard: React.FC<TaskCardProps> = ({
       scheduledDate: editScheduledDate.trim() || null,
     };
 
-    if (editCategory !== task.category) {
-      onTaskUpdate?.(task.id, updatedPayload, { category: editCategory });
+    const selectedCategoryItem = categories?.find((c) => c.id === editCategoryId);
+    const nextBaseCategory: TaskCategory = selectedCategoryItem
+      ? selectedCategoryItem.baseCategory
+      : (editCategoryId as TaskCategory);
+    const nextTags = buildCategoryTags(task.tags, editCategoryId);
+    const existingTags = task.tags ?? [];
+    const tagsChanged =
+      nextTags.length !== existingTags.length ||
+      nextTags.some((tag, idx) => tag !== existingTags[idx]);
+    const categoryChanged = nextBaseCategory !== task.category;
+
+    if (tagsChanged) {
+      onTaskUpdate?.(task.id, updatedPayload, {
+        category: nextBaseCategory,
+        tags: nextTags,
+      });
+    } else if (categoryChanged) {
+      onTaskUpdate?.(task.id, updatedPayload, { category: nextBaseCategory });
     } else {
       onTaskUpdate?.(task.id, updatedPayload);
     }
+
     if (isDraft) {
       onStatusChange?.(task.id, 'PENDING');
     }
@@ -126,6 +162,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
   const scheduledDate = task.scheduledDate || decryptedPayload?.scheduledDate;
   const scheduledTime = decryptedPayload?.scheduledTime || task.scheduledTime;
+  const hasSchedule = Boolean(scheduledDate || scheduledTime);
   const location = decryptedPayload?.location;
   const contactPerson = decryptedPayload?.contactPerson;
   const amount = decryptedPayload?.amount;
@@ -133,22 +170,51 @@ export const TaskCard: React.FC<TaskCardProps> = ({
     scheduledDate || scheduledTime || location || contactPerson || amount,
   );
 
+  const visibleTags = (task.tags ?? []).filter((tag) => {
+    const lower = tag.toLowerCase();
+    return lower !== 'fallback' && lower !== 'other' && !lower.startsWith('cat:');
+  });
+
   const statusColors: Record<TaskStatus, { bg: string; text: string; border: string }> = {
-    DRAFT: { bg: '#fef3c7', text: '#b45309', border: '#fde68a' },
-    PENDING: { bg: '#eff6ff', text: '#1d4ed8', border: '#bfdbfe' },
-    IN_PROGRESS: { bg: '#f3e8ff', text: '#7e22ce', border: '#e9d5ff' },
-    COMPLETED: { bg: '#dcfce7', text: '#15803d', border: '#bbf7d0' },
-    CANCELLED: { bg: '#f1f5f9', text: '#64748b', border: '#cbd5e1' },
+    DRAFT: {
+      bg: 'var(--oscar-warning-bg)',
+      text: 'var(--oscar-warning-text)',
+      border: 'var(--oscar-warning-border)',
+    },
+    PENDING: {
+      bg: 'var(--oscar-info-bg)',
+      text: 'var(--oscar-info-text)',
+      border: 'var(--oscar-info-border)',
+    },
+    IN_PROGRESS: {
+      bg: 'var(--oscar-info-bg)',
+      text: 'var(--oscar-info-text)',
+      border: 'var(--oscar-info-border)',
+    },
+    COMPLETED: {
+      bg: 'var(--oscar-success-bg)',
+      text: 'var(--oscar-success-text)',
+      border: 'var(--oscar-success-border)',
+    },
+    CANCELLED: {
+      bg: 'var(--oscar-surface-muted)',
+      text: 'var(--oscar-text-muted)',
+      border: 'var(--oscar-border-strong)',
+    },
   };
 
   const currentStatusStyle = statusColors[task.status] || statusColors.PENDING;
+
+  const categoryOptions = categories
+    ? categories.map((cat) => ({ value: cat.id, label: cat.label }))
+    : DEFAULT_TASK_CATEGORY_OPTIONS;
 
   return (
     <article
       data-testid={`task-card-${task.id}`}
       className={`oscar-task-card${isDraft ? ' oscar-task-card--draft' : ''} ${className}`.trim()}
       style={{
-        backgroundColor: '#ffffff',
+        backgroundColor: 'var(--oscar-surface)',
         borderRadius: '12px',
         padding: '1.25rem',
         display: 'flex',
@@ -174,7 +240,11 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <CategoryBadge category={task.category} />
+          <CategoryBadge
+            category={task.category}
+            categoryId={resolvedCategoryId}
+            labelOverride={resolvedCategoryLabel}
+          />
           <PrioritySelector
             value={task.priority}
             onChange={(p) => onPriorityChange?.(task.id, p)}
@@ -191,9 +261,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                 borderRadius: '9999px',
                 fontSize: '0.7rem',
                 fontWeight: 700,
-                backgroundColor: '#fef2f2',
-                color: '#b91c1c',
-                border: '1px solid #fecaca',
+                backgroundColor: 'var(--oscar-danger-bg)',
+                color: 'var(--oscar-danger-text)',
+                border: '1px solid var(--oscar-danger-border)',
               }}
             >
               ⚠ Not synced
@@ -213,41 +283,54 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           >
             {task.status}
           </span>
-          <span
-            title={`Inference Provenance: ${task.provenance}`}
-            data-testid={`task-provenance-${task.id}`}
-            style={{
-              fontSize: '0.6875rem',
-              padding: '0.15rem 0.4rem',
-              borderRadius: '4px',
-              backgroundColor: task.provenance === 'DETERMINISTIC_FALLBACK' ? '#fef3c7' : '#f1f5f9',
-              color: task.provenance === 'DETERMINISTIC_FALLBACK' ? '#92400e' : '#475569',
-              fontWeight: 600,
-            }}
-          >
-            {task.provenance === 'DETERMINISTIC_FALLBACK'
-              ? '⚡ OFFLINE FALLBACK'
-              : task.provenance === 'GEMINI_FLASH'
-                ? '🤖 Gemini 2.5'
-                : '🤖 Fallback Engine'}
-          </span>
+          {!isManualTask && (
+            <span
+              title={`Inference Provenance: ${task.provenance}`}
+              data-testid={`task-provenance-${task.id}`}
+              style={{
+                fontSize: '0.6875rem',
+                padding: '0.15rem 0.4rem',
+                borderRadius: '4px',
+                backgroundColor:
+                  task.provenance === 'DETERMINISTIC_FALLBACK'
+                    ? 'var(--oscar-warning-bg)'
+                    : 'var(--oscar-surface-muted)',
+                color:
+                  task.provenance === 'DETERMINISTIC_FALLBACK'
+                    ? 'var(--oscar-warning-text)'
+                    : 'var(--oscar-text-muted)',
+                border: `1px solid ${
+                  task.provenance === 'DETERMINISTIC_FALLBACK'
+                    ? 'var(--oscar-warning-border)'
+                    : 'var(--oscar-border)'
+                }`,
+                fontWeight: 600,
+              }}
+            >
+              {task.provenance === 'DETERMINISTIC_FALLBACK'
+                ? '⚡ OFFLINE FALLBACK'
+                : task.provenance === 'GEMINI_FLASH'
+                  ? '🤖 Gemini 2.5'
+                  : '🤖 Fallback Engine'}
+            </span>
+          )}
         </div>
       </div>
 
-      {/* Human Oversight Banner for Drafts (EU AI Act Articles 13 & 14) */}
-      {isDraft && !isEditing && (
+      {/* Human Oversight Banner for AI-extracted Drafts (EU AI Act Articles 13 & 14) */}
+      {isDraft && !isEditing && !isManualTask && (
         <div
           role="alert"
           style={{
-            backgroundColor: '#fffbeb',
-            border: '1px solid #fde68a',
+            backgroundColor: 'var(--oscar-warning-bg)',
+            border: '1px solid var(--oscar-warning-border)',
             borderRadius: '6px',
             padding: '0.5rem 0.75rem',
             display: 'flex',
             justifyContent: 'space-between',
             alignItems: 'center',
             fontSize: '0.8125rem',
-            color: '#92400e',
+            color: 'var(--oscar-warning-text)',
             flexWrap: 'wrap',
             gap: '0.5rem',
           }}
@@ -293,8 +376,8 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         <div
           data-testid="draft-edit-mode"
           style={{
-            backgroundColor: '#f8fafc',
-            border: '1px solid #cbd5e1',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border-strong)',
             borderRadius: '8px',
             padding: '1rem',
             display: 'flex',
@@ -314,10 +397,10 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               gap: '0.5rem',
             }}
           >
-            <strong style={{ fontSize: '0.875rem', color: '#1e293b' }}>
+            <strong style={{ fontSize: '0.875rem', color: 'var(--oscar-text)' }}>
               {isDraft ? '✏️ Interactive Draft Editor (Human Oversight)' : '✏️ Edit Task'}
             </strong>
-            <span style={{ fontSize: '0.75rem', color: '#64748b' }}>
+            <span style={{ fontSize: '0.75rem', color: 'var(--oscar-text-muted)' }}>
               Refine metadata and checklist items before confirming
             </span>
           </div>
@@ -330,36 +413,36 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           />
 
           <Input
-            label="Summary"
+            label="Description"
             isTextArea
             rows={2}
-            value={editSummary}
-            onChange={(e) => setEditSummary(e.target.value)}
+            value={editDescription}
+            onChange={(e) => setEditDescription(e.target.value)}
             placeholder="Detailed objective and context"
           />
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
             <label
               htmlFor={`edit-category-${task.id}`}
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155' }}
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text-muted)' }}
             >
               Category
             </label>
             <select
               id={`edit-category-${task.id}`}
               aria-label="Category"
-              value={editCategory}
-              onChange={(e) => setEditCategory(e.target.value as TaskCategory)}
+              value={editCategoryId}
+              onChange={(e) => setEditCategoryId(e.target.value)}
               style={{
                 padding: '0.45rem 0.6rem',
                 borderRadius: '6px',
-                border: '1px solid #cbd5e1',
-                backgroundColor: '#ffffff',
+                border: '1px solid var(--oscar-border-strong)',
+                backgroundColor: 'var(--oscar-surface)',
                 fontSize: '0.8125rem',
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
               }}
             >
-              {TASK_CATEGORY_OPTIONS.map((cat) => (
+              {categoryOptions.map((cat) => (
                 <option key={cat.value} value={cat.value}>
                   {cat.label}
                 </option>
@@ -411,7 +494,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
 
           {/* Subtasks checklist editor */}
           <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
-            <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155' }}>
+            <span
+              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text-muted)' }}
+            >
               Subtasks Checklist Editor:
             </span>
             <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', minWidth: 0 }}>
@@ -452,7 +537,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                       minWidth: 0,
                       padding: '0.35rem 0.5rem',
                       borderRadius: '4px',
-                      border: '1px solid #cbd5e1',
+                      border: '1px solid var(--oscar-border-strong)',
+                      backgroundColor: 'var(--oscar-surface)',
+                      color: 'var(--oscar-text)',
                       fontSize: '0.8125rem',
                       boxSizing: 'border-box',
                       wordBreak: 'break-word',
@@ -496,7 +583,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               justifyContent: 'flex-end',
               flexWrap: 'wrap',
               marginTop: '0.5rem',
-              borderTop: '1px solid #e2e8f0',
+              borderTop: '1px solid var(--oscar-border)',
               paddingTop: '0.75rem',
               width: '100%',
             }}
@@ -545,9 +632,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     fontSize: '0.75rem',
                     padding: '0.2rem 0.55rem',
                     borderRadius: '9999px',
-                    backgroundColor: '#eff6ff',
-                    color: '#1d4ed8',
-                    border: '1px solid #bfdbfe',
+                    backgroundColor: 'var(--oscar-info-bg)',
+                    color: 'var(--oscar-info-text)',
+                    border: '1px solid var(--oscar-info-border)',
                     fontWeight: 500,
                     maxWidth: '100%',
                     wordBreak: 'break-word',
@@ -567,9 +654,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     fontSize: '0.75rem',
                     padding: '0.2rem 0.55rem',
                     borderRadius: '9999px',
-                    backgroundColor: '#eff6ff',
-                    color: '#1d4ed8',
-                    border: '1px solid #bfdbfe',
+                    backgroundColor: 'var(--oscar-info-bg)',
+                    color: 'var(--oscar-info-text)',
+                    border: '1px solid var(--oscar-info-border)',
                     fontWeight: 500,
                     maxWidth: '100%',
                     wordBreak: 'break-word',
@@ -589,9 +676,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     fontSize: '0.75rem',
                     padding: '0.2rem 0.55rem',
                     borderRadius: '9999px',
-                    backgroundColor: '#ecfeff',
-                    color: '#0e7490',
-                    border: '1px solid #a5f3fc',
+                    backgroundColor: 'var(--oscar-info-bg)',
+                    color: 'var(--oscar-info-text)',
+                    border: '1px solid var(--oscar-info-border)',
                     fontWeight: 500,
                     maxWidth: '100%',
                     wordBreak: 'break-word',
@@ -611,9 +698,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     fontSize: '0.75rem',
                     padding: '0.2rem 0.55rem',
                     borderRadius: '9999px',
-                    backgroundColor: '#fef3c7',
-                    color: '#92400e',
-                    border: '1px solid #fde68a',
+                    backgroundColor: 'var(--oscar-warning-bg)',
+                    color: 'var(--oscar-warning-text)',
+                    border: '1px solid var(--oscar-warning-border)',
                     fontWeight: 500,
                     maxWidth: '100%',
                     wordBreak: 'break-word',
@@ -633,9 +720,9 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     fontSize: '0.75rem',
                     padding: '0.2rem 0.55rem',
                     borderRadius: '9999px',
-                    backgroundColor: '#f5f3ff',
-                    color: '#6d28d9',
-                    border: '1px solid #ddd6fe',
+                    backgroundColor: 'var(--oscar-surface-muted)',
+                    color: 'var(--oscar-text)',
+                    border: '1px solid var(--oscar-border-strong)',
                     fontWeight: 500,
                     maxWidth: '100%',
                     wordBreak: 'break-word',
@@ -648,14 +735,14 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             </div>
           )}
 
-          {/* Content Area: Title & Summary */}
+          {/* Content Area: Title & Description */}
           <div style={{ minWidth: 0, width: '100%' }}>
             <h4
               style={{
                 margin: '0 0 0.35rem 0',
                 fontSize: '1.125rem',
                 fontWeight: 700,
-                color: '#0f172a',
+                color: 'var(--oscar-text)',
                 textDecoration: isCompleted ? 'line-through' : 'none',
                 wordBreak: 'break-word',
                 overflowWrap: 'anywhere',
@@ -669,7 +756,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
               style={{
                 margin: 0,
                 fontSize: '0.875rem',
-                color: isUndecryptable ? '#b45309' : '#475569',
+                color: isUndecryptable ? 'var(--oscar-warning-text)' : 'var(--oscar-text-muted)',
                 lineHeight: 1.5,
                 whiteSpace: 'pre-line',
                 wordBreak: 'break-word',
@@ -700,7 +787,13 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   width: '100%',
                 }}
               >
-                <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: '#334155' }}>
+                <span
+                  style={{
+                    fontSize: '0.8125rem',
+                    fontWeight: 600,
+                    color: 'var(--oscar-text-muted)',
+                  }}
+                >
                   Action Checklist ({decryptedPayload.subtasks.filter((s) => s.completed).length}/
                   {decryptedPayload.subtasks.length}):
                 </span>
@@ -724,7 +817,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                         alignItems: 'center',
                         gap: '0.5rem',
                         fontSize: '0.8125rem',
-                        color: subtask.completed ? '#475569' : '#1e293b',
+                        color: subtask.completed ? 'var(--oscar-text-muted)' : 'var(--oscar-text)',
                         textDecoration: subtask.completed ? 'line-through' : 'none',
                         minWidth: 0,
                         wordBreak: 'break-word',
@@ -738,7 +831,7 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                         aria-label={subtask.title}
                         style={{
                           cursor: 'pointer',
-                          accentColor: '#2563eb',
+                          accentColor: 'var(--oscar-primary)',
                           width: '1rem',
                           height: '1rem',
                           borderRadius: '4px',
@@ -767,22 +860,21 @@ export const TaskCard: React.FC<TaskCardProps> = ({
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '0.5rem',
-          borderTop: '1px solid #f1f5f9',
+          borderTop: '1px solid var(--oscar-border)',
           paddingTop: '0.75rem',
         }}
       >
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.25rem', alignItems: 'center' }}>
-          {task.tags &&
-            task.tags.map((tag) => (
-              <Badge key={tag} variant="outline" size="sm">
-                #{tag}
-              </Badge>
-            ))}
+          {visibleTags.map((tag) => (
+            <Badge key={tag} variant="outline" size="sm">
+              #{tag}
+            </Badge>
+          ))}
           {task.scheduledDate && (
             <span
               style={{
                 fontSize: '0.75rem',
-                color: '#64748b',
+                color: 'var(--oscar-text-muted)',
                 display: 'inline-flex',
                 alignItems: 'center',
                 gap: '0.25rem',
@@ -794,19 +886,21 @@ export const TaskCard: React.FC<TaskCardProps> = ({
         </div>
 
         <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center', flexWrap: 'wrap' }}>
-          <Button
-            size="sm"
-            variant="secondary"
-            className="oscar-btn"
-            onClick={() => downloadICalendarFile(task, decryptedPayload || undefined)}
-            aria-label="Add to Calendar (.ics)"
-            style={{
-              fontSize: '0.75rem',
-              fontWeight: 600,
-            }}
-          >
-            📅 Add to Calendar (.ics)
-          </Button>
+          {hasSchedule && (
+            <Button
+              size="sm"
+              variant="secondary"
+              className="oscar-btn"
+              onClick={() => downloadICalendarFile(task, decryptedPayload || undefined)}
+              aria-label="Add to Calendar (.ics)"
+              style={{
+                fontSize: '0.75rem',
+                fontWeight: 600,
+              }}
+            >
+              📅 Add to Calendar (.ics)
+            </Button>
+          )}
 
           {!isDraft && (
             <>

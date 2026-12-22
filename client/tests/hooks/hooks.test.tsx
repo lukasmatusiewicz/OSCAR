@@ -160,18 +160,35 @@ describe('Reactive State Hooks', () => {
 
       expect(result.current.tasks.length).toBe(2);
 
-      // Test updateTaskPayload
+      // Test updateTaskPayload with tags and category
+      const patchSpy = vi
+        .spyOn(gatewayClient, 'patchTask')
+        .mockResolvedValue({ ...sampleTask, category: 'OTHER', tags: ['cat:READING'] });
       act(() => {
-        result.current.updateTaskPayload('task_001_mock_id_1234567', {
-          title: 'Modified Title',
-          summary: 'Modified Summary',
-          subtasks: [{ title: 'Updated subtask', completed: true }],
-          location: 'Office 301',
-          contactPerson: 'Jane Doe',
-          amount: '1000 EUR',
-          scheduledTime: '2026-11-20',
-        });
+        result.current.updateTaskPayload(
+          'task_001_mock_id_1234567',
+          {
+            title: 'Modified Title',
+            summary: 'Modified Summary',
+            subtasks: [{ title: 'Updated subtask', completed: true }],
+            location: 'Office 301',
+            contactPerson: 'Jane Doe',
+            amount: '1000 EUR',
+            scheduledTime: '2026-11-20',
+          },
+          { category: 'OTHER', tags: ['cat:READING'] },
+        );
       });
+      await waitFor(() => {
+        expect(patchSpy).toHaveBeenCalledWith(
+          'task_001_mock_id_1234567',
+          expect.objectContaining({
+            category: 'OTHER',
+            tags: ['cat:READING'],
+          }),
+        );
+      });
+      patchSpy.mockRestore();
       expect(result.current.decryptedPayloads['task_001_mock_id_1234567'].title).toBe(
         'Modified Title',
       );
@@ -182,6 +199,7 @@ describe('Reactive State Hooks', () => {
         'Jane Doe',
       );
       const updatedTask1 = result.current.tasks.find((t) => t.id === 'task_001_mock_id_1234567');
+      expect(updatedTask1?.tags).toEqual(['cat:READING']);
       expect(updatedTask1).not.toHaveProperty('location');
       expect(updatedTask1).not.toHaveProperty('contactPerson');
 
@@ -377,6 +395,138 @@ describe('Reactive State Hooks', () => {
       expect(result.current.unsyncedIds['task_unsynced_del']).toBeUndefined();
 
       updateSpy.mockRestore();
+      deleteSpy.mockRestore();
+    });
+
+    it('clears undecryptable state on empty task list and surfaces fetch error with non-Error throw', async () => {
+      const fetchSpy = vi.spyOn(gatewayClient, 'fetchTasks').mockRejectedValueOnce('raw fetch err');
+      const { result } = renderHook(() => useTasks([], true));
+
+      await act(async () => {
+        await result.current.fetchTasks();
+      });
+      expect(result.current.fetchError).toBe('Failed to fetch tasks from gateway');
+      expect(result.current.undecryptableIds).toEqual({});
+      fetchSpy.mockRestore();
+    });
+
+    it('handles updateTaskPayload error and re-decrypts when session key becomes active', async () => {
+      const patchSpy = vi
+        .spyOn(gatewayClient, 'patchTask')
+        .mockRejectedValueOnce(new Error('Patch failed'));
+      ClientCryptoService.logout();
+
+      const { result, rerender } = renderHook(({ hasKey }) => useTasks([], hasKey), {
+        initialProps: { hasKey: false },
+      });
+
+      const task: TaskEntity = {
+        id: 'task_redec_123',
+        memoId: 'memo_redec_123',
+        userId: 'usr_mock',
+        encryptedPayload: {
+          ciphertext: 'AAAA',
+          iv: 'AAAAAAAAAAAAAAAA',
+          authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+          keyId: 'v1',
+        },
+        category: 'WORK',
+        priority: 'LOW',
+        status: 'PENDING',
+        scheduledDate: null,
+        tags: [],
+        provenance: 'DETERMINISTIC_FALLBACK',
+        modelVersion: 'rule-based-v1',
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+      };
+
+      act(() => {
+        result.current.addTask(task);
+      });
+      expect(result.current.undecryptableIds['task_redec_123']).toBeUndefined();
+
+      ClientCryptoService.initializeSessionKey();
+      rerender({ hasKey: true });
+
+      await waitFor(() => {
+        expect(result.current.undecryptableIds['task_redec_123']).toBe(true);
+      });
+
+      act(() => {
+        result.current.updateTaskPayload('task_redec_123', {
+          title: 'Patched Title',
+          summary: 'Patched Summary',
+          subtasks: [{ title: 'Subtask', completed: false }],
+          scheduledDate: '2026-12-30',
+        });
+      });
+
+      act(() => {
+        result.current.updateTaskStatus('task_redec_123', 'PENDING');
+      });
+      await waitFor(() => {
+        expect(result.current.syncError).toBe('Patch failed');
+      });
+      patchSpy.mockRestore();
+
+      // Clear unsynced via successful PATCH on a task that is already unsynced
+      const patchOkSpy = vi.spyOn(gatewayClient, 'updateTask').mockResolvedValueOnce(task);
+      act(() => {
+        result.current.updateTaskStatus('task_redec_123', 'IN_PROGRESS');
+      });
+      await waitFor(() => {
+        expect(result.current.unsyncedIds['task_redec_123']).toBeUndefined();
+      });
+      patchOkSpy.mockRestore();
+
+      // Test addTask WITH decrypted payload clearing previous undecryptable error
+      act(() => {
+        result.current.addTask(
+          { ...task, id: 'task_redec_123' },
+          { title: 'Cleared', summary: 'Cleared summary', subtasks: [] },
+        );
+      });
+      expect(result.current.undecryptableIds['task_redec_123']).toBeUndefined();
+
+      // Test addTask without decrypted payload clearing previous undecryptable error on decryption success
+      const encOk = await ClientCryptoService.encrypt({
+        title: 'OK',
+        summary: 'OK summary',
+        subtasks: [],
+      });
+      act(() => {
+        result.current.addTask({
+          ...task,
+          id: 'task_redec_123',
+          encryptedPayload: encOk,
+        });
+      });
+      await waitFor(() => {
+        expect(result.current.undecryptableIds['task_redec_123']).toBeUndefined();
+      });
+
+      // Test deleteTask non-Error rejection & fetchTasks merging localOnly task
+      const fetchSpy = vi.spyOn(gatewayClient, 'fetchTasks').mockResolvedValueOnce([]);
+      const deleteSpy = vi.spyOn(gatewayClient, 'deleteTask').mockRejectedValueOnce('raw delete err');
+      act(() => {
+        result.current.addTask(
+          { ...task, id: 'task_local_keep_1' },
+          { title: 'Local', summary: 'Summary', subtasks: [] },
+          { isLocalOnly: true },
+        );
+      });
+      await act(async () => {
+        await result.current.fetchTasks();
+      });
+      expect(result.current.tasks.some((t) => t.id === 'task_local_keep_1')).toBe(true);
+      act(() => {
+        result.current.deleteTask('task_redec_123');
+      });
+      await waitFor(() => {
+        expect(result.current.syncError).toBe('Failed to delete task on gateway');
+      });
+      fetchSpy.mockRestore();
       deleteSpy.mockRestore();
     });
   });

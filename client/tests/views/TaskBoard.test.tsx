@@ -104,4 +104,18 @@ describe('TaskBoard View', () => {
     fireEvent.click(checkbox);
     expect(handleSubtaskToggle).toHaveBeenCalledWith('task_001_mock_id_1234567', 0, true);
   });
+
+  it('forwards custom category resolution props to TaskCard', () => {
+    render(
+      <TaskBoard
+        tasks={mockTasks}
+        decryptedPayloads={mockDecrypted}
+        isDecrypted={true}
+        resolveTaskCategoryId={(t) => (t.category === 'WORK' ? 'CUSTOM_WORK' : t.category)}
+        resolveCategoryLabel={(id) => (id === 'CUSTOM_WORK' ? 'Custom Work' : id)}
+      />,
+    );
+
+    expect(screen.getByText('Custom Work')).toBeInTheDocument();
+  });
 });

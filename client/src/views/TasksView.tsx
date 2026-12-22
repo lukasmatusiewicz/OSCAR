@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   DecryptedTaskPayload,
   TaskCategory,
@@ -9,6 +9,7 @@ import {
 import { TaskList } from '../components/organisms/TaskList';
 import { TaskBoard } from './TaskBoard';
 import { gatewayClient } from '../services/GatewayClient';
+import { useTaskCategories } from '../hooks/useTaskCategories';
 
 export interface TasksViewProps {
   tasks: TaskEntity[];
@@ -31,25 +32,18 @@ export interface TasksViewProps {
   onTaskUpdate: (
     taskId: string,
     updatedPayload: DecryptedTaskPayload,
-    updates?: { category?: TaskCategory },
+    updates?: { category?: TaskCategory; tags?: string[] },
   ) => void;
   onDelete: (taskId: string) => void;
 }
 
 const PRIORITIES: TaskPriority[] = ['LOW', 'MEDIUM', 'HIGH', 'URGENT'];
-const CATEGORIES: TaskCategory[] = [
-  'WORK',
-  'INTERVIEW_PREP',
-  'FINANCE',
-  'PERSONAL',
-  'HEALTH',
-  'OTHER',
-];
 
 /**
- * Manual zero-AI E2EE Tasks workspace (v1.5c).
- * Decoupled from Gemini memo extraction: creates tasks directly via POST /api/tasks
- * encrypted client-side and supports switching between List and Kanban Board views.
+ * Manual E2EE Tasks workspace.
+ * Creates tasks directly via POST /api/tasks encrypted client-side,
+ * supports editable custom categories with accessible filter tabs,
+ * and switches between List and Kanban Board views.
  */
 export const TasksView: React.FC<TasksViewProps> = ({
   tasks,
@@ -68,16 +62,63 @@ export const TasksView: React.FC<TasksViewProps> = ({
   onTaskUpdate,
   onDelete,
 }) => {
+  const {
+    categories,
+    addCategory,
+    renameCategory,
+    deleteCategory,
+    resolveTaskCategoryId,
+    resolveCategoryLabel,
+    buildCategoryTags,
+    getBaseCategory,
+  } = useTaskCategories();
+
   const [viewMode, setViewMode] = useState<'list' | 'board'>('list');
+  const [activeCategoryTab, setActiveCategoryTab] = useState<string>('ALL');
+  const [showManageCategories, setShowManageCategories] = useState(false);
+  const [newCategoryLabel, setNewCategoryLabel] = useState('');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(null);
+  const [editingCategoryLabel, setEditingCategoryLabel] = useState('');
+  const [categoryError, setCategoryError] = useState<string | null>(null);
+
   const [title, setTitle] = useState('');
-  const [summary, setSummary] = useState('');
+  const [description, setDescription] = useState('');
   const [priority, setPriority] = useState<TaskPriority>('MEDIUM');
-  const [category, setCategory] = useState<TaskCategory>('WORK');
+  const [categoryId, setCategoryId] = useState<string>('WORK');
   const [scheduledDate, setScheduledDate] = useState('');
+  const [scheduledTime, setScheduledTime] = useState('');
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
   const hasUndecryptableTasks = Object.values(undecryptableIds).some(Boolean);
+
+  const effectiveActiveTab =
+    activeCategoryTab === 'ALL' || categories.some((c) => c.id === activeCategoryTab)
+      ? activeCategoryTab
+      : 'ALL';
+
+  const effectiveFormCategoryId = categories.some((c) => c.id === categoryId)
+    ? categoryId
+    : 'OTHER';
+
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>([['ALL', tasks.length]]);
+    for (const cat of categories) {
+      counts.set(cat.id, 0);
+    }
+    for (const task of tasks) {
+      const resolvedId = resolveTaskCategoryId(task);
+      counts.set(resolvedId, (counts.get(resolvedId) ?? 0) + 1);
+    }
+    return counts;
+  }, [categories, resolveTaskCategoryId, tasks]);
+
+  const tabFilteredTasks = useMemo(() => {
+    if (effectiveActiveTab === 'ALL') {
+      return tasks;
+    }
+    return tasks.filter((task) => resolveTaskCategoryId(task) === effectiveActiveTab);
+  }, [effectiveActiveTab, resolveTaskCategoryId, tasks]);
 
   const handleCreateTask = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -89,34 +130,81 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
 
     const trimmedTitle = title.trim();
-    const trimmedSummary = summary.trim();
+    const trimmedDescription = description.trim();
     if (trimmedTitle.length < 3) {
       setCreateError('Task title must be at least 3 characters.');
       return;
     }
-    if (trimmedSummary.length > 0 && trimmedSummary.length < 5) {
-      setCreateError('Task summary must be at least 5 characters if provided.');
+    if (trimmedDescription.length > 0 && trimmedDescription.length < 5) {
+      setCreateError('Description must be at least 5 characters if provided.');
       return;
     }
+
+    const baseCategory = getBaseCategory(effectiveFormCategoryId);
+    const categoryTags = buildCategoryTags([], effectiveFormCategoryId);
 
     setIsCreating(true);
     try {
       const created = await gatewayClient.createTask({
         title: trimmedTitle,
-        summary: trimmedSummary.length >= 5 ? trimmedSummary : undefined,
+        summary: trimmedDescription.length >= 5 ? trimmedDescription : undefined,
         priority,
-        category,
+        category: baseCategory,
         status: 'PENDING',
         scheduledDate: scheduledDate ? scheduledDate : null,
+        ...(scheduledTime ? { scheduledTime } : {}),
+        ...(categoryTags.length > 0 ? { tags: categoryTags } : {}),
       });
       onTaskCreated(created);
       setTitle('');
-      setSummary('');
+      setDescription('');
       setScheduledDate('');
+      setScheduledTime('');
     } catch (err: unknown) {
       setCreateError(err instanceof Error ? err.message : 'Failed to create encrypted task.');
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleAddCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    setCategoryError(null);
+    const result = addCategory(newCategoryLabel);
+    if (!result.ok) {
+      setCategoryError(result.error ?? 'Could not add category.');
+      return;
+    }
+    setNewCategoryLabel('');
+  };
+
+  const handleSaveRename = (id: string) => {
+    setCategoryError(null);
+    const result = renameCategory(id, editingCategoryLabel);
+    if (!result.ok) {
+      setCategoryError(result.error ?? 'Could not rename category.');
+      return;
+    }
+    setEditingCategoryId(null);
+    setEditingCategoryLabel('');
+  };
+
+  const handleDeleteCategory = (id: string) => {
+    setCategoryError(null);
+    const result = deleteCategory(id);
+    if (!result.ok) {
+      setCategoryError(result.error ?? 'Could not delete category.');
+      return;
+    }
+    if (activeCategoryTab === id) {
+      setActiveCategoryTab('ALL');
+    }
+    if (categoryId === id) {
+      setCategoryId('OTHER');
+    }
+    if (editingCategoryId === id) {
+      setEditingCategoryId(null);
+      setEditingCategoryLabel('');
     }
   };
 
@@ -134,7 +222,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
         boxSizing: 'border-box',
       }}
     >
-      {/* Manual Zero-AI E2EE Task Creation Form */}
+      {/* Manual E2EE Task Creation Form */}
       <section
         style={{
           backgroundColor: 'var(--oscar-surface)',
@@ -163,7 +251,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 color: 'var(--oscar-text)',
               }}
             >
-              Encrypted Tasks (Zero-AI)
+              Encrypted Tasks
             </h2>
             <p
               style={{
@@ -172,7 +260,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 color: 'var(--oscar-text-muted)',
               }}
             >
-              Create and manage AES-256-GCM encrypted tasks directly without AI extraction.
+              Create and manage AES-256-GCM encrypted tasks locally.
             </p>
           </div>
 
@@ -248,153 +336,22 @@ export const TasksView: React.FC<TasksViewProps> = ({
           onSubmit={(e) => void handleCreateTask(e)}
           aria-label="Create encrypted task"
           style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: '0.75rem',
-            alignItems: 'end',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.85rem',
           }}
         >
-          <div style={{ gridColumn: 'span 2' }}>
-            <label
-              htmlFor="manual-task-title"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Task Title
-            </label>
-            <input
-              id="manual-task-title"
-              type="text"
-              value={title}
-              disabled={!hasActiveKey || isCreating}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="e.g., Renew hardware security key backup"
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-              }}
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="manual-task-priority"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Priority
-            </label>
-            <select
-              id="manual-task-priority"
-              value={priority}
-              disabled={!hasActiveKey || isCreating}
-              onChange={(e) => setPriority(e.target.value as TaskPriority)}
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-                backgroundColor: 'var(--oscar-surface)',
-              }}
-            >
-              {PRIORITIES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="manual-task-category"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Category
-            </label>
-            <select
-              id="manual-task-category"
-              value={category}
-              disabled={!hasActiveKey || isCreating}
-              onChange={(e) => setCategory(e.target.value as TaskCategory)}
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-                backgroundColor: 'var(--oscar-surface)',
-              }}
-            >
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div>
-            <label
-              htmlFor="manual-task-date"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Scheduled Date
-            </label>
-            <input
-              id="manual-task-date"
-              type="date"
-              value={scheduledDate}
-              disabled={!hasActiveKey || isCreating}
-              onChange={(e) => setScheduledDate(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '0.46rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-              }}
-            />
-          </div>
-
           <div
             style={{
-              gridColumn: '1 / -1',
-              display: 'flex',
+              display: 'grid',
+              gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
               gap: '0.75rem',
-              flexWrap: 'wrap',
               alignItems: 'end',
             }}
           >
-            <div style={{ flex: 1, minWidth: '240px' }}>
+            <div style={{ gridColumn: '1 / -1' }}>
               <label
-                htmlFor="manual-task-summary"
+                htmlFor="manual-task-title"
                 style={{
                   display: 'block',
                   fontSize: '0.8rem',
@@ -403,21 +360,200 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   marginBottom: '0.25rem',
                 }}
               >
-                Summary (optional)
+                Title
               </label>
               <input
-                id="manual-task-summary"
+                id="manual-task-title"
                 type="text"
-                value={summary}
+                required
+                value={title}
                 disabled={!hasActiveKey || isCreating}
-                onChange={(e) => setSummary(e.target.value)}
-                placeholder="Encrypted task details..."
+                onChange={(e) => setTitle(e.target.value)}
+                placeholder="e.g., Renew hardware security key backup"
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="manual-task-priority"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Priority
+              </label>
+              <select
+                id="manual-task-priority"
+                value={priority}
+                disabled={!hasActiveKey || isCreating}
+                onChange={(e) => setPriority(e.target.value as TaskPriority)}
                 style={{
                   width: '100%',
                   padding: '0.5rem 0.65rem',
                   borderRadius: '6px',
                   border: '1px solid var(--oscar-border-strong)',
                   fontSize: '0.875rem',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                }}
+              >
+                {PRIORITIES.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="manual-task-category"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Category
+              </label>
+              <select
+                id="manual-task-category"
+                value={effectiveFormCategoryId}
+                disabled={!hasActiveKey || isCreating}
+                onChange={(e) => setCategoryId(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  fontSize: '0.875rem',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                }}
+              >
+                {categories.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label
+                htmlFor="manual-task-date"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Scheduled Date
+              </label>
+              <input
+                id="manual-task-date"
+                type="date"
+                value={scheduledDate}
+                disabled={!hasActiveKey || isCreating}
+                onChange={(e) => setScheduledDate(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.46rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="manual-task-time"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Scheduled Time (optional)
+              </label>
+              <input
+                id="manual-task-time"
+                type="time"
+                value={scheduledTime}
+                disabled={!hasActiveKey || isCreating}
+                onChange={(e) => setScheduledTime(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '0.46rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
+          </div>
+
+          <div
+            style={{
+              display: 'flex',
+              gap: '0.75rem',
+              flexWrap: 'wrap',
+              alignItems: 'end',
+            }}
+          >
+            <div style={{ flex: 1, minWidth: '240px' }}>
+              <label
+                htmlFor="manual-task-description"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Description (optional)
+              </label>
+              <textarea
+                id="manual-task-description"
+                rows={2}
+                value={description}
+                disabled={!hasActiveKey || isCreating}
+                onChange={(e) => setDescription(e.target.value)}
+                placeholder="Encrypted task details..."
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.875rem',
+                  resize: 'vertical',
                 }}
               />
             </div>
@@ -431,8 +567,11 @@ export const TasksView: React.FC<TasksViewProps> = ({
                 padding: '0.55rem 1.1rem',
                 borderRadius: '6px',
                 border: 'none',
-                backgroundColor: !hasActiveKey || isCreating ? '#94a3b8' : '#2563eb',
-                color: '#ffffff',
+                backgroundColor:
+                  !hasActiveKey || isCreating
+                    ? 'var(--oscar-surface-elevated)'
+                    : 'var(--oscar-primary-active)',
+                color: !hasActiveKey || isCreating ? 'var(--oscar-text-muted)' : '#ffffff',
                 fontWeight: 600,
                 fontSize: '0.875rem',
                 cursor: !hasActiveKey || isCreating ? 'not-allowed' : 'pointer',
@@ -442,6 +581,351 @@ export const TasksView: React.FC<TasksViewProps> = ({
             </button>
           </div>
         </form>
+      </section>
+
+      {/* Category Filter Tabs & Editable Category Manager */}
+      <section
+        aria-label="Task categories"
+        style={{
+          backgroundColor: 'var(--oscar-surface)',
+          borderRadius: '10px',
+          border: '1px solid var(--oscar-border)',
+          padding: '0.85rem 1rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.75rem',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.6rem',
+          }}
+        >
+          <div
+            role="tablist"
+            aria-label="Filter tasks by category"
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              gap: '0.4rem',
+              alignItems: 'center',
+            }}
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={effectiveActiveTab === 'ALL'}
+              data-testid="category-tab-ALL"
+              onClick={() => setActiveCategoryTab('ALL')}
+              style={{
+                padding: '0.35rem 0.75rem',
+                borderRadius: '9999px',
+                border: '1px solid',
+                borderColor:
+                  effectiveActiveTab === 'ALL'
+                    ? 'var(--oscar-primary-active)'
+                    : 'var(--oscar-border-strong)',
+                backgroundColor:
+                  effectiveActiveTab === 'ALL'
+                    ? 'var(--oscar-primary-active)'
+                    : 'var(--oscar-surface-muted)',
+                color: effectiveActiveTab === 'ALL' ? '#ffffff' : 'var(--oscar-text)',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              All ({categoryCounts.get('ALL') ?? 0})
+            </button>
+            {categories.map((cat) => {
+              const isSelected = effectiveActiveTab === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isSelected}
+                  data-testid={`category-tab-${cat.id}`}
+                  onClick={() => setActiveCategoryTab(cat.id)}
+                  style={{
+                    padding: '0.35rem 0.75rem',
+                    borderRadius: '9999px',
+                    border: '1px solid',
+                    borderColor: isSelected
+                      ? 'var(--oscar-primary-active)'
+                      : 'var(--oscar-border-strong)',
+                    backgroundColor: isSelected
+                      ? 'var(--oscar-primary-active)'
+                      : 'var(--oscar-surface-muted)',
+                    color: isSelected ? '#ffffff' : 'var(--oscar-text)',
+                    fontSize: '0.8rem',
+                    fontWeight: 600,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {cat.label} ({categoryCounts.get(cat.id) ?? 0})
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            className="oscar-btn"
+            aria-expanded={showManageCategories}
+            data-testid="manage-categories-toggle"
+            onClick={() => {
+              setCategoryError(null);
+              setShowManageCategories((prev) => !prev);
+            }}
+            style={{
+              padding: '0.35rem 0.75rem',
+              borderRadius: '6px',
+              border: '1px solid var(--oscar-border-strong)',
+              backgroundColor: 'var(--oscar-surface-muted)',
+              color: 'var(--oscar-text)',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Manage Categories
+          </button>
+        </div>
+
+        {showManageCategories && (
+          <div
+            data-testid="manage-categories-panel"
+            style={{
+              borderTop: '1px solid var(--oscar-border)',
+              paddingTop: '0.75rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+            }}
+          >
+            {categoryError && (
+              <div
+                role="alert"
+                data-testid="category-error"
+                style={{
+                  padding: '0.5rem 0.75rem',
+                  borderRadius: '6px',
+                  backgroundColor: 'var(--oscar-danger-bg)',
+                  border: '1px solid var(--oscar-danger-border)',
+                  color: 'var(--oscar-danger-text)',
+                  fontSize: '0.8rem',
+                }}
+              >
+                {categoryError}
+              </div>
+            )}
+
+            <form
+              onSubmit={handleAddCategory}
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+                alignItems: 'center',
+              }}
+            >
+              <label
+                htmlFor="new-category-label"
+                style={{ fontSize: '0.8rem', fontWeight: 600, color: 'var(--oscar-text-muted)' }}
+              >
+                New Category
+              </label>
+              <input
+                id="new-category-label"
+                type="text"
+                value={newCategoryLabel}
+                onChange={(e) => setNewCategoryLabel(e.target.value)}
+                placeholder="e.g., Reading List"
+                style={{
+                  flex: '1 1 180px',
+                  maxWidth: '280px',
+                  padding: '0.4rem 0.6rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.8125rem',
+                }}
+              />
+              <button
+                type="submit"
+                className="oscar-btn"
+                data-testid="add-category-btn"
+                style={{
+                  padding: '0.4rem 0.85rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: 'var(--oscar-primary-active)',
+                  color: '#ffffff',
+                  fontSize: '0.8125rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Add Category
+              </button>
+            </form>
+
+            <ul
+              style={{
+                listStyle: 'none',
+                margin: 0,
+                padding: 0,
+                display: 'grid',
+                gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))',
+                gap: '0.5rem',
+              }}
+            >
+              {categories.map((cat) => {
+                const isEditingRow = editingCategoryId === cat.id;
+                const isProtected = cat.id === 'OTHER';
+                return (
+                  <li
+                    key={cat.id}
+                    data-testid={`category-row-${cat.id}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '0.4rem',
+                      padding: '0.4rem 0.6rem',
+                      borderRadius: '6px',
+                      backgroundColor: 'var(--oscar-surface-muted)',
+                      border: '1px solid var(--oscar-border)',
+                    }}
+                  >
+                    {isEditingRow ? (
+                      <div
+                        style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', flex: 1 }}
+                      >
+                        <input
+                          type="text"
+                          aria-label={`Rename ${cat.label}`}
+                          value={editingCategoryLabel}
+                          onChange={(e) => setEditingCategoryLabel(e.target.value)}
+                          style={{
+                            flex: 1,
+                            minWidth: 0,
+                            padding: '0.25rem 0.45rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--oscar-border-strong)',
+                            backgroundColor: 'var(--oscar-surface)',
+                            color: 'var(--oscar-text)',
+                            fontSize: '0.8rem',
+                          }}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleSaveRename(cat.id)}
+                          aria-label={`Save ${cat.label}`}
+                          style={{
+                            padding: '0.25rem 0.5rem',
+                            borderRadius: '4px',
+                            border: 'none',
+                            backgroundColor: 'var(--oscar-primary-active)',
+                            color: '#ffffff',
+                            fontSize: '0.75rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Save
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingCategoryId(null);
+                            setEditingCategoryLabel('');
+                            setCategoryError(null);
+                          }}
+                          style={{
+                            padding: '0.25rem 0.5rem',
+                            borderRadius: '4px',
+                            border: '1px solid var(--oscar-border-strong)',
+                            backgroundColor: 'var(--oscar-surface)',
+                            color: 'var(--oscar-text)',
+                            fontSize: '0.75rem',
+                            cursor: 'pointer',
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <span
+                          style={{
+                            fontSize: '0.8125rem',
+                            fontWeight: 600,
+                            color: 'var(--oscar-text)',
+                            minWidth: 0,
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {cat.label}
+                        </span>
+                        <div style={{ display: 'flex', gap: '0.3rem', flexShrink: 0 }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCategoryError(null);
+                              setEditingCategoryId(cat.id);
+                              setEditingCategoryLabel(cat.label);
+                            }}
+                            aria-label={`Rename category ${cat.label}`}
+                            style={{
+                              padding: '0.2rem 0.45rem',
+                              borderRadius: '4px',
+                              border: '1px solid var(--oscar-border-strong)',
+                              backgroundColor: 'var(--oscar-surface)',
+                              color: 'var(--oscar-text)',
+                              fontSize: '0.72rem',
+                              fontWeight: 600,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            Rename
+                          </button>
+                          {!isProtected && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteCategory(cat.id)}
+                              aria-label={`Delete category ${cat.label}`}
+                              style={{
+                                padding: '0.2rem 0.45rem',
+                                borderRadius: '4px',
+                                border: '1px solid var(--oscar-danger-border)',
+                                backgroundColor: 'var(--oscar-danger-bg)',
+                                color: 'var(--oscar-danger-text)',
+                                fontSize: '0.72rem',
+                                fontWeight: 600,
+                                cursor: 'pointer',
+                              }}
+                            >
+                              Delete
+                            </button>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
       </section>
 
       {isLoadingTasks && (
@@ -487,7 +971,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               type="button"
               onClick={() => void onRetryFetch()}
               style={{
-                backgroundColor: '#dc2626',
+                backgroundColor: 'var(--oscar-danger-solid)',
                 color: '#ffffff',
                 border: 'none',
                 borderRadius: '6px',
@@ -541,11 +1025,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
 
       {viewMode === 'list' ? (
         <TaskList
-          tasks={tasks}
+          tasks={tabFilteredTasks}
           decryptedPayloads={decryptedPayloads}
           isDecrypted={hasActiveKey}
           undecryptableIds={undecryptableIds}
           unsyncedIds={unsyncedIds}
+          categories={categories}
+          resolveTaskCategoryId={resolveTaskCategoryId}
+          resolveCategoryLabel={resolveCategoryLabel}
           onStatusChange={onStatusChange}
           onPriorityChange={onPriorityChange}
           onSubtaskToggle={onSubtaskToggle}
@@ -554,11 +1041,14 @@ export const TasksView: React.FC<TasksViewProps> = ({
         />
       ) : (
         <TaskBoard
-          tasks={tasks}
+          tasks={tabFilteredTasks}
           decryptedPayloads={decryptedPayloads}
           isDecrypted={hasActiveKey}
           undecryptableIds={undecryptableIds}
           unsyncedIds={unsyncedIds}
+          categories={categories}
+          resolveTaskCategoryId={resolveTaskCategoryId}
+          resolveCategoryLabel={resolveCategoryLabel}
           onStatusChange={onStatusChange}
           onPriorityChange={onPriorityChange}
           onSubtaskToggle={onSubtaskToggle}

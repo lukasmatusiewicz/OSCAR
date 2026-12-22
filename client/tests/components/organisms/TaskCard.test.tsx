@@ -122,7 +122,7 @@ describe('TaskCard', () => {
     const titleInput = screen.getByRole('textbox', { name: /^title$/i });
     fireEvent.change(titleInput, { target: { value: 'Updated Audit Report Title' } });
 
-    const summaryInput = screen.getByRole('textbox', { name: /^summary$/i });
+    const summaryInput = screen.getByRole('textbox', { name: /^description$/i });
     fireEvent.change(summaryInput, { target: { value: 'Updated Summary with details' } });
 
     // Edit Location, Contact Person, Amount, Scheduled Time
@@ -567,6 +567,101 @@ describe('TaskCard', () => {
       expect(screen.getByRole('button', { name: /↺ reopen/i })).toHaveClass('oscar-btn');
       expect(screen.getByRole('button', { name: /add to calendar \(\.ics\)/i })).toHaveClass('oscar-btn');
       expect(screen.getByRole('button', { name: /delete task/i })).toHaveClass('oscar-btn');
+    });
+  });
+
+  describe('Manual Task Cleanup, Tag Filtering & Conditional ICS', () => {
+    it('hides OFFLINE FALLBACK badge and Human Oversight banner for manual tasks', () => {
+      const manualTask: TaskEntity = {
+        ...mockTask,
+        memoId: 'memo_manual_123456789',
+        status: 'DRAFT',
+        provenance: 'DETERMINISTIC_FALLBACK',
+      };
+
+      render(<TaskCard task={manualTask} decryptedPayload={mockDecrypted} />);
+
+      expect(screen.queryByText(/offline fallback/i)).not.toBeInTheDocument();
+      expect(screen.queryByText(/human oversight required/i)).not.toBeInTheDocument();
+    });
+
+    it('filters out #fallback, #other, and internal cat:* hashtags', () => {
+      const taggedTask: TaskEntity = {
+        ...mockTask,
+        tags: ['fallback', 'other', 'cat:READING', 'quarterly'],
+      };
+
+      render(<TaskCard task={taggedTask} decryptedPayload={mockDecrypted} />);
+
+      expect(screen.queryByText('#fallback')).not.toBeInTheDocument();
+      expect(screen.queryByText('#other')).not.toBeInTheDocument();
+      expect(screen.queryByText('#cat:READING')).not.toBeInTheDocument();
+      expect(screen.getByText('#quarterly')).toBeInTheDocument();
+    });
+
+    it('hides Add to Calendar (.ics) button when neither scheduledDate nor scheduledTime is set, and shows when scheduledTime is set', () => {
+      const unscheduledTask: TaskEntity = {
+        ...mockTask,
+        scheduledDate: null,
+        scheduledTime: null,
+      };
+      const unscheduledPayload: DecryptedTaskPayload = {
+        ...mockDecrypted,
+        scheduledDate: null,
+        scheduledTime: null,
+      };
+
+      const { rerender } = render(
+        <TaskCard task={unscheduledTask} decryptedPayload={unscheduledPayload} />,
+      );
+      expect(
+        screen.queryByRole('button', { name: /add to calendar \(\.ics\)/i }),
+      ).not.toBeInTheDocument();
+
+      rerender(
+        <TaskCard
+          task={unscheduledTask}
+          decryptedPayload={{ ...unscheduledPayload, scheduledTime: '14:30' }}
+        />,
+      );
+      expect(screen.getByRole('button', { name: /add to calendar \(\.ics\)/i })).toBeInTheDocument();
+    });
+
+    it('supports selecting a custom category in Edit Mode and emits tags update', () => {
+      const handleTaskUpdate = vi.fn();
+      const pendingTask: TaskEntity = { ...mockTask, status: 'PENDING', tags: ['urgent'] };
+      const customCategories = [
+        { id: 'WORK', label: 'Work', baseCategory: 'WORK' as const, isDefault: true },
+        { id: 'OTHER', label: 'Other', baseCategory: 'OTHER' as const, isDefault: true },
+        { id: 'READING', label: 'Reading', baseCategory: 'OTHER' as const, isDefault: false },
+      ];
+
+      render(
+        <TaskCard
+          task={pendingTask}
+          decryptedPayload={mockDecrypted}
+          categories={customCategories}
+          onTaskUpdate={handleTaskUpdate}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /edit task/i }));
+      fireEvent.change(screen.getByLabelText(/^category$/i), { target: { value: 'READING' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm & save task/i }));
+
+      expect(handleTaskUpdate).toHaveBeenCalledWith(
+        pendingTask.id,
+        expect.objectContaining({ title: mockDecrypted.title }),
+        {
+          category: 'OTHER',
+          tags: ['urgent', 'cat:READING'],
+        },
+      );
+      // Also exercise saving a task with no existing category change but tags unchanged
+      fireEvent.click(screen.getByRole('button', { name: /edit task/i }));
+      fireEvent.change(screen.getByLabelText(/^category$/i), { target: { value: 'WORK' } });
+      fireEvent.click(screen.getByRole('button', { name: /confirm & save task/i }));
+      expect(handleTaskUpdate).toHaveBeenCalledTimes(2);
     });
   });
 });

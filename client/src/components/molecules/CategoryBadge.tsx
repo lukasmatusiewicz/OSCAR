@@ -4,6 +4,8 @@ import { Badge } from '../atoms/Badge';
 
 export interface CategoryBadgeProps {
   category: TaskCategory;
+  categoryId?: string;
+  labelOverride?: string;
   className?: string;
 }
 
@@ -19,17 +21,24 @@ const CATEGORY_MAP: Record<
   OTHER: { label: '📌 Other', variant: 'outline' },
 };
 
-export const CategoryBadge: React.FC<CategoryBadgeProps> = ({ category, className = '' }) => {
+export const CategoryBadge: React.FC<CategoryBadgeProps> = ({
+  category,
+  categoryId,
+  labelOverride,
+  className = '',
+}) => {
   const config = CATEGORY_MAP[category] || { label: category, variant: 'default' };
+  const effectiveId = categoryId || category;
+  const effectiveLabel = labelOverride || config.label;
 
   return (
     <Badge
       variant={config.variant}
       size="sm"
-      className={`oscar-category-badge oscar-category-${category.toLowerCase()} ${className}`.trim()}
-      aria-label={`Category: ${category}`}
+      className={`oscar-category-badge oscar-category-${effectiveId.toLowerCase()} ${className}`.trim()}
+      aria-label={`Category: ${effectiveId}`}
     >
-      {config.label}
+      {effectiveLabel}
     </Badge>
   );
 };
