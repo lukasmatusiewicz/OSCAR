@@ -36,6 +36,19 @@ function buildServerEnv(): Record<string, string> {
   };
 }
 
+function buildClientEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(process.env)) {
+    if (typeof value === 'string') {
+      env[key] = value;
+    }
+  }
+  return {
+    ...env,
+    VITE_FIREBASE_API_KEY: '',
+  };
+}
+
 function resolveChromiumChannel(): 'chrome' | undefined {
   if (process.env.CI) {
     return undefined;
@@ -88,6 +101,7 @@ export default defineConfig({
       url: CLIENT_BASE_URL,
       reuseExistingServer: false,
       timeout: WEB_SERVER_TIMEOUT_MS,
+      env: buildClientEnv(),
     },
   ],
 });
