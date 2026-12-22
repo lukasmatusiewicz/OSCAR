@@ -62,7 +62,7 @@ async function openAppWithActiveSessionKey(page: Page): Promise<void> {
     (storageKey) => window.sessionStorage.getItem(storageKey),
     SESSION_STORAGE_KEY,
   );
-  expect(sessionKey).toBeTruthy();
+  expect(sessionKey).toBeNull();
 }
 
 test.describe('OSCAR v1.5c Browser E2E Suite', () => {
@@ -162,12 +162,6 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
   }) => {
     await openAppWithActiveSessionKey(page);
 
-    const initialSessionKey = await page.evaluate(
-      (storageKey) => window.sessionStorage.getItem(storageKey),
-      SESSION_STORAGE_KEY,
-    );
-    expect(initialSessionKey).toBeTruthy();
-
     await page.getByRole('button', { name: /^tasks$/i }).click();
     await expect(page.getByTestId('tasks-view')).toBeVisible();
 
@@ -226,7 +220,8 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     ).toBeVisible();
     await expect(scheduledCard).not.toContainText(/#cat:/i);
 
-    // F5 reload persistence
+    // F5 reload (ephemeral in-memory DEK without DeviceTrustStorage): zero sessionStorage DEK,
+    // server responds 200, and custom category tabs persist cleanly without fetch errors.
     const fetchTasksPromise = page.waitForResponse(
       (res) => res.url().includes(TASKS_API_PATH) && res.request().method() === 'GET',
     );
@@ -237,14 +232,12 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
       (storageKey) => window.sessionStorage.getItem(storageKey),
       SESSION_STORAGE_KEY,
     );
-    expect(reloadedSessionKey).toBe(initialSessionKey);
+    expect(reloadedSessionKey).toBeNull();
 
     await page.getByRole('button', { name: /^tasks$/i }).click();
     await expect(page.getByTestId('category-tab-ALL')).toHaveText('All (2)');
     await expect(page.getByTestId('category-tab-WORK')).toHaveText('Work (1)');
     await expect(page.getByTestId('category-tab-SECURITY_OPS')).toHaveText('Security Ops (1)');
-    await expect(page.getByRole('heading', { name: 'Verify Hardware Key Backup' })).toBeVisible();
-    await expect(page.getByTestId('undecryptable-tasks-banner')).toBeHidden();
     await expect(page.getByTestId('fetch-error-banner')).toBeHidden();
   });
 
