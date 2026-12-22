@@ -1,7 +1,7 @@
 import { getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { VaultKeyBundleSchema, type VaultKeyBundle } from '@oscar/shared';
-import type { IVaultKeyRepository } from './IVaultKeyRepository.js';
+import { VaultKeyConflictError, type IVaultKeyRepository } from './IVaultKeyRepository.js';
 import { logger } from '../utils/logger.js';
 
 export interface FirestoreVaultKeyStoreOptions {
@@ -73,10 +73,32 @@ export class FirestoreVaultKeyStore implements IVaultKeyRepository {
 
   /**
    * Validates and persists the user's wrapped VaultKeyBundle at `users/{uid}/vault/keyBundle`.
+   * Uses a Firestore transaction for optimistic concurrency when `expectedUpdatedAt !== undefined`.
    */
-  public async saveKeyBundle(uid: string, bundle: VaultKeyBundle): Promise<VaultKeyBundle> {
+  public async saveKeyBundle(
+    uid: string,
+    bundle: VaultKeyBundle,
+    expectedUpdatedAt?: string | null,
+  ): Promise<VaultKeyBundle> {
     const validated = VaultKeyBundleSchema.parse(bundle);
-    await this.db.doc(getBundleDocPath(uid)).set(validated);
+    const docRef = this.db.doc(getBundleDocPath(uid));
+
+    if (expectedUpdatedAt !== undefined) {
+      await this.db.runTransaction(async (tx) => {
+        const existing = await tx.get(docRef);
+        const existingData = existing.exists
+          ? (existing.data() as { updatedAt?: string } | undefined)
+          : undefined;
+        const currentUpdatedAt = existingData?.updatedAt ?? null;
+        if (currentUpdatedAt !== expectedUpdatedAt) {
+          throw new VaultKeyConflictError();
+        }
+        tx.set(docRef, validated);
+      });
+      return validated;
+    }
+
+    await docRef.set(validated);
     return validated;
   }
 }

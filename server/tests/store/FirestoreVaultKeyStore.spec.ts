@@ -3,8 +3,10 @@ import { getApps, deleteApp, initializeApp } from 'firebase-admin/app';
 import type { Firestore } from 'firebase-admin/firestore';
 import { ZodError } from 'zod';
 import { PBKDF2_MIN_ITERATIONS, type VaultKeyBundle } from '@oscar/shared';
-import { FirestoreVaultKeyStore } from '../../src/store/FirestoreVaultKeyStore.js';
-import { VaultKeyStore } from '../../src/store/VaultKeyStore.js';
+import {
+  FirestoreVaultKeyStore,
+} from '../../src/store/FirestoreVaultKeyStore.js';
+import { VaultKeyConflictError, VaultKeyStore } from '../../src/store/VaultKeyStore.js';
 
 function createValidBundle(): VaultKeyBundle {
   return {
@@ -43,6 +45,7 @@ function createMockFirestore() {
     doc: vi.fn((path: string) => {
       docCalls.push(path);
       return {
+        _path: path,
         get: vi.fn(async () => {
           const data = docs.get(path);
           return {
@@ -54,6 +57,21 @@ function createMockFirestore() {
           docs.set(path, structuredClone(data));
         }),
       };
+    }),
+    runTransaction: vi.fn(async (fn: (tx: unknown) => Promise<unknown>) => {
+      const tx = {
+        get: vi.fn(async (ref: { _path: string }) => {
+          const data = docs.get(ref._path);
+          return {
+            exists: data !== undefined,
+            data: () => (data !== undefined ? structuredClone(data) : undefined),
+          };
+        }),
+        set: vi.fn((ref: { _path: string }, data: unknown) => {
+          docs.set(ref._path, structuredClone(data));
+        }),
+      };
+      return await fn(tx);
     }),
   } as unknown as Firestore;
 
@@ -185,6 +203,30 @@ describe('FirestoreVaultKeyStore & VaultKeyStore', () => {
         'FirestoreVaultKeyStore connection verification failed',
       );
     });
+
+    it('enforces optimistic concurrency via runTransaction when expectedUpdatedAt is provided', async () => {
+      const { firestore } = createMockFirestore();
+      const store = new FirestoreVaultKeyStore({ firestore });
+      const bundleV1 = createValidBundle();
+      const bundleV2: VaultKeyBundle = {
+        ...bundleV1,
+        updatedAt: '2026-12-17T08:00:00.000Z',
+      };
+
+      // Initial create succeeds when expectedUpdatedAt is null
+      await expect(store.saveKeyBundle('uid-occ', bundleV1, null)).resolves.toEqual(bundleV1);
+
+      // Stale expectedUpdatedAt (null after creation) throws VaultKeyConflictError
+      await expect(store.saveKeyBundle('uid-occ', bundleV2, null)).rejects.toBeInstanceOf(
+        VaultKeyConflictError,
+      );
+
+      // Matching expectedUpdatedAt succeeds
+      await expect(
+        store.saveKeyBundle('uid-occ', bundleV2, bundleV1.updatedAt),
+      ).resolves.toEqual(bundleV2);
+      expect(await store.getKeyBundle('uid-occ')).toEqual(bundleV2);
+    });
   });
 
   describe('VaultKeyStore (in-memory)', () => {
@@ -200,6 +242,23 @@ describe('FirestoreVaultKeyStore & VaultKeyStore', () => {
 
       store.clear();
       expect(await store.getKeyBundle('uid-a')).toBeNull();
+    });
+
+    it('enforces optimistic concurrency when expectedUpdatedAt is provided', async () => {
+      const store = new VaultKeyStore();
+      const bundleV1 = createValidBundle();
+      const bundleV2: VaultKeyBundle = {
+        ...bundleV1,
+        updatedAt: '2026-12-17T09:00:00.000Z',
+      };
+
+      await expect(store.saveKeyBundle('uid-occ', bundleV1, null)).resolves.toEqual(bundleV1);
+      await expect(store.saveKeyBundle('uid-occ', bundleV2, null)).rejects.toBeInstanceOf(
+        VaultKeyConflictError,
+      );
+      await expect(
+        store.saveKeyBundle('uid-occ', bundleV2, bundleV1.updatedAt),
+      ).resolves.toEqual(bundleV2);
     });
   });
 });

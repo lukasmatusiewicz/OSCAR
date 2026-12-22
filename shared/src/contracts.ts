@@ -571,6 +571,13 @@ export const VaultKeyBundleResponseSchema = z.object({
 
 export type VaultKeyBundleResponse = z.infer<typeof VaultKeyBundleResponseSchema>;
 
+export const SaveVaultKeyBundleRequestSchema = z.object({
+  bundle: VaultKeyBundleSchema,
+  expectedUpdatedAt: z.iso.datetime().nullable().optional(),
+});
+
+export type SaveVaultKeyBundleRequest = z.infer<typeof SaveVaultKeyBundleRequestSchema>;
+
 // ==========================================
 // 7. Encrypted Document Vault Contracts (v1.5c)
 // ==========================================

@@ -516,6 +516,18 @@ describe('GatewayClient', () => {
       expect(saved).toEqual(sampleBundle);
       expect(mockFetch.mock.calls[0][1].method).toBe('PUT');
       expect(mockFetch.mock.calls[0][1].headers[HEADER_ENCRYPTION_KEY]).toBeUndefined();
+      expect(JSON.parse(String(mockFetch.mock.calls[0][1].body))).toEqual(sampleBundle);
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ bundle: sampleBundle }),
+      });
+      await client.saveVaultKeyBundle(sampleBundle, sampleBundle.updatedAt);
+      expect(JSON.parse(String(mockFetch.mock.calls[1][1].body))).toEqual({
+        bundle: sampleBundle,
+        expectedUpdatedAt: sampleBundle.updatedAt,
+      });
     });
 
     it('throws GatewayError on network failure or non-OK response for vault endpoints', async () => {

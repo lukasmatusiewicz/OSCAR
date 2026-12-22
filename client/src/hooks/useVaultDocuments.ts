@@ -9,7 +9,7 @@ import {
   type SupportedVaultMimeType,
 } from '@oscar/shared';
 import { ClientCryptoService } from '../services/ClientCryptoService';
-import { gatewayClient } from '../services/GatewayClient';
+import { gatewayClient, GatewayError } from '../services/GatewayClient';
 import { VaultStorageService } from '../services/VaultStorageService';
 import { logger } from '../utils/logger';
 
@@ -24,6 +24,19 @@ export interface UpdateVaultDocumentInput {
   title?: string;
   collection?: string;
   tags?: string[];
+}
+
+function isNotFoundBlobError(err: unknown): boolean {
+  if (err instanceof GatewayError && err.status === 404) {
+    return true;
+  }
+  if (typeof err === 'object' && err !== null) {
+    const code = (err as { code?: unknown }).code;
+    if (code === 'storage/object-not-found') {
+      return true;
+    }
+  }
+  return false;
 }
 
 /**
@@ -145,7 +158,8 @@ export function useVaultDocuments(hasActiveKey: boolean) {
       try {
         const plainBuffer = await file.arrayBuffer();
         const plainBytes = new Uint8Array(plainBuffer);
-        const encryptedBytes = await ClientCryptoService.encryptBytes(plainBytes);
+        const aad = VaultStorageService.getBlobAad(docId);
+        const encryptedBytes = await ClientCryptoService.encryptBytes(plainBytes, undefined, aad);
 
         const nowIso = new Date().toISOString();
         const storagePath = VaultStorageService.getBlobPath(docId);
@@ -252,7 +266,24 @@ export function useVaultDocuments(hasActiveKey: boolean) {
   const deleteDocument = useCallback(async (docId: string): Promise<boolean> => {
     setError(null);
     try {
-      await VaultStorageService.deleteBlob(docId).catch(() => undefined);
+      try {
+        await VaultStorageService.deleteBlob(docId);
+      } catch (blobErr: unknown) {
+        if (isNotFoundBlobError(blobErr)) {
+          logger.warn(
+            'useVaultDocuments',
+            `Encrypted blob not found during deletion for ${docId}; continuing metadata deletion`,
+          );
+        } else {
+          logger.warn(
+            'useVaultDocuments',
+            `Encrypted blob deletion failed for ${docId}: ${
+              blobErr instanceof Error ? blobErr.message : String(blobErr)
+            }`,
+          );
+          throw blobErr;
+        }
+      }
       await gatewayClient.deleteVaultDocument(docId);
       if (isMountedRef.current) {
         setDocuments((prev) => prev.filter((d) => d.id !== docId));
@@ -282,7 +313,8 @@ export function useVaultDocuments(hasActiveKey: boolean) {
       throw new Error('Vault is locked. Unlock your DEK to view documents.');
     }
     const encryptedBytes = await VaultStorageService.downloadBlob(docId);
-    return await ClientCryptoService.decryptBytes(encryptedBytes);
+    const aad = VaultStorageService.getBlobAad(docId);
+    return await ClientCryptoService.decryptBytes(encryptedBytes, undefined, aad);
   }, []);
 
   const collections = useMemo(() => {

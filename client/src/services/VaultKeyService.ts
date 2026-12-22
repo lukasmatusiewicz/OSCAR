@@ -53,10 +53,34 @@ function getCredentials(deps?: VaultKeyDependencies): Pick<CredentialsContainer,
 
 function getRpId(deps?: VaultKeyDependencies): string {
   if (deps?.rpId) return deps.rpId;
+  const envRpId =
+    typeof import.meta !== 'undefined' ? import.meta.env?.VITE_WEBAUTHN_RP_ID : undefined;
+  if (typeof envRpId === 'string' && envRpId.trim().length > 0) {
+    return envRpId.trim();
+  }
   if (typeof window !== 'undefined' && window.location?.hostname) {
     return window.location.hostname;
   }
   return 'localhost';
+}
+
+const ALLOWED_TRANSPORTS: readonly NonNullable<WebAuthnPrfKeySlot['transports']>[number][] = [
+  'usb',
+  'nfc',
+  'ble',
+  'internal',
+  'hybrid',
+];
+
+type AllowedTransport = (typeof ALLOWED_TRANSPORTS)[number];
+
+function resolveCredentialTransports(created: PublicKeyCredential): AllowedTransport[] {
+  const response = created.response as AuthenticatorAttestationResponse | undefined;
+  const raw = typeof response?.getTransports === 'function' ? response.getTransports() : undefined;
+  const filtered = raw?.filter((t): t is AllowedTransport =>
+    (ALLOWED_TRANSPORTS as readonly string[]).includes(t),
+  );
+  return filtered && filtered.length > 0 ? filtered : ['usb', 'nfc', 'ble'];
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -253,7 +277,7 @@ export class VaultKeyService {
         authenticatorSelection: {
           authenticatorAttachment: 'cross-platform',
           residentKey: 'preferred',
-          userVerification: 'preferred',
+          userVerification: 'required',
         },
         excludeCredentials,
         extensions,
@@ -281,7 +305,7 @@ export class VaultKeyService {
               transports: ['usb', 'nfc', 'ble'],
             },
           ],
-          userVerification: 'preferred',
+          userVerification: 'required',
           extensions,
         },
       })) as PublicKeyCredential | null;
@@ -309,7 +333,7 @@ export class VaultKeyService {
       prfSalt: toBase64(prfSalt),
       wrappedDek,
       iv,
-      transports: ['usb', 'nfc', 'ble'],
+      transports: resolveCredentialTransports(created),
       createdAt: new Date().toISOString(),
     };
   }
@@ -340,7 +364,7 @@ export class VaultKeyService {
       publicKey: {
         challenge: challenge as unknown as BufferSource,
         allowCredentials: [allowCredential],
-        userVerification: 'preferred',
+        userVerification: 'required',
         extensions,
       },
     })) as PublicKeyCredential | null;

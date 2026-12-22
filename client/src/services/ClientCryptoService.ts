@@ -68,6 +68,7 @@ export class ClientCryptoService {
   private static readonly TAG_LENGTH_BITS = AES_GCM_TAG_BITS; // 16 bytes
   private static readonly TASK_SUBKEY_HKDF_INFO = 'oscar-task-v1';
   private static readonly TASK_SUBKEY_HKDF_SALT = 'oscar-task-subkey-salt-v1';
+  private static readonly BINARY_FORMAT_VERSION_AAD = 0x02;
 
   /**
    * Ephemeral session key store strictly in memory (never persisted to Web Storage).
@@ -391,12 +392,17 @@ export class ClientCryptoService {
   }
 
   /**
-   * Encrypts raw binary bytes using AES-256-GCM and packs [12-byte IV | ciphertext + 16-byte authTag].
+   * Encrypts raw binary bytes using AES-256-GCM.
+   * - When `additionalData` is provided, emits versioned format
+   *   `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]` bound to `additionalData` (AAD).
+   * - When `additionalData` is omitted, emits legacy unversioned format
+   *   `[12-byte IV | ciphertext + 16-byte authTag]`.
    * Uses KEY_STORE if key is not passed.
    */
   public static async encryptBytes(
     plainBytes: Uint8Array,
     key?: Uint8Array | string,
+    additionalData?: Uint8Array,
   ): Promise<Uint8Array> {
     const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
     if (!rawKey || (!key && !this.hasSessionKey())) {
@@ -408,17 +414,29 @@ export class ClientCryptoService {
       globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : undefined)!;
 
     const iv = cryptoObj.getRandomValues(new Uint8Array(this.IV_LENGTH_BYTES));
+    const algorithm: AesGcmParams = {
+      name: this.ALGORITHM,
+      iv: iv as unknown as BufferSource,
+      tagLength: this.TAG_LENGTH_BITS,
+      ...(additionalData !== undefined
+        ? { additionalData: additionalData as unknown as BufferSource }
+        : {}),
+    };
     const encryptedBuffer = await cryptoObj.subtle.encrypt(
-      {
-        name: this.ALGORITHM,
-        iv: iv as unknown as BufferSource,
-        tagLength: this.TAG_LENGTH_BITS,
-      },
+      algorithm,
       cryptoKey,
       plainBytes as unknown as BufferSource,
     );
 
     const cipherAndTag = new Uint8Array(encryptedBuffer);
+    if (additionalData !== undefined) {
+      const packed = new Uint8Array(1 + this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
+      packed[0] = this.BINARY_FORMAT_VERSION_AAD;
+      packed.set(iv, 1);
+      packed.set(cipherAndTag, 1 + this.IV_LENGTH_BYTES);
+      return packed;
+    }
+
     const packed = new Uint8Array(this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
     packed.set(iv, 0);
     packed.set(cipherAndTag, this.IV_LENGTH_BYTES);
@@ -426,12 +444,18 @@ export class ClientCryptoService {
   }
 
   /**
-   * Decrypts a packed binary AES-256-GCM payload formatted as [12-byte IV | ciphertext + 16-byte authTag].
+   * Decrypts a packed binary AES-256-GCM payload.
+   * - When `additionalData` is provided, expects versioned format
+   *   `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]` and requires matching AAD
+   *   (mismatched `uid` or `docId` fails with `DecryptionError`).
+   * - When `additionalData` is omitted, decrypts legacy unversioned
+   *   `[12-byte IV | ciphertext + 16-byte authTag]` payloads (0x02 blobs fail with `DecryptionError`).
    * Uses KEY_STORE if key is not passed.
    */
   public static async decryptBytes(
     encryptedBytes: Uint8Array,
     key?: Uint8Array | string,
+    additionalData?: Uint8Array,
   ): Promise<Uint8Array> {
     const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
     if (!rawKey || (!key && !this.hasSessionKey())) {
@@ -439,10 +463,18 @@ export class ClientCryptoService {
     }
 
     const tagLengthBytes = this.TAG_LENGTH_BITS / 8;
-    const minLength = this.IV_LENGTH_BYTES + tagLengthBytes;
+    const isAadBound = additionalData !== undefined;
+    const headerOffset = isAadBound ? 1 : 0;
+    const minLength = headerOffset + this.IV_LENGTH_BYTES + tagLengthBytes;
     if (encryptedBytes.byteLength < minLength) {
       throw new DecryptionError(
         `Invalid encrypted binary payload length: expected at least ${minLength} bytes`,
+      );
+    }
+
+    if (isAadBound && encryptedBytes[0] !== this.BINARY_FORMAT_VERSION_AAD) {
+      throw new DecryptionError(
+        `Unsupported AAD-bound binary payload version: expected 0x0${this.BINARY_FORMAT_VERSION_AAD}`,
       );
     }
 
@@ -450,16 +482,18 @@ export class ClientCryptoService {
     const cryptoObj =
       globalThis.crypto || (typeof window !== 'undefined' ? window.crypto : undefined)!;
 
-    const iv = encryptedBytes.subarray(0, this.IV_LENGTH_BYTES);
-    const cipherAndTag = encryptedBytes.subarray(this.IV_LENGTH_BYTES);
+    const iv = encryptedBytes.subarray(headerOffset, headerOffset + this.IV_LENGTH_BYTES);
+    const cipherAndTag = encryptedBytes.subarray(headerOffset + this.IV_LENGTH_BYTES);
+    const algorithm: AesGcmParams = {
+      name: this.ALGORITHM,
+      iv: iv as unknown as BufferSource,
+      tagLength: this.TAG_LENGTH_BITS,
+      ...(isAadBound ? { additionalData: additionalData as unknown as BufferSource } : {}),
+    };
 
     try {
       const decryptedBuffer = await cryptoObj.subtle.decrypt(
-        {
-          name: this.ALGORITHM,
-          iv: iv as unknown as BufferSource,
-          tagLength: this.TAG_LENGTH_BITS,
-        },
+        algorithm,
         cryptoKey,
         cipherAndTag as unknown as BufferSource,
       );
@@ -520,15 +554,17 @@ export class ClientCryptoService {
   public async encryptBytes(
     plainBytes: Uint8Array,
     key?: Uint8Array | string,
+    additionalData?: Uint8Array,
   ): Promise<Uint8Array> {
-    return ClientCryptoService.encryptBytes(plainBytes, key);
+    return ClientCryptoService.encryptBytes(plainBytes, key, additionalData);
   }
 
   public async decryptBytes(
     encryptedBytes: Uint8Array,
     key?: Uint8Array | string,
+    additionalData?: Uint8Array,
   ): Promise<Uint8Array> {
-    return ClientCryptoService.decryptBytes(encryptedBytes, key);
+    return ClientCryptoService.decryptBytes(encryptedBytes, key, additionalData);
   }
 }
 

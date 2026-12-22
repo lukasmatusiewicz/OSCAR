@@ -1,6 +1,11 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
-import { VaultKeyBundleResponseSchema, VaultKeyBundleSchema } from '@oscar/shared';
-import type { IVaultKeyRepository } from '../store/IVaultKeyRepository.js';
+import {
+  SaveVaultKeyBundleRequestSchema,
+  VaultKeyBundleResponseSchema,
+  VaultKeyBundleSchema,
+  type VaultKeyBundle,
+} from '@oscar/shared';
+import { VaultKeyConflictError, type IVaultKeyRepository } from '../store/IVaultKeyRepository.js';
 
 export interface VaultKeysRouterDependencies {
   vaultKeyStore: IVaultKeyRepository;
@@ -48,6 +53,7 @@ export function createVaultKeysRouter(deps: VaultKeysRouterDependencies): Router
   /**
    * PUT /api/vault/keys
    * Validates and persists a VaultKeyBundle (requiring `slots.min(1)`) for the authenticated user.
+   * Supports both `{ bundle, expectedUpdatedAt }` (optimistic concurrency) and raw `VaultKeyBundle`.
    */
   router.put('/vault/keys', async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -56,11 +62,28 @@ export function createVaultKeysRouter(deps: VaultKeysRouterDependencies): Router
         return;
       }
 
-      const bundle = VaultKeyBundleSchema.parse(req.body);
-      const saved = await deps.vaultKeyStore.saveKeyBundle(uid, bundle);
+      let bundle: VaultKeyBundle;
+      let expectedUpdatedAt: string | null | undefined;
+      if (req.body && typeof req.body === 'object' && 'bundle' in req.body) {
+        const parsedRequest = SaveVaultKeyBundleRequestSchema.parse(req.body);
+        bundle = parsedRequest.bundle;
+        expectedUpdatedAt = parsedRequest.expectedUpdatedAt;
+      } else {
+        bundle = VaultKeyBundleSchema.parse(req.body);
+      }
+
+      const saved = await deps.vaultKeyStore.saveKeyBundle(uid, bundle, expectedUpdatedAt);
       const response = VaultKeyBundleResponseSchema.parse({ bundle: saved });
       res.status(200).json(response);
     } catch (err: unknown) {
+      if (err instanceof VaultKeyConflictError) {
+        res.status(409).json({
+          error: 'Conflict',
+          code: err.code,
+          message: err.message,
+        });
+        return;
+      }
       next(err);
     }
   });

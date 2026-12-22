@@ -47,6 +47,9 @@ describe('VaultStorageService', () => {
     it('reports Firebase Storage unconfigured and routes upload/download/delete through GatewayClient', async () => {
       expect(isFirebaseStorageConfigured()).toBe(false);
       expect(VaultStorageService.getBlobPath('doc_123')).toBe('users/local/vault/blobs/doc_123.enc');
+      expect(new TextDecoder().decode(VaultStorageService.getBlobAad('doc_123'))).toBe(
+        'oscar-blob-v1|local-dev-user|doc_123',
+      );
 
       const bytes = new Uint8Array([1, 2, 3, 4]);
       const uploadSpy = vi
@@ -85,6 +88,9 @@ describe('VaultStorageService', () => {
       expect(isFirebaseStorageConfigured()).toBe(true);
       expect(VaultStorageService.getBlobPath('doc_abc')).toBe(
         'users/uid_firebase_1/vault/blobs/doc_abc.enc',
+      );
+      expect(new TextDecoder().decode(VaultStorageService.getBlobAad('doc_abc'))).toBe(
+        'oscar-blob-v1|uid_firebase_1|doc_abc',
       );
 
       vi.mocked(uploadBytesResumable).mockImplementationOnce((() => ({

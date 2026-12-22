@@ -1,5 +1,6 @@
 import { getApps, initializeApp, type App } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
+import { getStorage, type Storage } from 'firebase-admin/storage';
 import {
   CreateDocumentRequestSchema,
   DOCUMENT_ID_PREFIX,
@@ -17,6 +18,16 @@ import { logger } from '../utils/logger.js';
 export interface FirestoreVaultDocumentStoreOptions {
   firestore?: Firestore;
   projectId?: string;
+  bucketName?: string;
+  storage?: Pick<Storage, 'bucket'>;
+}
+
+function isStorageNotFoundError(err: unknown): boolean {
+  if (typeof err !== 'object' || err === null) {
+    return false;
+  }
+  const code = (err as { code?: unknown }).code;
+  return code === 404 || code === '404' || code === 'storage/object-not-found';
 }
 
 function assertValidUid(uid: string): string {
@@ -36,17 +47,20 @@ function getDocumentDocPath(uid: string, id: string): string {
   return `${getDocumentsCollectionPath(uid)}/${validId}`;
 }
 
+function resolveApp(projectId?: string): App {
+  const apps = getApps();
+  if (apps.length > 0) {
+    return apps[0] as App;
+  }
+  const resolvedProjectId = projectId ?? process.env.FIREBASE_PROJECT_ID?.trim();
+  return resolvedProjectId ? initializeApp({ projectId: resolvedProjectId }) : initializeApp();
+}
+
 function resolveFirestore(options?: FirestoreVaultDocumentStoreOptions): Firestore {
   if (options?.firestore) {
     return options.firestore;
   }
-  const apps = getApps();
-  if (apps.length > 0) {
-    return getFirestore(apps[0] as App);
-  }
-  const projectId = options?.projectId ?? process.env.FIREBASE_PROJECT_ID?.trim();
-  const app = projectId ? initializeApp({ projectId }) : initializeApp();
-  return getFirestore(app);
+  return getFirestore(resolveApp(options?.projectId));
 }
 
 /**
@@ -56,10 +70,14 @@ function resolveFirestore(options?: FirestoreVaultDocumentStoreOptions): Firesto
  */
 export class FirestoreVaultDocumentStore implements IVaultDocumentRepository {
   private readonly db: Firestore;
+  private readonly bucketNameOption?: string;
+  private readonly storageOption?: Pick<Storage, 'bucket'>;
   private readonly blobsByUid: Map<string, Map<string, Uint8Array>> = new Map();
 
   constructor(options?: FirestoreVaultDocumentStoreOptions) {
     this.db = resolveFirestore(options);
+    this.bucketNameOption = options?.bucketName;
+    this.storageOption = options?.storage;
   }
 
   /**
@@ -173,6 +191,31 @@ export class FirestoreVaultDocumentStore implements IVaultDocumentRepository {
     const validUid = assertValidUid(uid);
     const validId = DocumentIdSchema.parse(id);
     this.blobsByUid.get(validUid)?.delete(validId);
+
+    const bucketName =
+      this.bucketNameOption?.trim() ||
+      process.env.FIREBASE_STORAGE_BUCKET?.trim() ||
+      process.env.VITE_FIREBASE_STORAGE_BUCKET?.trim();
+
+    if (!bucketName) {
+      return;
+    }
+
+    const blobPath = `users/${validUid}/vault/blobs/${validId}.enc`;
+    try {
+      const storage = this.storageOption ?? getStorage(resolveApp());
+      await storage.bucket(bucketName).file(blobPath).delete({ ignoreNotFound: true });
+    } catch (err: unknown) {
+      if (isStorageNotFoundError(err)) {
+        return;
+      }
+      const errorName = err instanceof Error ? err.name : 'UnknownError';
+      logger.error('Firestore', `Failed to delete encrypted blob ${blobPath} from Cloud Storage`, {
+        name: errorName,
+        bucketName,
+      });
+      throw err;
+    }
   }
 
   public clear(): void {
