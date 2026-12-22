@@ -449,4 +449,146 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       expect(performance.now() - typicalStart).toBeLessThan(25);
     });
   });
+
+  describe('libphonenumber-js PHONE Detection & False-Positive Guardrails', () => {
+    it('detects PL, DE (short & long landlines + mobile), US, GB, and international E.164/00 phone numbers', () => {
+      const phoneCases = [
+        { text: 'Call me at +48 601 234 567 tomorrow', expected: '+48 601 234 567' },
+        { text: 'Zadzwoń pod 501-234-567 proszę', expected: '501-234-567' },
+        { text: 'Kontakt: +49 30 123456', expected: '+49 30 123456' },
+        { text: 'Büro Berlin 030 12345678 erreichbar', expected: '030 12345678' },
+        { text: 'Mobilnummer 0171 1234567 bitte speichern', expected: '0171 1234567' },
+        { text: 'International 0049 89 12345678 wählen', expected: '0049 89 12345678' },
+        { text: 'US office (415) 555-2671 open', expected: '(415) 555-2671' },
+        { text: 'Call +1 415 555 2671 now', expected: '+1 415 555 2671' },
+        { text: 'UK desk +44 20 7946 0958 ready', expected: '+44 20 7946 0958' },
+        { text: 'London 020 7946 0958 direct', expected: '020 7946 0958' },
+        { text: 'Short DE landline (0561) 78900 active', expected: '(0561) 78900' },
+      ];
+
+      for (const { text, expected } of phoneCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE' && t.originalValue === expected),
+          `Expected PHONE "${expected}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+    });
+
+    it('rejects dates, currency amounts, IBANs, PESEL/SSN, Steuer-ID, and customer IDs as PHONE', () => {
+      const nonPhoneCases = [
+        'Deadline is 2026-12-22 at noon',
+        'Termin am 22.12.2026 bestätigt',
+        'Invoice total 1500 EUR due',
+        'Price $2500.00 paid',
+        'Transfer to DE89 3704 0044 0532 0130 00',
+        'PESEL 44051401359 verified',
+        'SSN 123-45-6789 documented',
+        'Steuer-ID 03 245 678 912 checked',
+        'Kundennummer 482910 prüfen',
+        'Order ID CUST-90312 updated',
+      ];
+
+      for (const text of nonPhoneCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+  });
+
+  describe('Systemic PL/DE/EN Everyday Symptoms & Lab/Imaging HEALTH_DATA', () => {
+    it('detects everyday symptoms and common infections with inflections across PL, DE, and EN', () => {
+      const symptomCases = [
+        // PL
+        { text: 'Pacjent ma silny katar i kaszel od wczoraj', expected: 'katar' },
+        { text: 'Przeziębienie oraz angina wymagały konsultacji', expected: 'Przeziębienie' },
+        { text: 'Skarga na ból gardła i duszności w nocy', expected: 'ból gardła' },
+        { text: 'Nawracające wymioty oraz biegunka u dziecka', expected: 'wymioty' },
+        { text: 'Pojawiła się wysypka i zawroty głowy', expected: 'wysypka' },
+        { text: 'Dreszcze, chrypka oraz obrzęk kostki', expected: 'Dreszcze' },
+        // DE
+        { text: 'Starke Erkältung mit Schnupfen und Husten', expected: 'Erkältung' },
+        { text: 'Heiserkeit und Schüttelfrost seit gestern', expected: 'Heiserkeit' },
+        { text: 'Übelkeit, Erbrechen und Durchfall gemeldet', expected: 'Übelkeit' },
+        { text: 'Plötzlicher Schwindel, Hautausschlag und Atemnot', expected: 'Schwindel' },
+        { text: 'Starke Gliederschmerzen und Bronchitis', expected: 'Gliederschmerzen' },
+        // EN
+        { text: 'Has a common cold with runny nose and cough', expected: 'common cold' },
+        { text: 'Reports sore throat, hoarseness, and chills', expected: 'sore throat' },
+        { text: 'Mild flu with nausea and dizziness', expected: 'flu' },
+        { text: 'Persistent diarrhea and shortness of breath', expected: 'diarrhea' },
+        { text: 'Severe headache and pain in chest noted', expected: 'headache' },
+        { text: 'Complains of backache and body aches', expected: 'backache' },
+      ];
+
+      for (const { text, expected } of symptomCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === expected),
+          `Expected HEALTH_DATA "${expected}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.riskLevel).toBe('HIGH');
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+    });
+
+    it('detects routine lab and imaging diagnostics across PL, DE, and EN', () => {
+      const diagnosticCases = [
+        // PL
+        { text: 'Zlecono morfologię oraz badanie moczu', expected: 'morfologię' },
+        { text: 'Proszę odebrać wymaz z gardła i posiew', expected: 'wymaz' },
+        { text: 'Wyniki: cytologia, spirometria i lipidogram', expected: 'cytologia' },
+        { text: 'Zaplanowany rentgen oraz prześwietlenie', expected: 'rentgen' },
+        { text: 'Próby wątrobowe i jonogram w normie', expected: 'Próby wątrobowe' },
+        // DE
+        { text: 'Großes Blutbild und Urinprobe im Labor', expected: 'Blutbild' },
+        { text: 'Stuhlprobe sowie Abstrich wurden eingeschickt', expected: 'Stuhlprobe' },
+        { text: 'Röntgen und Sonographie geplant', expected: 'Röntgen' },
+        { text: 'Leberwerte, Nierenwerte und Cholesterinwerte prüfen', expected: 'Leberwerte' },
+        // EN
+        { text: 'Ordered a blood panel and CBC today', expected: 'blood panel' },
+        { text: 'Need urinalysis and a stool sample', expected: 'urinalysis' },
+        { text: 'Scheduled throat culture and chest x-ray', expected: 'throat culture' },
+        { text: 'Routine ultrasound, mammogram, and ct scan', expected: 'ultrasound' },
+        { text: 'Check lipid panel and metabolic panel results', expected: 'lipid panel' },
+        { text: 'Patient needs a nasal swab before admission', expected: 'swab' },
+      ];
+
+      for (const { text, expected } of diagnosticCases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA' && t.originalValue === expected),
+          `Expected HEALTH_DATA "${expected}" in "${text}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.riskLevel).toBe('HIGH');
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+    });
+
+    it('rejects non-medical idioms and false-positive traps for symptoms and diagnostics', () => {
+      const traps = [
+        'We have cold weather outside today',
+        'I ordered an iced cold brew coffee',
+        'Add fresh blood orange juice to the salad',
+        'The culture of the company is very supportive',
+        'Improve our company culture this quarter',
+        'Sailors swab the deck before noon',
+        'Main customer pain point is onboarding speed',
+        'Meeting moved to Connecticut CT timezone',
+        'Badamy rezonans akustyczny w hali koncertowej',
+      ];
+
+      for (const text of traps) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'HEALTH_DATA'),
+          `Unexpected HEALTH_DATA in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+  });
 });

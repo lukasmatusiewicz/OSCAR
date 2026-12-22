@@ -1,3 +1,4 @@
+import { findPhoneNumbersInText, type CountryCode } from 'libphonenumber-js';
 import type { PIITokenMap, PIIType, RiskLevel, SanitizationResult } from './contracts.js';
 import {
   FEMININE_GENITIVE_FIRST_NAMES,
@@ -1567,11 +1568,34 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const procedureMorphRegex = new RegExp(
-    `${U_LEFT}(?:biops\\p{L}*|endoskop\\p{L}*|endoscop\\p{L}*|kolonoskop\\p{L}*|colonoscop\\p{L}*|koloskop\\p{L}*|gastroskop\\p{L}*|gastroscop\\p{L}*|bronchoskop\\p{L}*|bronchoscop\\p{L}*|artroskop\\p{L}*|arthroscop\\p{L}*|laparoskop\\p{L}*|laparoscop\\p{L}*|cystoskop\\p{L}*|cystoscop\\p{L}*|mammograf\\p{L}*|mammograph\\p{L}*|tomograf\\p{L}*|tomograph\\p{L}*|scyntygraf\\p{L}*|scintigraph\\p{L}*|szintigraph\\p{L}*|angiograf\\p{L}*|angiograph\\p{L}*|koronarograf\\p{L}*|echokardiograf\\p{L}*|echocardiograph\\p{L}*|elektrokardiograf\\p{L}*|electrocardiograph\\p{L}*|rezonans\\p{L}*\\s+magnetyczn\\p{L}*|magnetic\\s+resonance|kernspintomograph\\p{L}*|magnetresonanztomograph\\p{L}*|ultrasonograf\\p{L}*|ultrasonograph\\p{L}*|ultraschall\\p{L}*|radioterap\\p{L}*|radiotherap\\p{L}*|strahlentherap\\p{L}*|chemioterap\\p{L}*|chemotherap\\p{L}*|immunoterap\\p{L}*|immunotherap\\p{L}*|dializ\\p{L}*|dialys\\p{L}*|hospitaliz\\p{L}*|hospitalis\\p{L}*|szczepie[nń]\\p{L}*|szczepion(?:k\\p{L}*|ce)|impfung\\p{L}*|vaccinat\\p{L}*|transfuz\\p{L}*|transfus\\p{L}*|transplantac\\p{L}*|transplantation\\p{L}*|intubac\\p{L}*|intubat\\p{L}*|resekcj\\p{L}*|resektion\\p{L}*|resection|amputac\\p{L}*|amputat\\p{L}*|morfologi\\p{L}*\\s+krwi|blood\\s+test|blutbild|blutabnahme)${U_RIGHT}`,
+    `${U_LEFT}(?:biops\\p{L}*|endoskop\\p{L}*|endoscop\\p{L}*|kolonoskop\\p{L}*|colonoscop\\p{L}*|koloskop\\p{L}*|gastroskop\\p{L}*|gastroscop\\p{L}*|bronchoskop\\p{L}*|bronchoscop\\p{L}*|artroskop\\p{L}*|arthroscop\\p{L}*|laparoskop\\p{L}*|laparoscop\\p{L}*|cystoskop\\p{L}*|cystoscop\\p{L}*|mammograf\\p{L}*|mammograph\\p{L}*|mammogram\\p{L}*|tomograf\\p{L}*|tomograph\\p{L}*|scyntygraf\\p{L}*|scintigraph\\p{L}*|szintigraph\\p{L}*|angiograf\\p{L}*|angiograph\\p{L}*|koronarograf\\p{L}*|echokardiograf\\p{L}*|echocardiograph\\p{L}*|echocardiogram\\p{L}*|elektrokardiograf\\p{L}*|electrocardiograph\\p{L}*|elektrokardiogramm\\p{L}*|electrocardiogram\\p{L}*|rezonans\\p{L}*\\s+magnetyczn\\p{L}*|rezonans\\p{L}*|magnetic\\s+resonance|kernspintomograph\\p{L}*|magnetresonanztomograph\\p{L}*|ultrasonograf\\p{L}*|ultrasonograph\\p{L}*|ultraschall\\p{L}*|ultrasound\\p{L}*|sonograph\\p{L}*|sonogram\\p{L}*|radioterap\\p{L}*|radiotherap\\p{L}*|strahlentherap\\p{L}*|chemioterap\\p{L}*|chemotherap\\p{L}*|immunoterap\\p{L}*|immunotherap\\p{L}*|dializ\\p{L}*|dialys\\p{L}*|hospitaliz\\p{L}*|hospitalis\\p{L}*|szczepie[nń]\\p{L}*|szczepion(?:k\\p{L}*|ce)|impfung\\p{L}*|vaccinat\\p{L}*|transfuz\\p{L}*|transfus\\p{L}*|transplantac\\p{L}*|transplantation\\p{L}*|intubac\\p{L}*|intubat\\p{L}*|resekcj\\p{L}*|resektion\\p{L}*|resection|amputac\\p{L}*|amputat\\p{L}*|morfologi\\p{L}*|badani[aeu]\\s+krwi|badani[aeu]\\s+moczu|analiz[ay]\\s+moczu|wymaz\\p{L}*|posiew\\p{L}*|cytologi\\p{L}*|cytolog\\p{L}*|zytolog\\p{L}*|histopatologi\\p{L}*|histolog\\p{L}*|spirometri\\p{L}*|spirometr\\p{L}*|densytometri\\p{L}*|pr[oó]b[ay]\\s+w[aą]trobow\\p{L}*|lipidogram\\p{L}*|jonogram\\p{L}*|rentgen\\p{L}*|prze[sś]wietleni\\p{L}*|blutbild\\p{L}*|blutabnahme|blutuntersuchung\\p{L}*|bluttest\\p{L}*|urinprobe\\p{L}*|urintest\\p{L}*|urinuntersuchung\\p{L}*|stuhlprobe\\p{L}*|abstrich\\p{L}*|röntgen\\p{L}*|leberwerte\\p{L}*|nierenwerte\\p{L}*|cholesterinwerte\\p{L}*|blood\\s+test|blood\\s+panel|blood\\s+work|blood\\s+count|cbc|urinalys\\p{L}*|urine\\s+test|urine\\s+sample|stool\\s+sample|swab\\p{L}*|throat\\s+culture|blood\\s+culture|x-ray\\p{L}*|xray\\p{L}*|lipid\\s+panel|metabolic\\s+panel|liver\\s+panel|thyroid\\s+panel|ct\\s+scan|mri\\s+scan|pet\\s+scan)${U_RIGHT}`,
     'giu',
   );
   for (const m of normalized.matchAll(procedureMorphRegex)) {
     if (m.index !== undefined) {
+      const valLower = m[0].toLowerCase();
+      const windowText = normalized.slice(
+        Math.max(0, m.index - 25),
+        Math.min(normalized.length, m.index + m[0].length + 25),
+      );
+      if (
+        valLower.startsWith('swab') &&
+        /\b(?:deck|floor|ship|boat|galley|clean\p{L}*)\b/iu.test(windowText)
+      ) {
+        continue;
+      }
+      if (
+        valLower.startsWith('rezonans') &&
+        !valLower.includes('magnetyczn') &&
+        /\b(?:akustyczn\p{L}*|elektryczn\p{L}*|mechaniczn\p{L}*|optyczn\p{L}*|harmoniczn\p{L}*|szumann?)\b/iu.test(
+          windowText,
+        )
+      ) {
+        continue;
+      }
+      if (/^(?:PET|CT|MRI)\s+scan$/u.test(m[0])) {
+        continue;
+      }
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
     }
   }
@@ -1648,6 +1672,23 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'zakaże[nń]\\p{L}*',
     'seps\\p{L}*',
     'gryp\\p{L}*',
+    'katar\\p{L}*',
+    'kasz(?:el|l\\p{L}*)',
+    'przeziębien\\p{L}*',
+    'angin\\p{L}*',
+    'oskrzel\\p{L}*',
+    'zatok\\p{L}*',
+    'migdałk\\p{L}*',
+    'b[oó]l\\p{L}*\\s+(?:głowy|gardła|pleców|brzucha|ucha|zęba|klatki(?:\\s+piersiowej)?|stawów|mięśni|karku|kręgosłupa|kolana)',
+    'duszno[sś](?:ć|ci\\p{L}*)',
+    'wymiot\\p{L}*',
+    'biegunk\\p{L}*',
+    'nudno[sś](?:ć|ci\\p{L}*)',
+    'wysypk\\p{L}*',
+    'obrzęk\\p{L}*',
+    'zawrot\\p{L}*\\s+głowy',
+    'chrypk\\p{L}*',
+    'dreszcz\\p{L}*',
     'bezsenno[śs](?:ć|ci\\p{L}*)',
     'autyzm\\p{L}*',
     'demencj\\p{L}*',
@@ -1703,14 +1744,29 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'fraktur\\p{L}*',
     'fieber',
     'infekt\\p{L}*',
+    'erkältung\\p{L}*',
+    'schnupfen',
+    'husten\\p{L}*',
+    'heiserkeit',
+    'bronchit\\p{L}*',
+    'sinusit\\p{L}*',
+    'mandelentzündung\\p{L}*',
+    'angina',
+    'schüttelfrost',
+    'übelkeit',
+    'erbrechen',
+    'durchfall',
+    'schwindel',
+    'hautausschlag',
+    'atemnot',
     'schlafstörung\\p{L}*',
     'demenz',
     'borrelios\\p{L}*',
-    '(?:kopf|rücken|brust|bauch|magen|gelenk|zahn|hals|ohr|muskel|nerven)schmerz\\p{L}*',
+    '(?:kopf|rücken|brust|bauch|magen|gelenk|zahn|hals|ohr|muskel|nerven|glieder)schmerz\\p{L}*',
     '(?:schlaf|ess|angst|panik|stoffwechsel|herzrhythmus|durchblutungs)störung\\p{L}*',
     'depression\\p{L}*',
     // English & Latin clinical pathologies / morphological -itis/-osis/-oma
-    'pneumonia',
+    'pneumon\\p{L}*',
     'hypertension',
     'hypotension',
     'carcinoma\\p{L}*',
@@ -1744,7 +1800,30 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'scoliosis',
     'sciatica',
     'fracture',
-    'fever',
+    'fever\\p{L}*',
+    'chills',
+    'common\\s+cold',
+    'runny\\s+nose',
+    'nasal\\s+congestion',
+    'rhinit\\p{L}*',
+    'cough\\p{L}*',
+    'sore\\s+throat',
+    'hoarseness',
+    'flu',
+    'tonsillit\\p{L}*',
+    'nausea',
+    'vomit\\p{L}*',
+    'diarrhe?a',
+    'dizz\\p{L}*',
+    'rash',
+    'shortness\\s+of\\s+breath',
+    'headache\\p{L}*',
+    'backache\\p{L}*',
+    'stomachache\\p{L}*',
+    'earache\\p{L}*',
+    'toothache\\p{L}*',
+    'body\\s+aches?',
+    'pain\\s+in\\s+(?:chest|back|abdomen|neck|knee|shoulder|throat|ear|head|stomach|joint\\p{L}*)',
     'infection\\p{L}*',
     'sepsis',
     'influenza',
@@ -1828,7 +1907,9 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
         continue;
       }
       if (
-        (/^gorącz(?:k|ce)/iu.test(valLower) || valLower === 'fever' || valLower === 'fieber') &&
+        (/^gorącz(?:k|ce)/iu.test(valLower) ||
+          valLower.startsWith('fever') ||
+          valLower === 'fieber') &&
         /\b(?:złota|zakupów|sobotniej|gold\s+fever|cabin\s+fever|goldrausch|kaufrausch)\b/iu.test(
           windowText,
         )
@@ -2008,7 +2089,33 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
-  // 6. PHONE (Priority 6)
+  // 6. PHONE (Priority 7 — libphonenumber-js + guarded regex fallback)
+  const isExcludedPhoneCandidate = (candidate: string, start: number, end: number): boolean => {
+    const trimmed = candidate.trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return true;
+    if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(trimmed)) return true;
+    if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed)) return true;
+    const beforeSlice = normalized.slice(Math.max(0, start - 4), start);
+    if (/(?:[$€£¥]|zł)\s*$/iu.test(beforeSlice)) return true;
+    const afterSlice = normalized.slice(end, Math.min(normalized.length, end + 12));
+    if (/^\s*(?:[$€£¥%]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro)(?!\p{L}))/iu.test(afterSlice)) {
+      return true;
+    }
+    return false;
+  };
+
+  const DEFAULT_PHONE_COUNTRIES: readonly CountryCode[] = ['PL', 'DE', 'US', 'GB'];
+  const libPhoneHits = [
+    ...findPhoneNumbersInText(normalized),
+    ...DEFAULT_PHONE_COUNTRIES.flatMap((country) => findPhoneNumbersInText(normalized, country)),
+  ];
+  for (const hit of libPhoneHits) {
+    if (!hit.number.isValid()) continue;
+    const rawSpan = normalized.slice(hit.startsAt, hit.endsAt);
+    if (isExcludedPhoneCandidate(rawSpan, hit.startsAt, hit.endsAt)) continue;
+    pushMappedMatch('PHONE', hit.startsAt, hit.endsAt);
+  }
+
   const phoneRegex = new RegExp(
     '(?:' +
       '(?:\\+|00)\\d{1,3}[\\s.-]?(?:' +
@@ -2032,7 +2139,10 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   );
   for (const m of normalized.matchAll(phoneRegex)) {
     if (m.index !== undefined) {
-      pushMappedMatch('PHONE', m.index, m.index + m[0].length);
+      const end = m.index + m[0].length;
+      if (!isExcludedPhoneCandidate(m[0], m.index, end)) {
+        pushMappedMatch('PHONE', m.index, end);
+      }
     }
   }
 

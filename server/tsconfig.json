@@ -15,6 +15,7 @@
     "paths": {
       "@oscar/shared": ["../shared/src/index.ts"],
       "@oscar/shared/*": ["../shared/src/*"],
+      "libphonenumber-js": ["./node_modules/libphonenumber-js/index.js"],
       "zod": ["./node_modules/zod/index.d.ts"]
     }
   },
