@@ -207,6 +207,10 @@ textarea {
   transform: scale(0.985);
 }
 
+.oscar-nav-pill:focus:not(:focus-visible) {
+  outline: none;
+}
+
 .oscar-nav-pill:focus-visible {
   outline: 2px solid var(--oscar-primary);
   outline-offset: 2px;
@@ -297,6 +301,10 @@ textarea {
   transform: translateY(0) scale(0.98);
   box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
   filter: brightness(0.94);
+}
+
+.oscar-btn:focus:not(:focus-visible) {
+  outline: none;
 }
 
 .oscar-btn:focus-visible {
