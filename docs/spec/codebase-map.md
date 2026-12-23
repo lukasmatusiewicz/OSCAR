@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-23`
-- **Branch / Baseline:** `docs/sync-readme-v1.5-final`
+- **Branch / Baseline:** `feat/v2.0-step-c-perf-and-offline-queue`
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=24.12.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -40,13 +40,9 @@ OSCAR/
 │       └── codeql.yml                            # SHA-pinned CodeQL SAST workflow (javascript-typescript, build-mode: none, queries: security-extended)
 ├── e2e/                                          # Playwright Chromium browser E2E suite
 │   └── oscar.e2e.spec.ts                         # Real browser E2E specs (PII shield intake, session reload, offline fallback)
-├── .eval-harness/                                # Isolated adversarial holdout suite (outside app/build graphs)
+├── .eval-harness/                                # Isolated adversarial holdout suite (5 suites, 223 tests; outside app/build graphs)
 │   ├── README.md                                 # Holdout isolation rules and execution instructions
-│   ├── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts
-│   ├── cryptoAndStorage.holdout.spec.ts          # AES-256-GCM tampering, key zeroing, zero-plaintext storage probes
-│   ├── fallbackAndTemporal.holdout.spec.ts       # Fallback extraction, date/time, and stop-word boundary probes (9 tests)
-│   ├── phoneHealthResilience.holdout.spec.ts     # Phone, health-data, and resilience holdout probes (111 tests)
-│   └── privacyGuard.holdout.spec.ts              # Evasion, Unicode, checksum, and runtime-secret probes (72 tests)
+│   └── vitest.config.ts                          # Holdout Vitest config targeting *.holdout.spec.ts (uses import.meta.dirname)
 ├── docs/                                         # Project documentation
 │   └── spec/                                     # Authoritative Spec-Driven Development (SDD) specifications
 │       ├── architecture.md                       # System tiers, sequence flows, crypto, and rate-limit rules
@@ -134,7 +130,7 @@ OSCAR/
     ├── package.json                              # Client dependencies (incl. libphonenumber-js ^1.13.19) and Vite/Vitest/lint/format:check scripts
     ├── package-lock.json                         # Client dependency lockfile
     ├── tsconfig.json                             # Strict bundler TS config mapping @oscar/shared
-    ├── vite.config.ts                            # Vite build config and /api proxy to localhost:3000
+    ├── vite.config.ts                            # Vite build config, manualChunks vendor splitting (firebase, libphonenumber, zod, react-vendor), and /api proxy to localhost:3000
     ├── vitest.config.ts                          # jsdom Vitest config with 90% V8 coverage thresholds
     ├── public/                                   # Static PWA assets
     │   ├── favicon.svg                           # Vector favicon for browser tab branding
@@ -155,7 +151,8 @@ OSCAR/
     │   │   ├── DeviceTrustStorage.ts             # Optional "Trust This Device" non-extractable CryptoKey in IndexedDB with configurable TTL
     │   │   ├── firebaseAuth.ts                   # Firebase Auth Google Sign-In (GoogleAuthProvider + signInWithPopup) & ID token provider
     │   │   ├── GatewayClient.ts                  # Typed fetch client attaching Bearer ID token & HKDF-SHA256 task subkey in X-Oscar-Encryption-Key
-    │   │   ├── VaultKeyService.ts                # Cross-device DEK generation & WebAuthn PRF (cross-platform, userVerification: 'required', usb+nfc) / PBKDF2-SHA256 (min 12 chars)
+    │   │   ├── OfflineUploadQueue.ts             # Zero-knowledge IndexedDB queue (oscar_offline_uploads / pending_uploads; tx.oncomplete gating; ciphertext only)
+    │   │   ├── VaultKeyService.ts                # Cross-device DEK generation & WebAuthn PRF (cross-platform, userVerification: 'required', usb+nfc) / PBKDF2-SHA256 (min 12 chars, PBKDF2_MAX_ITERATIONS = 10_000_000)
     │   │   └── VaultStorageService.ts            # Whole-PDF & EPUB AES-256-GCM binary encryption (0x02 AAD binding) & Firebase Cloud Storage / gateway blob transfer
     │   ├── utils/                                # Client utilities
     │   │   ├── calendarExport.ts                 # RFC 5545-style .ics task calendar export
@@ -166,7 +163,7 @@ OSCAR/
     │       ├── SettingsView.tsx                  # Vault key management, WebAuthn/recovery enrollment, Trust This Device TTL, and Theme toggle (Light/Dark/System)
     │       ├── TaskBoard.tsx                     # Kanban/status board view across task lifecycle states
     │       ├── TasksView.tsx                     # Manual, zero-AI E2EE encrypted tasks view (Title + Description, custom category tabs, conditional .ics)
-    │       └── VaultView.tsx                     # Primary tab: Confidential Document Vault (PDF + EPUB), collections, ephemeral-key warning, and RAM Document Viewer
+    │       └── VaultView.tsx                     # Primary tab: Confidential Document Vault (PDF + EPUB), collections, offline queue (Retry Sync / Discard), locked banner (Settings only), ephemeral-key warning, and RAM Document Viewer
     └── tests/                                    # Client Vitest + React Testing Library suite
         ├── setup.ts                              # jsdom & testing-library setup
         ├── vitest-jest-dom.d.ts                  # Vitest v5 Matchers<R, T> type augmentation for jest-dom matchers
@@ -176,7 +173,7 @@ OSCAR/
         ├── features/                             # Offline banner, key-loss recovery, and PWA manifest tests
         ├── hooks/                                # hooks.test.tsx, useTaskCategories.test.ts & useTheme.test.ts covering useTasks, useTaskCategories, usePrivacyShield, useTheme
         ├── security/                             # zeroPiiLeakage.test.tsx DOM & network leakage verification
-        ├── services/                             # ClientCryptoService, GatewayClient, VaultKeyService, and VaultStorageService tests
+        ├── services/                             # ClientCryptoService, DeviceTrustStorage, firebaseAuth, GatewayClient, OfflineUploadQueue.test.ts, VaultKeyService, and VaultStorageService tests
         ├── utils/                                # calendarExport, clientPiiMasker, linguisticNormalizer, logger, temporalResolver tests
         └── views/                                # Dashboard and TaskBoard view tests
 ```
@@ -192,7 +189,7 @@ OSCAR/
 | Modify `GeminiOrchestrator` or `DeterministicFallbackExtractor` | `shared/src/DeterministicFallbackExtractor.ts`, `server/src/agent/GeminiOrchestrator.ts`, `server/src/agent/DeterministicFallbackExtractor.ts`, `server/src/gateway/RateLimiter.ts` |
 | Modify `AES-256-GCM` encryption, key wrapping, or `Firestore*Store` / security rules | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts`, `server/src/store/IVaultKeyRepository.ts`, `server/src/store/FirestoreVaultKeyStore.ts`, `server/src/store/VaultKeyStore.ts`, `server/src/store/IVaultDocumentRepository.ts`, `server/src/store/FirestoreVaultDocumentStore.ts`, `server/src/store/VaultDocumentStore.ts`, `firestore.rules`, `storage.rules`, `tests/firestore/firestore.rules.spec.ts`, `tests/firestore/storage.rules.spec.ts` |
 | Modify shared Zod/TypeScript contracts or shared engines (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/PiiDetector.ts`, `shared/src/DeterministicFallbackExtractor.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/` |
-| Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Auth/Vault/Gateway services | `client/src/components/atoms/` (incl. `BrandLogo.tsx`), `client/src/components/molecules/`, `client/src/components/organisms/` (incl. `AuthGate.tsx`, `PdfViewerModal.tsx`, `VaultUnlockModal.tsx`), `client/src/views/VaultView.tsx`, `client/src/views/TasksView.tsx`, `client/src/views/PrivacyLabView.tsx`, `client/src/views/SettingsView.tsx`, `client/src/hooks/` (incl. `useTheme.ts`, `useVaultDocuments.ts`), `client/src/services/ClientCryptoService.ts`, `client/src/services/VaultKeyService.ts`, `client/src/services/VaultStorageService.ts`, `client/src/services/DeviceTrustStorage.ts`, `client/src/services/firebaseAuth.ts`, `client/src/services/GatewayClient.ts` |
+| Add/update React Atomic Design UI (`atoms/`, `molecules/`, `organisms/`, `views/`), hooks, or WebCrypto/Auth/Vault/Gateway services | `client/src/components/atoms/` (incl. `BrandLogo.tsx`), `client/src/components/molecules/`, `client/src/components/organisms/` (incl. `AuthGate.tsx`, `PdfViewerModal.tsx`, `VaultUnlockModal.tsx`), `client/src/views/VaultView.tsx`, `client/src/views/TasksView.tsx`, `client/src/views/PrivacyLabView.tsx`, `client/src/views/SettingsView.tsx`, `client/src/hooks/` (incl. `useTheme.ts`, `useVaultDocuments.ts`), `client/src/services/ClientCryptoService.ts`, `client/src/services/OfflineUploadQueue.ts`, `client/src/services/VaultKeyService.ts`, `client/src/services/VaultStorageService.ts`, `client/src/services/DeviceTrustStorage.ts`, `client/src/services/firebaseAuth.ts`, `client/src/services/GatewayClient.ts` |
 | Run or add unit, E2E, or isolated holdout tests | `package.json`, `playwright.config.ts`, `e2e/oscar.e2e.spec.ts`, `server/vitest.config.ts`, `server/tests/`, `server/tests/middleware/rateLimit.spec.ts`, `server/tests/e2e/`, `client/vitest.config.ts`, `client/tests/`, `.eval-harness/vitest.config.ts`, `.eval-harness/` |
 | Edit CI/CD, linting, TypeScript, or workspace build configs | `.github/workflows/ci.yml`, `.github/workflows/codeql.yml`, `.github/dependabot.yml`, `Dockerfile`, `.dockerignore`, `package.json`, `playwright.config.ts`, `server/package.json`, `client/package.json`, `shared/package.json`, `server/tsconfig.json`, `client/tsconfig.json`, `shared/tsconfig.json`, `server/eslint.config.mjs`, `client/eslint.config.mjs`, `client/vite.config.ts` |
 | Update specifications or OpenAPI contract | `docs/spec/architecture.md`, `docs/spec/contracts.md`, `docs/spec/privacy-guard-spec.md`, `docs/spec/openapi.yaml`, `docs/spec/multi-agent-system.md`, `docs/spec/release-audit-checklist.md`, `docs/spec/codebase-map.md` |
