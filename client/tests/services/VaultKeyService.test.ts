@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PBKDF2_MIN_ITERATIONS } from '@oscar/shared';
-import { VaultKeyService } from '../../src/services/VaultKeyService';
+import { PBKDF2_MAX_ITERATIONS, VaultKeyService } from '../../src/services/VaultKeyService';
 
 describe('VaultKeyService', () => {
   it('generates a 256-bit (32-byte) DEK', () => {
@@ -252,6 +252,33 @@ describe('VaultKeyService', () => {
           },
         }),
       ).rejects.toThrow(/cancelled or returned no credential/i);
+
+      await expect(
+        VaultKeyService.enrollYubiKey(dek, 'Bad Crypto', [], {
+          crypto: {} as Crypto,
+          credentials: unsupportedCredentials,
+        }),
+      ).rejects.toThrow(/WebCrypto API is not available/i);
+
+      // Empty rpId falls back to window.location.hostname or 'localhost'
+      vi.stubEnv('VITE_WEBAUTHN_RP_ID', '   ');
+      try {
+        const credsWithPrf = {
+          create: vi.fn().mockResolvedValue({
+            rawId: new Uint8Array([7, 8, 9]).buffer,
+            getClientExtensionResults: () => ({
+              prf: { enabled: true, results: { first: new Uint8Array(32).fill(9).buffer } },
+            }),
+          }),
+          get: vi.fn(),
+        };
+        const slot = await VaultKeyService.enrollYubiKey(dek, 'Fallback RP', [], {
+          credentials: credsWithPrf,
+        });
+        expect(slot.type).toBe('webauthn-prf');
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
@@ -272,6 +299,27 @@ describe('VaultKeyService', () => {
       await expect(
         VaultKeyService.unwrapWithRecoveryPassphrase(slot, 'wrong-passphrase'),
       ).rejects.toThrow(/Incorrect recovery passphrase/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MIN_ITERATIONS - 1 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MAX_ITERATIONS + 1 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MIN_ITERATIONS + 0.5 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
     }, 15000);
   });
 
