@@ -860,5 +860,70 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
         );
       }
     });
+
+    it('detects PL/DE/EN street abbreviation prefixes with postal code and city as ADDRESS', () => {
+      const cases = [
+        {
+          input: 'Mieszkam przy al. Jerozolimskich 44, 31-154 Kraków od roku.',
+          expected: 'al. Jerozolimskich 44, 31-154 Kraków',
+        },
+        {
+          input: 'Biuro: pl. Defilad 1, 00-901 Warszawa.',
+          expected: 'pl. Defilad 1, 00-901 Warszawa',
+        },
+        {
+          input: 'Adres: os. Piastów 12, 31-623 Kraków.',
+          expected: 'os. Piastów 12, 31-623 Kraków',
+        },
+        {
+          input: 'Wysyłka: ul. Marszałkowska 10, 00-950 Warszawa.',
+          expected: 'ul. Marszałkowska 10, 00-950 Warszawa',
+        },
+        {
+          input: 'Adresse: Str. Muster 8, 10115 Berlin.',
+          expected: 'Str. Muster 8, 10115 Berlin',
+        },
+        {
+          input: 'Office: av. Victor Hugo 15, 75016 Paris.',
+          expected: 'av. Victor Hugo 15, 75016 Paris',
+        },
+        {
+          input: 'HQ: ave. Madison 300, 10017 New York.',
+          expected: 'ave. Madison 300, 10017 New York',
+        },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        const addrTokens = res.tokens.filter((t) => t.type === 'ADDRESS');
+        expect(
+          addrTokens,
+          `Expected single ADDRESS token "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toHaveLength(1);
+        expect(addrTokens[0].originalValue).toBe(expected);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(res.tokens.some((t) => t.type === 'AMOUNT_MONEY')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens).toLowerCase()).toBe(
+          input.toLowerCase(),
+        );
+      }
+
+      // Ensure AMOUNT_MONEY multiplier word boundary still matches legitimate shorthand amounts
+      for (const amount of ['50k', '50k PLN', '10k€', '5 mln EUR', '2 tys. zł']) {
+        const res = maskDeterministicPii(`Budget: ${amount} total.`);
+        expect(
+          res.tokens.some((t) => t.type === 'AMOUNT_MONEY'),
+          `Expected AMOUNT_MONEY for "${amount}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+      }
+      // Ensure number followed by a K-initial word (e.g., km/kg/city) is not misclassified as AMOUNT_MONEY
+      for (const nonMoney of ['Distance: 120 km.', 'Weight: 75 kg.', '34117 Kassel']) {
+        const res = maskDeterministicPii(nonMoney);
+        expect(
+          res.tokens.some((t) => t.type === 'AMOUNT_MONEY'),
+          `Unexpected AMOUNT_MONEY in "${nonMoney}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
   });
 });

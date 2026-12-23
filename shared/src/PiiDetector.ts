@@ -2290,7 +2290,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   // 7. AMOUNT_MONEY (Priority 7)
   const currencies = '(?:[\\$€£¥]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro)(?!\\p{L}))';
-  const multipliers = '(?:k€|k\\s*PLN|k|tys\\.?(?!\\p{L})|tysięcy|mln|milionów|mld)';
+  const multipliers = '(?:k€|(?:k\\s*PLN|k|tys\\.?|tysięcy|mln|milionów|mld)(?!\\p{L}))';
   const number = '\\d+(?:[.,\\s]\\d+)*';
 
   const moneyRegex = new RegExp(
