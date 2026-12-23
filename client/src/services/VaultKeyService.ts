@@ -80,7 +80,13 @@ function resolveCredentialTransports(created: PublicKeyCredential): AllowedTrans
   const filtered = raw?.filter((t): t is AllowedTransport =>
     (ALLOWED_TRANSPORTS as readonly string[]).includes(t),
   );
-  return filtered && filtered.length > 0 ? filtered : ['usb', 'nfc', 'ble'];
+  if (!filtered || filtered.length === 0) {
+    return ['usb', 'nfc', 'ble'];
+  }
+  if (filtered.length === 1 && filtered[0] === 'internal') {
+    return ['internal'];
+  }
+  return Array.from(new Set<AllowedTransport>([...filtered, 'usb', 'nfc']));
 }
 
 function toBase64(bytes: Uint8Array): string {
@@ -298,6 +304,7 @@ export class VaultKeyService {
       const assertion = (await credentials.get({
         publicKey: {
           challenge: assertionChallenge as unknown as BufferSource,
+          rpId: getRpId(deps),
           allowCredentials: [
             {
               id: new Uint8Array(created.rawId) as unknown as BufferSource,
@@ -363,6 +370,7 @@ export class VaultKeyService {
     const assertion = (await credentials.get({
       publicKey: {
         challenge: challenge as unknown as BufferSource,
+        rpId: getRpId(deps),
         allowCredentials: [allowCredential],
         userVerification: 'required',
         extensions,
