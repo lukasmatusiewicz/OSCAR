@@ -1,7 +1,7 @@
 {
-  "name": "OSCAR - Confidential AI Agent Runtime",
+  "name": "OSCAR — Confidential Document Vault & Privacy Assistant",
   "short_name": "OSCAR",
-  "description": "Orchestrated Secure Confidential Agent Runtime with Zero-PII Enclave & EU AI Act Compliance",
+  "description": "OSCAR — Confidential Document Vault & Privacy Assistant",
   "start_url": "/",
   "display": "standalone",
   "orientation": "any",
