@@ -491,7 +491,10 @@ describe('Reactive State Hooks', () => {
     it('handles updateTaskPayload error and re-decrypts when session key becomes active', async () => {
       const patchSpy = vi
         .spyOn(gatewayClient, 'patchTask')
-        .mockRejectedValueOnce(new Error('Patch failed'));
+        .mockRejectedValue(new Error('Patch failed'));
+      const updateSpy = vi
+        .spyOn(gatewayClient, 'updateTask')
+        .mockRejectedValue(new Error('Patch failed'));
       ClientCryptoService.logout();
 
       const { result, rerender } = renderHook(({ hasKey }) => useTasks([], hasKey), {
@@ -547,6 +550,7 @@ describe('Reactive State Hooks', () => {
         expect(result.current.syncError).toBe('Patch failed');
       });
       patchSpy.mockRestore();
+      updateSpy.mockRestore();
 
       // Clear unsynced via successful PATCH on a task that is already unsynced
       const patchOkSpy = vi.spyOn(gatewayClient, 'updateTask').mockResolvedValueOnce(task);
