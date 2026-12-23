@@ -36,10 +36,16 @@ export const VaultView: React.FC<VaultViewProps> = ({
     isLoading,
     isUploading,
     error,
+    pendingUploads,
+    pendingMetadata,
+    isSyncingQueue,
+    queueStatus,
     uploadDocument,
     updateDocumentMetadata,
     deleteDocument,
     decryptDocumentBytes,
+    retryPendingUpload,
+    discardPendingUpload,
   } = useVaultDocuments(hasActiveKey);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -266,8 +272,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               marginBottom: '1rem',
             }}
           >
-            Vault is locked. Unlock your DEK or initialize a session key in Privacy Lab / Settings
-            to encrypt or view documents.
+            Vault is locked. Unlock your DEK or initialize a session key in Settings to encrypt or
+            view documents.
           </div>
         )}
 
@@ -287,6 +293,135 @@ export const VaultView: React.FC<VaultViewProps> = ({
           >
             {error}
           </div>
+        )}
+
+        {(pendingUploads.length > 0 || queueStatus) && (
+          <section
+            aria-label="Offline encrypted upload queue"
+            data-testid="offline-upload-queue"
+            style={{
+              padding: '0.85rem 1rem',
+              borderRadius: '8px',
+              backgroundColor: 'var(--oscar-warning-bg)',
+              border: '1px solid var(--oscar-warning-border)',
+              color: 'var(--oscar-warning-text)',
+              fontSize: '0.84rem',
+              marginBottom: '1rem',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.65rem',
+            }}
+          >
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                flexWrap: 'wrap',
+                gap: '0.5rem',
+              }}
+            >
+              <strong>Offline Upload Queue ({pendingUploads.length} pending)</strong>
+              {queueStatus && (
+                <span role="status" data-testid="offline-queue-status">
+                  {queueStatus}
+                </span>
+              )}
+            </div>
+
+            {pendingUploads.length > 0 && (
+              <ul
+                style={{
+                  listStyle: 'none',
+                  margin: 0,
+                  padding: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.5rem',
+                }}
+              >
+                {pendingUploads.map((entry) => {
+                  const meta = hasActiveKey ? pendingMetadata[entry.id] : undefined;
+                  const displayTitle = meta ? meta.title : `Encrypted Upload (${entry.id})`;
+                  return (
+                    <li
+                      key={entry.id}
+                      data-testid={`pending-upload-item-${entry.id}`}
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        flexWrap: 'wrap',
+                        gap: '0.5rem',
+                        padding: '0.6rem 0.75rem',
+                        borderRadius: '6px',
+                        backgroundColor: 'var(--oscar-surface)',
+                        border: '1px solid var(--oscar-border)',
+                        color: 'var(--oscar-text)',
+                      }}
+                    >
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.15rem' }}>
+                        <span style={{ fontWeight: 600 }}>{displayTitle}</span>
+                        <span
+                          style={{
+                            fontSize: '0.75rem',
+                            color: 'var(--oscar-text-muted)',
+                          }}
+                        >
+                          Retries: {entry.retryCount}
+                          {entry.lastError ? ` • Last error: ${entry.lastError}` : ''}
+                        </span>
+                      </div>
+                      <div style={{ display: 'flex', gap: '0.45rem' }}>
+                        <button
+                          type="button"
+                          disabled={isSyncingQueue || !hasActiveKey}
+                          onClick={() => void retryPendingUpload(entry.id)}
+                          className="oscar-btn"
+                          style={{
+                            padding: '0.35rem 0.7rem',
+                            borderRadius: '6px',
+                            border: 'none',
+                            backgroundColor:
+                              isSyncingQueue || !hasActiveKey
+                                ? 'var(--oscar-surface-elevated)'
+                                : 'var(--oscar-primary)',
+                            color:
+                              isSyncingQueue || !hasActiveKey
+                                ? 'var(--oscar-text-muted)'
+                                : 'var(--oscar-primary-text)',
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                            cursor: isSyncingQueue || !hasActiveKey ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          Retry Sync
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSyncingQueue}
+                          onClick={() => void discardPendingUpload(entry.id)}
+                          className="oscar-btn"
+                          style={{
+                            padding: '0.35rem 0.7rem',
+                            borderRadius: '6px',
+                            border: '1px solid var(--oscar-danger-border)',
+                            backgroundColor: 'var(--oscar-danger-bg)',
+                            color: 'var(--oscar-danger-text)',
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                            cursor: isSyncingQueue ? 'not-allowed' : 'pointer',
+                          }}
+                        >
+                          Discard
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </section>
         )}
 
         <form

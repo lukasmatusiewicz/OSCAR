@@ -16,6 +16,7 @@ import { logger } from '../utils/logger';
 const PRF_SALT_BYTES = 32;
 const PBKDF2_SALT_BYTES = 16;
 const HKDF_INFO = 'oscar-vault-kek-v1';
+export const PBKDF2_MAX_ITERATIONS = 10_000_000;
 
 export interface VaultKeyDependencies {
   crypto?: Crypto;
@@ -441,6 +442,15 @@ export class VaultKeyService {
   ): Promise<Uint8Array> {
     if (!passphrase) {
       throw new Error('Recovery passphrase is required');
+    }
+    if (
+      !Number.isInteger(slot.iterations) ||
+      slot.iterations < PBKDF2_MIN_ITERATIONS ||
+      slot.iterations > PBKDF2_MAX_ITERATIONS
+    ) {
+      throw new Error(
+        `Invalid PBKDF2 iteration count: must be an integer between ${PBKDF2_MIN_ITERATIONS} and ${PBKDF2_MAX_ITERATIONS}`,
+      );
     }
     const cryptoObj = getCrypto(deps);
     const salt = fromBase64(slot.salt);
