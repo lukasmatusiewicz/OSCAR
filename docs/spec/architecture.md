@@ -340,3 +340,6 @@ Building on the `v1.5` Confidential Document Vault foundation, OSCAR's `v2.0` ro
 3. **Strict Grounded RAG Contract (v2.0):**
    - Every RAG answer MUST cite `{ documentTitle, chapterTitle, pageNumber / paragraph }` strictly from retrieved chunks.
    - When supporting evidence is absent in the retrieved context, the assistant MUST explicitly refuse ungrounded guessing rather than synthesizing unverified claims.
+4. **Optional `"Check with Tier-2 (ONNX NER)"` Preview in `Privacy Lab` (v2.0):**
+   - Planned opt-in button in `Privacy Lab` allowing the user to preview ML-based NER detections alongside the local Tier-1 inspector.
+   - When invoked, text is sent strictly to the user's own scale-to-zero `2 GiB RAM` Cloud Run worker—with no database persistence and no outbound Gemini API call—preserving the zero-persistence inspection boundary.
