@@ -1419,12 +1419,17 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
-  const secretAssignmentRegex =
-    /(?<![\p{L}\p{N}])(?:password|passwd|secret|api[_-]?key)\s*[:=]\s*("[^"\r\n]+"|'[^'\r\n]+'|[^\s,;]+(?<!\.))/giu;
+  const secretModifiers =
+    '(?:(?:super|tajne|prywatne|geheimes|geheim|moje|nowe|my|new|secret|private)[ \\t]+){0,2}';
+  const secretLabels =
+    '(?:hasło|haslo|passwort|kennwort|password|passwd|pass|pwd|secret|pin|token|klucz|api[_-]?key)';
+  const secretAssignmentRegex = new RegExp(
+    `(?<![\\p{L}\\p{N}])${secretModifiers}${secretLabels}[ \\t]*[:=][ \\t]*("[^"\\r\\n]+"|'[^'\\r\\n]+'|[^\\s,;]+(?<!\\.))`,
+    'giu',
+  );
   for (const m of normalized.matchAll(secretAssignmentRegex)) {
     if (m.index !== undefined && m[1]) {
-      const valOffset = m[0].lastIndexOf(m[1]);
-      const valStart = m.index + valOffset;
+      const valStart = m.index + m[0].length - m[1].length;
       pushMappedMatch('SECRET_KEY', valStart, valStart + m[1].length);
     }
   }
@@ -1432,9 +1437,27 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   // 2. IBAN (Priority 2, case-insensitive giu, MOD-97 validated, alphanumeric BBANs & hyphen/space separators)
   const ibanRegex =
     /(?<![\p{L}\p{N}])[a-z]{2}[0-9]{2}(?:[ -]?[a-z0-9]{4}){2,7}(?:[ -]?[a-z0-9]{1,4})?(?![\p{L}\p{N}])/giu;
+  const ibanShapeSpans: Array<{ start: number; end: number }> = [];
   for (const m of normalized.matchAll(ibanRegex)) {
-    if (m.index !== undefined && isValidIban(m[0])) {
-      pushMappedMatch('IBAN', m.index, m.index + m[0].length);
+    if (m.index !== undefined) {
+      const compact = m[0].replace(/[ -]/g, '');
+      if (compact.length >= 15) {
+        ibanShapeSpans.push({ start: m.index, end: m.index + m[0].length });
+      }
+      let candidate = m[0];
+      let matchedIban: string | null = null;
+      while (candidate.replace(/[ -]/g, '').length >= 15) {
+        if (isValidIban(candidate)) {
+          matchedIban = candidate;
+          break;
+        }
+        const trimmed = candidate.replace(/[ -][a-z0-9]+$/iu, '');
+        if (trimmed === candidate) break;
+        candidate = trimmed;
+      }
+      if (matchedIban !== null) {
+        pushMappedMatch('IBAN', m.index, m.index + matchedIban.length);
+      }
     }
   }
 
@@ -2131,8 +2154,33 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return true;
     if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(trimmed)) return true;
     if (/^\d{1,2}\/\d{1,2}\/\d{2,4}$/.test(trimmed)) return true;
+    if (/^\d{2}-\d{3}$/.test(trimmed)) return true;
+    if (ibanShapeSpans.some((span) => start < span.end && end > span.start)) return true;
 
     const hasExplicitPhoneCue = hasPhoneCueBefore(start) || /^\s*(?:\+|00)/.test(trimmed);
+
+    // Reject postal-code candidates (PL XX-XXX overlap or 4-5 digit EU/DE PLZ before a city name)
+    if (!hasExplicitPhoneCue) {
+      const postalWinStart = Math.max(0, start - 6);
+      const postalWinEnd = Math.min(normalized.length, end + 6);
+      const postalWindow = normalized.slice(postalWinStart, postalWinEnd);
+      for (const pm of postalWindow.matchAll(/(?<!\d)\d{2}-\d{3}(?!\d)/g)) {
+        if (pm.index !== undefined) {
+          const pStart = postalWinStart + pm.index;
+          const pEnd = pStart + pm[0].length;
+          if (start < pEnd && end > pStart) return true;
+        }
+      }
+      if (/^\d{4,5}$/.test(trimmed)) {
+        const hasLeadingAddressCommaOrNumber = /(?:,\s*|\b\d+[a-zA-Z]?\s+)$/u.test(
+          normalized.slice(Math.max(0, start - 16), start),
+        );
+        const hasTrailingCity = /^\s+\p{Lu}[\p{L}'-]+/u.test(
+          normalized.slice(end, Math.min(normalized.length, end + 32)),
+        );
+        if (hasLeadingAddressCommaOrNumber && hasTrailingCity) return true;
+      }
+    }
 
     // Dotted build/version strings (3+ dots / 4+ numeric segments, or 2+ dots with version context)
     let dotRunStart = start;
@@ -2582,20 +2630,45 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   ];
   const streetPostfixes = streetPostfixWords.join('|');
 
-  const germanCompoundStreetPattern = `${U_LEFT}[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)\\s+\\d+[a-zA-Z]?(?:[/-]\\d+)?${U_RIGHT}`;
-  const streetPattern1 = `${U_LEFT}(?:\\d+[a-zA-Z]?[\\s,]+)?(?:${streetPrefixes})\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+(?:\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+){0,2}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?`;
-  const streetPattern2 = `${U_LEFT}\\p{Lu}[\\p{L}'-]*(?:straße|strasse)${U_RIGHT}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?`;
-  const streetPattern3 = `${U_LEFT}\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+)?\\s+(?:${streetPostfixes})(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${U_RIGHT}`;
-  const streetPattern4 = `${U_LEFT}\\d+\\s+\\p{Lu}[\\p{L}'-]+\\s+(?:${streetPostfixes})${U_RIGHT}`;
+  const postalCitySuffix =
+    "(?:\\s*,\\s*(?:\\d{2}-\\d{3}|\\d{4,5})\\s+\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+){0,2})?";
+
+  const germanCompoundStreetPattern = `${U_LEFT}[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern1 = `${U_LEFT}(?:\\d+[a-zA-Z]?[\\s,]+)?(?:${streetPrefixes})\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+(?:\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+){0,2}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}`;
+  const streetPattern2 = `${U_LEFT}\\p{Lu}[\\p{L}'-]*(?:straße|strasse)${U_RIGHT}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}`;
+  const streetPattern3 = `${U_LEFT}\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+)?\\s+(?:${streetPostfixes})(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern4 = `${U_LEFT}\\d+\\s+\\p{Lu}[\\p{L}'-]+\\s+(?:${streetPostfixes})${postalCitySuffix}${U_RIGHT}`;
 
   const addressRegex = new RegExp(
     `(?:${germanCompoundStreetPattern}|${streetPattern1}|${streetPattern2}|${streetPattern4}|${streetPattern3}|${cityPattern})`,
     'gu',
   );
 
+  const addressSpans: Array<{ startIndex: number; endIndex: number }> = [];
   for (const m of normalized.matchAll(addressRegex)) {
     if (m.index !== undefined) {
-      pushMappedMatch('ADDRESS', m.index, m.index + m[0].length);
+      const span = toOrigSpan(m.index, m.index + m[0].length);
+      if (span) {
+        addressSpans.push({ startIndex: span.startIndex, endIndex: span.endIndex });
+        matches.push({ type: 'ADDRESS', ...span });
+      }
+    }
+  }
+
+  // Drop PERSON candidates strictly wrapped inside a broader ADDRESS span (e.g. multi-word cities after postal code)
+  if (addressSpans.length > 0) {
+    for (let i = matches.length - 1; i >= 0; i--) {
+      const entry = matches[i];
+      if (entry.type !== 'PERSON') continue;
+      const wrappedByAddress = addressSpans.some(
+        (addr) =>
+          addr.startIndex <= entry.startIndex &&
+          addr.endIndex >= entry.endIndex &&
+          (addr.startIndex < entry.startIndex || addr.endIndex > entry.endIndex),
+      );
+      if (wrappedByAddress) {
+        matches.splice(i, 1);
+      }
     }
   }
 
