@@ -39,5 +39,7 @@ USER node
 
 EXPOSE 8080
 
+WORKDIR /app/server
+
 # server/tsconfig.json uses noEmit: true; run via tsx CLI to preserve exact parity with `server/package.json` start script
-CMD ["node", "server/node_modules/tsx/dist/cli.mjs", "server/src/index.ts"]
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "src/index.ts"]

@@ -426,9 +426,12 @@ export const VaultView: React.FC<VaultViewProps> = ({
                 border: 'none',
                 backgroundColor:
                   !hasActiveKey || !selectedFile || isUploading
-                    ? '#64748b'
+                    ? 'var(--oscar-surface-elevated)'
                     : 'var(--oscar-primary)',
-                color: 'var(--oscar-primary-text)',
+                color:
+                  !hasActiveKey || !selectedFile || isUploading
+                    ? 'var(--oscar-text-muted)'
+                    : 'var(--oscar-primary-text)',
                 fontWeight: 600,
                 fontSize: '0.875rem',
                 cursor: !hasActiveKey || !selectedFile || isUploading ? 'not-allowed' : 'pointer',
@@ -600,7 +603,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       style={{
                         padding: '0.4rem',
                         borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
+                        border: '1px solid var(--oscar-border-strong)',
+                        backgroundColor: 'var(--oscar-surface)',
+                        color: 'var(--oscar-text)',
                       }}
                     />
                     <input
@@ -612,7 +617,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       style={{
                         padding: '0.4rem',
                         borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
+                        border: '1px solid var(--oscar-border-strong)',
+                        backgroundColor: 'var(--oscar-surface)',
+                        color: 'var(--oscar-text)',
                       }}
                     />
                     <input
@@ -624,7 +631,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                       style={{
                         padding: '0.4rem',
                         borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
+                        border: '1px solid var(--oscar-border-strong)',
+                        backgroundColor: 'var(--oscar-surface)',
+                        color: 'var(--oscar-text)',
                       }}
                     />
                     <div style={{ display: 'flex', gap: '0.5rem' }}>
@@ -634,8 +643,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
                           padding: '0.35rem 0.75rem',
                           borderRadius: '6px',
                           border: 'none',
-                          backgroundColor: '#2563eb',
-                          color: '#ffffff',
+                          backgroundColor: 'var(--oscar-primary)',
+                          color: 'var(--oscar-primary-text)',
                           fontWeight: 600,
                           fontSize: '0.8rem',
                           cursor: 'pointer',
@@ -649,9 +658,9 @@ export const VaultView: React.FC<VaultViewProps> = ({
                         style={{
                           padding: '0.35rem 0.75rem',
                           borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          backgroundColor: '#f8fafc',
-                          color: '#334155',
+                          border: '1px solid var(--oscar-border-strong)',
+                          backgroundColor: 'var(--oscar-surface-muted)',
+                          color: 'var(--oscar-text)',
                           fontWeight: 600,
                           fontSize: '0.8rem',
                           cursor: 'pointer',

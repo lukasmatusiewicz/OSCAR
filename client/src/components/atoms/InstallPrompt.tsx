@@ -90,9 +90,9 @@ export const InstallPrompt: React.FC<InstallPromptProps> = ({
       aria-label="Install OSCAR App"
       className={`oscar-install-button ${className}`.trim()}
       style={{
-        backgroundColor: '#0f172a',
-        color: '#38bdf8',
-        border: '1px solid #1e293b',
+        backgroundColor: 'var(--oscar-surface-muted)',
+        color: 'var(--oscar-info-text)',
+        border: '1px solid var(--oscar-info-border)',
         fontWeight: 600,
         fontSize: '0.75rem',
         boxShadow: '0 1px 2px rgba(0,0,0,0.05)',
