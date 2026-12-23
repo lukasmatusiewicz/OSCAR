@@ -288,10 +288,10 @@ export const PrivacyLabView: React.FC = () => {
             value={inputText}
             onChange={(event) => setInputText(event.target.value)}
             placeholder="Paste or type sample text to inspect Tier-1 masking locally..."
-            rows={10}
+            rows={6}
             style={{
               width: '100%',
-              minHeight: '220px',
+              minHeight: '160px',
               resize: 'vertical',
               padding: '0.75rem',
               borderRadius: '8px',
@@ -364,7 +364,7 @@ export const PrivacyLabView: React.FC = () => {
             aria-live="polite"
             style={{
               flex: 1,
-              minHeight: '220px',
+              minHeight: '160px',
               padding: '0.75rem',
               borderRadius: '8px',
               border: '1px solid var(--oscar-border)',

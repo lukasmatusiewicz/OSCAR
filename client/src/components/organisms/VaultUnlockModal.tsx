@@ -173,9 +173,9 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
                     padding: '0.65rem 1rem',
                     fontSize: '0.875rem',
                     fontWeight: 600,
-                    color: '#ffffff',
-                    backgroundColor: '#0284c7',
-                    border: '1px solid #0369a1',
+                    color: 'var(--oscar-primary-text)',
+                    backgroundColor: 'var(--oscar-primary)',
+                    border: '1px solid var(--oscar-primary-active)',
                     borderRadius: '8px',
                     cursor: isUnlocking ? 'not-allowed' : 'pointer',
                   }}
