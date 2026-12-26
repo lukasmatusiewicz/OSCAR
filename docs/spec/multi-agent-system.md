@@ -194,6 +194,12 @@ Every defect fix discovered via manual testing, browser E2E, or security audit M
 2. **CI Enforcement:** All regression tests must live in the appropriate CI-executed suite (`server/tests/`, `client/tests/`, `tests/firestore/`, or `e2e/`) and pass under CI before PR handover.
 3. **Holdout Isolation:** If a fix responds to a `.eval-harness/` failure, Makers remain bound by §4.7 Context Blindness and must not read or modify `.eval-harness/*.holdout.spec.ts`.
 
+### 4.12 Post-Feature-PR Docs Drift Check
+Complementing the heavier milestone and release audit in §4.4, a lightweight **Post-Feature-PR Docs Drift Check** runs after every PR that adds or modifies a user-facing feature:
+1. **Read-Only Audit:** The Master Orchestrator dispatches the read-only `Documentation & Claims Auditor` after feature implementation and verification complete (prior to handover).
+2. **Scope of Check:** Verify parity across `README.md` (`Overview`, `Architecture` diagrams, E2E descriptions, and `Quickstart`/`.env` variables) and `docs/spec/codebase-map.md`.
+3. **Gate Enforcement:** Blocking findings—including stale feature claims, missing environment variables, or inaccurate E2E/tree entries—must be resolved before PR handover.
+
 ---
 
 ## 5. Constitutional Guardrails & Autonomous Rule Enforcement (Anti-Sycophancy)
