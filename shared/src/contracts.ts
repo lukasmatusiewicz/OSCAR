@@ -713,3 +713,91 @@ export const ChunkSearchResultSchema = z.object({
 });
 
 export type ChunkSearchResult = z.infer<typeof ChunkSearchResultSchema>;
+
+// ==========================================
+// 10. Strict Grounded RAG & Vision Contracts (v2.0 Step A2)
+// ==========================================
+
+export const RAG_MAX_CHUNK_TEXT_LENGTH = 2_000;
+export const RAG_MAX_QUESTION_LENGTH = 500;
+export const RAG_MAX_CHUNKS = 6;
+export const VISION_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+const STRICT_BASE64_REGEX = /^[A-Za-z0-9+/]+={0,2}$/;
+
+function getDecodedBase64Bytes(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
+}
+
+export const RagChunkInputSchema = z.object({
+  chunkId: z.string().min(1).max(120),
+  documentTitle: z.string().trim().min(1).max(200),
+  chapterTitle: z.string().trim().min(1).max(300).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  paragraphIndex: z.number().int().nonnegative(),
+  text: z.string().min(1).max(RAG_MAX_CHUNK_TEXT_LENGTH),
+});
+
+export type RagChunkInput = z.infer<typeof RagChunkInputSchema>;
+
+export const RagAskRequestSchema = z.object({
+  question: z.string().trim().min(1).max(RAG_MAX_QUESTION_LENGTH),
+  chunks: z.array(RagChunkInputSchema).min(1).max(RAG_MAX_CHUNKS),
+});
+
+export type RagAskRequest = z.infer<typeof RagAskRequestSchema>;
+
+export const RagCitationSchema = z.object({
+  chunkId: z.string().min(1).max(120),
+  documentTitle: z.string().trim().min(1).max(200),
+  chapterTitle: z.string().trim().min(1).max(300).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  paragraphIndex: z.number().int().nonnegative(),
+  quote: z.string().min(1).max(600),
+});
+
+export type RagCitation = z.infer<typeof RagCitationSchema>;
+
+export const RagAskResponseSchema = z.object({
+  answer: z.string().min(1).max(4000),
+  grounded: z.boolean(),
+  refused: z.boolean(),
+  citations: z.array(RagCitationSchema),
+  modelId: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+  provenance: z.literal('GEMINI_FLASH'),
+});
+
+export type RagAskResponse = z.infer<typeof RagAskResponseSchema>;
+
+export const VisionPageRequestSchema = z.object({
+  documentTitle: z.string().trim().min(1).max(200),
+  pageNumber: z.number().int().positive(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg']).default('image/png'),
+  imageBase64: z
+    .string()
+    .min(1, 'Image base64 data must not be empty')
+    .refine((val) => val.length % 4 === 0 && STRICT_BASE64_REGEX.test(val), {
+      message: 'Image data must be a valid strict base64 string',
+    })
+    .refine((val) => getDecodedBase64Bytes(val) <= VISION_MAX_IMAGE_BYTES, {
+      message: `Decoded image exceeds maximum size of ${VISION_MAX_IMAGE_BYTES} bytes (2 MB)`,
+    }),
+  question: z.string().trim().min(1).max(RAG_MAX_QUESTION_LENGTH).optional(),
+  consentConfirmed: z.literal(true),
+});
+
+export type VisionPageRequest = z.infer<typeof VisionPageRequestSchema>;
+export type VisionPageRequestInput = z.input<typeof VisionPageRequestSchema>;
+
+export const VisionPageResponseSchema = z.object({
+  extractedText: z.string().max(10_000),
+  answer: z.string().max(4000).optional(),
+  documentTitle: z.string().trim().min(1).max(200),
+  pageNumber: z.number().int().positive(),
+  modelId: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+});
+
+export type VisionPageResponse = z.infer<typeof VisionPageResponseSchema>;
