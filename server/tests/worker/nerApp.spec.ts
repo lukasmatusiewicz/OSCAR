@@ -78,6 +78,48 @@ describe('nerPipeline normalization helpers', () => {
       { type: 'MISC', text: 'token', start: 4, end: 5, score: 0.5 },
     ]);
   });
+
+  it('infers sequential offsets when v4 outputs omit start and end', () => {
+    const source = 'Karol met Anna Szymczak and Karol again with bonn team.';
+    const raw = [
+      { entity_group: 'PER', score: 0.99, word: 'Karol' },
+      { entity_group: 'PER', score: 0.98, word: 'Anna Szymczak' },
+      // Repeated occurrence resolves to the second non-overlapping span
+      { entity_group: 'PER', score: 0.97, word: 'Karol' },
+      // Case-insensitive fallback preserves original sourceText casing
+      { entity_group: 'LOC', score: 0.95, word: 'BONN' },
+      // Unmatchable word is skipped safely
+      { entity_group: 'ORG', score: 0.9, word: 'NonExistent Corp' },
+      // Missing/empty word with null/undefined offsets is skipped safely
+      { entity_group: 'PER', score: 0.9, start: null, end: null, word: '   ' },
+      { entity_group: 'PER', score: 0.9 },
+      // Partially present start/end is skipped safely
+      { entity_group: 'PER', score: 0.9, start: 0, word: 'Karol' },
+      { entity_group: 'PER', score: 0.9, end: 5, word: 'Karol' },
+    ];
+
+    expect(normalizeNerOutputs(raw, source)).toEqual([
+      { type: 'PER', text: 'Karol', start: 0, end: 5, score: 0.99 },
+      { type: 'PER', text: 'Anna Szymczak', start: 10, end: 23, score: 0.98 },
+      { type: 'PER', text: 'Karol', start: 28, end: 33, score: 0.97 },
+      { type: 'LOC', text: 'bonn', start: 45, end: 49, score: 0.95 },
+    ]);
+  });
+
+  it('advances search cursor across explicit spans before matching spanless tokens', () => {
+    const source = 'Eva called Eva at ACME.';
+    const raw = [
+      { entity_group: 'PER', start: 0, end: 3, score: 0.99, word: 'Eva' },
+      { entity_group: 'PER', score: 0.95, word: 'Eva' },
+      { entity_group: 'ORG', score: 0.92, word: 'acme' },
+    ];
+
+    expect(normalizeNerOutputs(raw, source)).toEqual([
+      { type: 'PER', text: 'Eva', start: 0, end: 3, score: 0.99 },
+      { type: 'PER', text: 'Eva', start: 11, end: 14, score: 0.95 },
+      { type: 'ORG', text: 'ACME', start: 18, end: 22, score: 0.92 },
+    ]);
+  });
 });
 
 describe('createNerWorkerApp', () => {

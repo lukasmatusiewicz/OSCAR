@@ -65,6 +65,7 @@ export function normalizeNerOutputs(raw: unknown, sourceText: string): NerEntity
   }
 
   const entities: NerEntity[] = [];
+  let searchCursor = 0;
 
   for (const item of raw) {
     if (!item || typeof item !== 'object') {
@@ -83,25 +84,61 @@ export function normalizeNerOutputs(raw: unknown, sourceText: string): NerEntity
       continue;
     }
 
-    if (
-      typeof token.start !== 'number' ||
-      typeof token.end !== 'number' ||
-      !Number.isInteger(token.start) ||
-      !Number.isInteger(token.end)
-    ) {
-      continue;
-    }
-
-    if (token.start < 0 || token.end <= token.start || token.end > sourceText.length) {
-      continue;
-    }
-
     if (typeof token.score !== 'number' || !Number.isFinite(token.score)) {
       continue;
     }
 
+    const hasStart = token.start !== undefined && token.start !== null;
+    const hasEnd = token.end !== undefined && token.end !== null;
+
+    let start: number;
+    let end: number;
+
+    if (!hasStart && !hasEnd) {
+      const candidate = typeof token.word === 'string' ? token.word.trim() : '';
+      if (candidate.length === 0) {
+        continue;
+      }
+
+      let idx = sourceText.indexOf(candidate, searchCursor);
+      if (idx === -1) {
+        const relativeIdx = sourceText
+          .slice(searchCursor)
+          .toLowerCase()
+          .indexOf(candidate.toLowerCase());
+        if (relativeIdx !== -1) {
+          idx = searchCursor + relativeIdx;
+        }
+      }
+
+      if (idx === -1 || idx + candidate.length > sourceText.length) {
+        continue;
+      }
+
+      start = idx;
+      end = idx + candidate.length;
+      searchCursor = end;
+    } else {
+      if (
+        typeof token.start !== 'number' ||
+        typeof token.end !== 'number' ||
+        !Number.isInteger(token.start) ||
+        !Number.isInteger(token.end)
+      ) {
+        continue;
+      }
+
+      if (token.start < 0 || token.end <= token.start || token.end > sourceText.length) {
+        continue;
+      }
+
+      start = token.start;
+      end = token.end;
+      searchCursor = Math.max(searchCursor, end);
+    }
+
     const clampedScore = Math.min(1, Math.max(0, token.score));
-    const sliced = sourceText.slice(token.start, token.end);
+    const sliced = sourceText.slice(start, end);
     const wordFallback = typeof token.word === 'string' ? token.word.trim() : '';
     const text = sliced.trim().length > 0 ? sliced : wordFallback;
 
@@ -112,8 +149,8 @@ export function normalizeNerOutputs(raw: unknown, sourceText: string): NerEntity
     entities.push({
       type,
       text,
-      start: token.start,
-      end: token.end,
+      start,
+      end,
       score: clampedScore,
     });
   }
