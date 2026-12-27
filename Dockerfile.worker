@@ -1,0 +1,64 @@
+# Multi-stage production Dockerfile for OSCAR Tier-2 ONNX NER Worker (Google Cloud Run)
+
+# Stage 1: Install dependencies, verify TypeScript compilation, and optionally preload ONNX model
+FROM node:24-slim AS builder
+
+ARG NER_MODEL_ID=Xenova/bert-base-multilingual-cased-ner-hrl
+ARG NER_CACHE_DIR=/app/.cache/transformers
+ARG PRELOAD_NER_MODEL=false
+
+WORKDIR /app
+
+# Copy manifests first for better layer caching
+COPY package.json ./
+COPY server/package.json server/package-lock.json ./server/
+COPY shared/package.json ./shared/
+
+RUN npm --prefix server ci
+
+# Copy shared and server source for typechecking and runtime
+COPY shared/ ./shared/
+COPY server/ ./server/
+
+RUN npm --prefix shared run typecheck && npm --prefix server run build
+
+# Ensure cache directory always exists and optionally pre-download the quantized ONNX model
+RUN mkdir -p "${NER_CACHE_DIR}" && \
+  if [ "${PRELOAD_NER_MODEL}" = "true" ]; then \
+    NER_MODEL_ID="${NER_MODEL_ID}" NER_CACHE_DIR="${NER_CACHE_DIR}" \
+    node --input-type=module -e "\
+      import { env, pipeline } from '/app/server/node_modules/@huggingface/transformers/dist/transformers.node.mjs'; \
+      env.cacheDir = process.env.NER_CACHE_DIR; \
+      env.allowRemoteModels = true; \
+      await pipeline('token-classification', process.env.NER_MODEL_ID); \
+    "; \
+  fi
+
+# Stage 2: Minimal non-root runtime image
+FROM node:24-slim AS runner
+
+ARG NER_MODEL_ID=Xenova/bert-base-multilingual-cased-ner-hrl
+ARG NER_CACHE_DIR=/app/.cache/transformers
+
+ENV NODE_ENV=production
+ENV PORT=8080
+ENV NER_MODEL_ID=${NER_MODEL_ID}
+ENV NER_CACHE_DIR=${NER_CACHE_DIR}
+
+WORKDIR /app
+
+COPY --chown=node:node package.json ./
+COPY --chown=node:node --from=builder /app/server/node_modules ./server/node_modules
+COPY --chown=node:node --from=builder /app/server/package.json ./server/package.json
+COPY --chown=node:node --from=builder /app/server/tsconfig.json ./server/tsconfig.json
+COPY --chown=node:node --from=builder /app/server/src ./server/src
+COPY --chown=node:node --from=builder /app/shared ./shared
+COPY --chown=node:node --from=builder ${NER_CACHE_DIR} ${NER_CACHE_DIR}
+
+USER node
+
+EXPOSE 8080
+
+WORKDIR /app/server
+
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "src/worker/index.ts"]
