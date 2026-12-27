@@ -106,25 +106,25 @@ describe('VaultView', () => {
     fireEvent.click(screen.getByTestId('vault-upload-btn'));
 
     await waitFor(() => {
-      expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Tax Return 2025' })).toBeInTheDocument();
     });
     expect(screen.getByText('#tax')).toBeInTheDocument();
     expect(screen.getByText('#2025')).toBeInTheDocument();
 
     // Filter by Finance collection pill
     fireEvent.click(screen.getByRole('button', { name: 'Finance' }));
-    expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tax Return 2025' })).toBeInTheDocument();
 
     // Filter by General -> hidden
     fireEvent.click(screen.getByRole('button', { name: 'General' }));
-    expect(screen.queryByText('Tax Return 2025')).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Tax Return 2025' })).not.toBeInTheDocument();
 
     // Reset to All & search
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
     fireEvent.change(screen.getByLabelText(/search vault documents/i), {
       target: { value: 'Tax Return' },
     });
-    expect(screen.getByText('Tax Return 2025')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Tax Return 2025' })).toBeInTheDocument();
 
     // View (RAM) -> opens PdfViewerModal and revokes URL on close
     fireEvent.click(screen.getByRole('button', { name: /view \(ram\)/i }));
@@ -147,7 +147,7 @@ describe('VaultView', () => {
     });
     fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
     await waitFor(() => {
-      expect(screen.getByText('Tax Return 2025 (Final)')).toBeInTheDocument();
+      expect(screen.getByRole('heading', { name: 'Tax Return 2025 (Final)' })).toBeInTheDocument();
     });
 
     // Delete

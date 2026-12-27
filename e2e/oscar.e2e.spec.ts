@@ -124,14 +124,14 @@ test.describe('OSCAR v1.5c Browser E2E Suite', () => {
     expect((await createDocPromise).status()).toBe(HTTP_CREATED);
     expect((await uploadBlobPromise).status()).toBe(HTTP_OK);
 
-    await expect(page.getByText('Q4 Audit Report')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Q4 Audit Report' })).toBeVisible();
     await expect(page.getByText('#audit')).toBeVisible();
 
     // Collection filter: General hides Finance doc, Finance/All shows it
     await page.getByRole('button', { name: 'General', exact: true }).click();
-    await expect(page.getByText('Q4 Audit Report')).toBeHidden();
+    await expect(page.getByRole('heading', { name: 'Q4 Audit Report' })).toBeHidden();
     await page.getByRole('button', { name: 'Finance', exact: true }).click();
-    await expect(page.getByText('Q4 Audit Report')).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Q4 Audit Report' })).toBeVisible();
 
     // Browser-RAM PDF preview: creates Blob URL and revokes it on close
     await page.getByRole('button', { name: /view \(ram\)/i }).click();
