@@ -418,9 +418,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               padding: '0.55rem 1rem',
               fontSize: '0.875rem',
               fontWeight: 600,
-              color: '#ffffff',
-              backgroundColor: '#0284c7',
-              border: '1px solid #0369a1',
+              color: 'var(--oscar-primary-text)',
+              backgroundColor: 'var(--oscar-primary)',
+              border: '1px solid var(--oscar-primary-active)',
               borderRadius: '8px',
               cursor: isBusy ? 'not-allowed' : 'pointer',
             }}
@@ -430,7 +430,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         </div>
 
         {slots.length === 0 ? (
-          <p style={{ margin: 0, fontSize: '0.8125rem', color: '#64748b' }}>
+          <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--oscar-text-subtle)' }}>
             No vault key slots enrolled yet (ephemeral session key mode active).
           </p>
         ) : (
@@ -477,7 +477,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         style={{
                           padding: '0.35rem 0.5rem',
                           fontSize: '0.8125rem',
-                          border: '1px solid #94a3b8',
+                          border: '1px solid var(--oscar-border-strong)',
                           borderRadius: '6px',
                         }}
                       />
@@ -490,9 +490,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           fontSize: '0.75rem',
                           fontWeight: 600,
                           borderRadius: '6px',
-                          border: '1px solid #0284c7',
-                          backgroundColor: '#0284c7',
-                          color: '#ffffff',
+                          border: '1px solid var(--oscar-primary-active)',
+                          backgroundColor: 'var(--oscar-primary)',
+                          color: 'var(--oscar-primary-text)',
                           cursor: 'pointer',
                         }}
                       >
@@ -508,8 +508,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                           padding: '0.35rem 0.65rem',
                           fontSize: '0.75rem',
                           borderRadius: '6px',
-                          border: '1px solid #cbd5e1',
-                          backgroundColor: '#ffffff',
+                          border: '1px solid var(--oscar-border-strong)',
+                          backgroundColor: 'var(--oscar-surface)',
+                          color: 'var(--oscar-text)',
                           cursor: 'pointer',
                         }}
                       >
@@ -575,9 +576,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         fontSize: '0.75rem',
                         fontWeight: 600,
                         borderRadius: '6px',
-                        border: '1px solid #cbd5e1',
-                        backgroundColor: '#ffffff',
-                        color: '#1e293b',
+                        border: '1px solid var(--oscar-border-strong)',
+                        backgroundColor: 'var(--oscar-surface)',
+                        color: 'var(--oscar-text)',
                         cursor: 'pointer',
                       }}
                     >
@@ -599,9 +600,13 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       fontSize: '0.75rem',
                       fontWeight: 600,
                       borderRadius: '6px',
-                      border: '1px solid #fecaca',
-                      backgroundColor: canRemoveSlot ? '#fef2f2' : '#f1f5f9',
-                      color: canRemoveSlot ? '#b91c1c' : '#94a3b8',
+                      border: `1px solid ${canRemoveSlot ? 'var(--oscar-danger-border)' : 'var(--oscar-border)'}`,
+                      backgroundColor: canRemoveSlot
+                        ? 'var(--oscar-danger-bg)'
+                        : 'var(--oscar-surface-muted)',
+                      color: canRemoveSlot
+                        ? 'var(--oscar-danger-text)'
+                        : 'var(--oscar-text-subtle)',
                       cursor: isBusy || !canRemoveSlot ? 'not-allowed' : 'pointer',
                     }}
                   >
@@ -794,9 +799,9 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               padding: '0.6rem 1.1rem',
               fontSize: '0.875rem',
               fontWeight: 600,
-              color: '#ffffff',
-              backgroundColor: '#dc2626',
-              border: '1px solid #b91c1c',
+              color: 'var(--oscar-primary-text)',
+              backgroundColor: 'var(--oscar-danger-solid)',
+              border: '1px solid var(--oscar-danger-solid-border)',
               borderRadius: '8px',
               cursor: isBusy ? 'not-allowed' : 'pointer',
             }}

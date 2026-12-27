@@ -643,3 +643,38 @@ export const DocumentResponseSchema = z.object({
 });
 
 export type DocumentResponse = z.infer<typeof DocumentResponseSchema>;
+
+// ==========================================
+// 8. Tier-2 ONNX NER Worker Contracts (v2.0 Step B)
+// ==========================================
+
+export const NER_WORKER_MAX_TEXT_LENGTH = 10_000;
+
+export const NerEntityTypeSchema = z.enum(['PER', 'LOC', 'ORG', 'MISC']);
+export type NerEntityType = z.infer<typeof NerEntityTypeSchema>;
+
+export const NerWorkerRequestSchema = z.object({
+  text: z.string().min(1).max(NER_WORKER_MAX_TEXT_LENGTH),
+});
+export type NerWorkerRequest = z.infer<typeof NerWorkerRequestSchema>;
+
+export const NerEntitySchema = z
+  .object({
+    type: NerEntityTypeSchema,
+    text: z.string().min(1),
+    start: z.number().int().nonnegative(),
+    end: z.number().int().positive(),
+    score: z.number().min(0).max(1),
+  })
+  .refine((entity) => entity.end > entity.start, {
+    message: 'Entity end index must be greater than start index',
+    path: ['end'],
+  });
+export type NerEntity = z.infer<typeof NerEntitySchema>;
+
+export const NerWorkerResponseSchema = z.object({
+  entities: z.array(NerEntitySchema),
+  modelId: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+});
+export type NerWorkerResponse = z.infer<typeof NerWorkerResponseSchema>;
