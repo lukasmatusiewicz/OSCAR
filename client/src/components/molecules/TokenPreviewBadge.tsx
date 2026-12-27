@@ -8,16 +8,66 @@ export interface TokenPreviewBadgeProps {
 }
 
 const TYPE_CONFIG: Record<PIIType, { icon: string; label: string; color: string; bg: string }> = {
-  SECRET_KEY: { icon: '🔑', label: 'Secret Key', color: '#dc2626', bg: '#fef2f2' },
-  IBAN: { icon: '🏦', label: 'IBAN', color: '#b45309', bg: '#fffbeb' },
-  EMAIL: { icon: '📧', label: 'Email', color: '#2563eb', bg: '#eff6ff' },
-  PHONE: { icon: '📱', label: 'Phone', color: '#047857', bg: '#ecfdf5' },
-  AMOUNT_MONEY: { icon: '💰', label: 'Amount', color: '#7c3aed', bg: '#f5f3ff' },
-  PERSON: { icon: '👤', label: 'Person', color: '#d97706', bg: '#fffbeb' },
-  ADDRESS: { icon: '📍', label: 'Address', color: '#0891b2', bg: '#ecfeff' },
-  HEALTH_DATA: { icon: '🩺', label: 'Health Data', color: '#e11d48', bg: '#fff1f2' },
-  NATIONAL_ID: { icon: '🪪', label: 'National ID', color: '#0284c7', bg: '#f0f9ff' },
-  CUSTOMER_ID: { icon: '🏷️', label: 'Customer ID', color: '#4f46e5', bg: '#eef2ff' },
+  SECRET_KEY: {
+    icon: '🔑',
+    label: 'Secret Key',
+    color: 'var(--oscar-danger-text)',
+    bg: 'var(--oscar-danger-bg)',
+  },
+  IBAN: {
+    icon: '🏦',
+    label: 'IBAN',
+    color: 'var(--oscar-warning-text)',
+    bg: 'var(--oscar-warning-bg)',
+  },
+  EMAIL: {
+    icon: '📧',
+    label: 'Email',
+    color: 'var(--oscar-info-text)',
+    bg: 'var(--oscar-info-bg)',
+  },
+  PHONE: {
+    icon: '📱',
+    label: 'Phone',
+    color: 'var(--oscar-success-text)',
+    bg: 'var(--oscar-success-bg)',
+  },
+  AMOUNT_MONEY: {
+    icon: '💰',
+    label: 'Amount',
+    color: 'var(--oscar-warning-text)',
+    bg: 'var(--oscar-warning-bg)',
+  },
+  PERSON: {
+    icon: '👤',
+    label: 'Person',
+    color: 'var(--oscar-info-text)',
+    bg: 'var(--oscar-info-bg)',
+  },
+  ADDRESS: {
+    icon: '📍',
+    label: 'Address',
+    color: 'var(--oscar-info-text)',
+    bg: 'var(--oscar-info-bg)',
+  },
+  HEALTH_DATA: {
+    icon: '🩺',
+    label: 'Health Data',
+    color: 'var(--oscar-danger-text)',
+    bg: 'var(--oscar-danger-bg)',
+  },
+  NATIONAL_ID: {
+    icon: '🪪',
+    label: 'National ID',
+    color: 'var(--oscar-danger-text)',
+    bg: 'var(--oscar-danger-bg)',
+  },
+  CUSTOMER_ID: {
+    icon: '🏷️',
+    label: 'Customer ID',
+    color: 'var(--oscar-warning-text)',
+    bg: 'var(--oscar-warning-bg)',
+  },
 };
 
 export const TokenPreviewBadge: React.FC<TokenPreviewBadgeProps> = ({
@@ -25,7 +75,12 @@ export const TokenPreviewBadge: React.FC<TokenPreviewBadgeProps> = ({
   type,
   className = '',
 }) => {
-  const cfg = TYPE_CONFIG[type] || { icon: '🔒', label: type, color: '#475569', bg: '#f1f5f9' };
+  const cfg = TYPE_CONFIG[type] || {
+    icon: '🔒',
+    label: type,
+    color: 'var(--oscar-text-muted)',
+    bg: 'var(--oscar-surface-muted)',
+  };
 
   return (
     <span

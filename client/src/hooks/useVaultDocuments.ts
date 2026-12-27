@@ -10,6 +10,7 @@ import {
 } from '@oscar/shared';
 import { ClientCryptoService } from '../services/ClientCryptoService';
 import { gatewayClient, GatewayError } from '../services/GatewayClient';
+import { OfflineUploadQueue, type PendingVaultUpload } from '../services/OfflineUploadQueue';
 import { VaultStorageService } from '../services/VaultStorageService';
 import { logger } from '../utils/logger';
 
@@ -39,10 +40,34 @@ function isNotFoundBlobError(err: unknown): boolean {
   return false;
 }
 
+function isBrowserOffline(): boolean {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isTransientNetworkError(err: unknown): boolean {
+  if (err instanceof GatewayError) {
+    return err.status === 0;
+  }
+  if (err instanceof TypeError) {
+    return true;
+  }
+  if (err instanceof Error) {
+    return /failed to fetch|network(?: error| request failed| down)?|load failed|err_internet_disconnected|offline/i.test(
+      err.message,
+    );
+  }
+  return false;
+}
+
+function isConflictError(err: unknown): boolean {
+  return err instanceof GatewayError && err.status === 409;
+}
+
 /**
  * React hook for managing the Confidential Document Vault (v1.5c).
  * Handles client-side encryption/decryption of document metadata and PDF binaries,
- * collection/search filtering, and Vault Lock memory clearing.
+ * zero-knowledge encrypted offline upload queueing, collection/search filtering,
+ * and Vault Lock memory clearing.
  */
 export function useVaultDocuments(hasActiveKey: boolean) {
   const [documents, setDocuments] = useState<EncryptedDocumentEntity[]>([]);
@@ -50,6 +75,12 @@ export function useVaultDocuments(hasActiveKey: boolean) {
     Record<string, DocumentMetadataPayload>
   >({});
   const [undecryptableIds, setUndecryptableIds] = useState<Record<string, boolean>>({});
+  const [pendingUploads, setPendingUploads] = useState<PendingVaultUpload[]>([]);
+  const [pendingMetadata, setPendingMetadata] = useState<Record<string, DocumentMetadataPayload>>(
+    {},
+  );
+  const [isSyncingQueue, setIsSyncingQueue] = useState<boolean>(false);
+  const [queueStatus, setQueueStatus] = useState<string | null>(null);
   const [selectedCollection, setSelectedCollection] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isLoading, setIsLoading] = useState<boolean>(false);
@@ -57,12 +88,48 @@ export function useVaultDocuments(hasActiveKey: boolean) {
   const [error, setError] = useState<string | null>(null);
 
   const isMountedRef = useRef(true);
+  const isSyncingRef = useRef(false);
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
     };
   }, []);
+
+  const decryptPendingEntries = useCallback(async (entries: PendingVaultUpload[]) => {
+    const nextPendingMeta: Record<string, DocumentMetadataPayload> = {};
+    for (const entry of entries) {
+      try {
+        const raw = await ClientCryptoService.decrypt<unknown>(entry.encryptedMetadata);
+        nextPendingMeta[entry.id] = DocumentMetadataPayloadSchema.parse(raw);
+      } catch {
+        // Keep entry queued even if encrypted with a different key; UI shows fallback label.
+      }
+    }
+
+    if (isMountedRef.current) {
+      setPendingMetadata(nextPendingMeta);
+    }
+  }, []);
+
+  const loadPendingQueue = useCallback(async (): Promise<PendingVaultUpload[]> => {
+    try {
+      const entries = await OfflineUploadQueue.list();
+      if (isMountedRef.current) {
+        setPendingUploads(entries);
+      }
+      if (ClientCryptoService.hasSessionKey()) {
+        await decryptPendingEntries(entries);
+      } else if (isMountedRef.current) {
+        setPendingMetadata({});
+      }
+      return entries;
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Failed to load offline upload queue.';
+      logger.warn('useVaultDocuments', `loadPendingQueue failed: ${msg}`);
+      return [];
+    }
+  }, [decryptPendingEntries]);
 
   const decryptDocuments = useCallback(async (docs: EncryptedDocumentEntity[]) => {
     if (!ClientCryptoService.hasSessionKey()) {
@@ -115,14 +182,190 @@ export function useVaultDocuments(hasActiveKey: boolean) {
     }
   }, [decryptDocuments]);
 
+  const uploadSinglePendingEntry = useCallback(
+    async (entry: PendingVaultUpload): Promise<boolean> => {
+      try {
+        try {
+          await gatewayClient.createVaultDocument({
+            id: entry.id,
+            encryptedMetadata: entry.encryptedMetadata,
+          });
+        } catch (metaErr: unknown) {
+          if (!isConflictError(metaErr)) {
+            throw metaErr;
+          }
+        }
+        await VaultStorageService.uploadBlob(entry.id, entry.encryptedBytes);
+        // Remove strictly after BOTH metadata creation and encrypted blob upload succeed.
+        await OfflineUploadQueue.remove(entry.id);
+        return true;
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Failed to sync queued upload.';
+        logger.warn('useVaultDocuments', `Pending upload sync failed for ${entry.id}: ${msg}`);
+        try {
+          await OfflineUploadQueue.updateFailure(entry.id, msg);
+        } catch (queueErr: unknown) {
+          logger.warn(
+            'useVaultDocuments',
+            `Failed to persist retry failure for ${entry.id}: ${
+              queueErr instanceof Error ? queueErr.message : String(queueErr)
+            }`,
+          );
+        }
+        return false;
+      }
+    },
+    [],
+  );
+
+  const syncPendingUploads = useCallback(async (): Promise<{ synced: number; failed: number }> => {
+    if (isSyncingRef.current || !ClientCryptoService.hasSessionKey() || isBrowserOffline()) {
+      return { synced: 0, failed: 0 };
+    }
+
+    isSyncingRef.current = true;
+    if (isMountedRef.current) {
+      setIsSyncingQueue(true);
+    }
+
+    let synced = 0;
+    let failed = 0;
+    try {
+      const entries = await OfflineUploadQueue.list();
+      if (entries.length === 0) {
+        if (isMountedRef.current) {
+          setPendingUploads([]);
+          setPendingMetadata({});
+        }
+        return { synced: 0, failed: 0 };
+      }
+
+      for (const entry of entries) {
+        const ok = await uploadSinglePendingEntry(entry);
+        if (ok) {
+          synced += 1;
+        } else {
+          failed += 1;
+        }
+      }
+
+      await loadPendingQueue();
+      if (synced > 0) {
+        await refreshDocuments();
+      }
+      if (isMountedRef.current) {
+        if (failed === 0 && synced > 0) {
+          setQueueStatus(
+            `Synced ${synced} offline upload${synced === 1 ? '' : 's'} to encrypted vault.`,
+          );
+        } else if (failed > 0) {
+          setQueueStatus(
+            `Synced ${synced}, ${failed} pending upload${failed === 1 ? '' : 's'} failed — will retry when online.`,
+          );
+        }
+      }
+      return { synced, failed };
+    } finally {
+      isSyncingRef.current = false;
+      if (isMountedRef.current) {
+        setIsSyncingQueue(false);
+      }
+    }
+  }, [loadPendingQueue, refreshDocuments, uploadSinglePendingEntry]);
+
+  const retryPendingUpload = useCallback(
+    async (id: string): Promise<boolean> => {
+      if (isSyncingRef.current || !ClientCryptoService.hasSessionKey()) {
+        return false;
+      }
+
+      isSyncingRef.current = true;
+      if (isMountedRef.current) {
+        setIsSyncingQueue(true);
+        setError(null);
+      }
+
+      try {
+        const entries = await OfflineUploadQueue.list();
+        const target = entries.find((entry) => entry.id === id);
+        if (!target) {
+          await loadPendingQueue();
+          return false;
+        }
+        const ok = await uploadSinglePendingEntry(target);
+        await loadPendingQueue();
+        if (ok) {
+          await refreshDocuments();
+          if (isMountedRef.current) {
+            setQueueStatus('Synced queued upload to encrypted vault.');
+          }
+        } else if (isMountedRef.current) {
+          setQueueStatus('Sync failed — upload remains encrypted in the offline queue.');
+        }
+        return ok;
+      } finally {
+        isSyncingRef.current = false;
+        if (isMountedRef.current) {
+          setIsSyncingQueue(false);
+        }
+      }
+    },
+    [loadPendingQueue, refreshDocuments, uploadSinglePendingEntry],
+  );
+
+  const discardPendingUpload = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      await OfflineUploadQueue.remove(id);
+      if (isMountedRef.current) {
+        setPendingUploads((prev) => prev.filter((entry) => entry.id !== id));
+        setPendingMetadata((prev) => {
+          if (!prev[id]) return prev;
+          const next = { ...prev };
+          delete next[id];
+          return next;
+        });
+        setQueueStatus('Discarded queued offline upload.');
+      }
+      return true;
+    } catch (err: unknown) {
+      if (isMountedRef.current) {
+        const msg = err instanceof Error ? err.message : 'Failed to discard queued upload.';
+        setError(msg);
+      }
+      return false;
+    }
+  }, []);
+
   useEffect(() => {
     if (hasActiveKey) {
       void refreshDocuments();
+      void loadPendingQueue().then((entries) => {
+        if (entries.length > 0 && !isBrowserOffline()) {
+          void syncPendingUploads();
+        }
+      });
     } else {
       setDecryptedMetadata({});
       setUndecryptableIds({});
+      setPendingMetadata({});
+      void loadPendingQueue();
     }
-  }, [hasActiveKey, refreshDocuments]);
+  }, [hasActiveKey, refreshDocuments, loadPendingQueue, syncPendingUploads]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') {
+      return undefined;
+    }
+    const handleOnline = () => {
+      if (ClientCryptoService.hasSessionKey()) {
+        void syncPendingUploads();
+      }
+    };
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [syncPendingUploads]);
 
   const uploadDocument = useCallback(
     async (input: UploadVaultDocumentInput): Promise<EncryptedDocumentEntity | null> => {
@@ -154,14 +397,19 @@ export function useVaultDocuments(hasActiveKey: boolean) {
       setError(null);
       const docId = generateEntityId(DOCUMENT_ID_PREFIX);
       let metadataCreated = false;
+      let encryptedMetadataForQueue: PendingVaultUpload['encryptedMetadata'] | null = null;
+      let encryptedBytesForQueue: Uint8Array | null = null;
+      let metadataForQueue: DocumentMetadataPayload | null = null;
+      let createdAtIso = new Date().toISOString();
 
       try {
         const plainBuffer = await file.arrayBuffer();
         const plainBytes = new Uint8Array(plainBuffer);
         const aad = VaultStorageService.getBlobAad(docId);
         const encryptedBytes = await ClientCryptoService.encryptBytes(plainBytes, undefined, aad);
+        encryptedBytesForQueue = encryptedBytes;
 
-        const nowIso = new Date().toISOString();
+        createdAtIso = new Date().toISOString();
         const storagePath = VaultStorageService.getBlobPath(docId);
         const cleanTitle =
           input.title?.trim() ||
@@ -181,11 +429,31 @@ export function useVaultDocuments(hasActiveKey: boolean) {
           mimeType: resolvedMimeType,
           sizeBytes: plainBytes.byteLength,
           storagePath,
-          createdAt: nowIso,
-          updatedAt: nowIso,
+          createdAt: createdAtIso,
+          updatedAt: createdAtIso,
         });
+        metadataForQueue = metadata;
 
         const encryptedMetadata = await ClientCryptoService.encrypt(metadata);
+        encryptedMetadataForQueue = encryptedMetadata;
+
+        if (isBrowserOffline()) {
+          const entry: PendingVaultUpload = {
+            id: docId,
+            encryptedMetadata,
+            encryptedBytes,
+            createdAt: createdAtIso,
+            retryCount: 0,
+          };
+          await OfflineUploadQueue.enqueue(entry);
+          if (isMountedRef.current) {
+            setPendingUploads((prev) => [...prev, entry]);
+            setPendingMetadata((prev) => ({ ...prev, [entry.id]: metadata }));
+            setQueueStatus('Saved offline — encrypted and queued for sync.');
+          }
+          return null;
+        }
+
         const created = await gatewayClient.createVaultDocument({
           id: docId,
           encryptedMetadata,
@@ -200,6 +468,34 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         }
         return created;
       } catch (err: unknown) {
+        if (encryptedMetadataForQueue && encryptedBytesForQueue && isTransientNetworkError(err)) {
+          const entry: PendingVaultUpload = {
+            id: docId,
+            encryptedMetadata: encryptedMetadataForQueue,
+            encryptedBytes: encryptedBytesForQueue,
+            createdAt: createdAtIso,
+            retryCount: 0,
+            lastError: err instanceof Error ? err.message : 'Network unavailable',
+          };
+          try {
+            await OfflineUploadQueue.enqueue(entry);
+            if (isMountedRef.current) {
+              setPendingUploads((prev) => [...prev, entry]);
+              if (metadataForQueue) {
+                setPendingMetadata((prev) => ({ ...prev, [entry.id]: metadataForQueue! }));
+              }
+              setQueueStatus('Saved offline — encrypted and queued for sync.');
+            }
+            return null;
+          } catch (queueErr: unknown) {
+            logger.warn(
+              'useVaultDocuments',
+              `Failed to queue offline upload after network error: ${
+                queueErr instanceof Error ? queueErr.message : String(queueErr)
+              }`,
+            );
+          }
+        }
         if (metadataCreated) {
           await gatewayClient.deleteVaultDocument(docId).catch(() => undefined);
         }
@@ -360,10 +656,17 @@ export function useVaultDocuments(hasActiveKey: boolean) {
     isLoading,
     isUploading,
     error,
+    pendingUploads,
+    pendingMetadata,
+    isSyncingQueue,
+    queueStatus,
     refreshDocuments,
     uploadDocument,
     updateDocumentMetadata,
     deleteDocument,
     decryptDocumentBytes,
+    syncPendingUploads,
+    retryPendingUpload,
+    discardPendingUpload,
   };
 }

@@ -571,7 +571,10 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   !hasActiveKey || isCreating
                     ? 'var(--oscar-surface-elevated)'
                     : 'var(--oscar-primary-active)',
-                color: !hasActiveKey || isCreating ? 'var(--oscar-text-muted)' : '#ffffff',
+                color:
+                  !hasActiveKey || isCreating
+                    ? 'var(--oscar-text-muted)'
+                    : 'var(--oscar-primary-text)',
                 fontWeight: 600,
                 fontSize: '0.875rem',
                 cursor: !hasActiveKey || isCreating ? 'not-allowed' : 'pointer',
@@ -633,7 +636,8 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   effectiveActiveTab === 'ALL'
                     ? 'var(--oscar-primary-active)'
                     : 'var(--oscar-surface-muted)',
-                color: effectiveActiveTab === 'ALL' ? '#ffffff' : 'var(--oscar-text)',
+                color:
+                  effectiveActiveTab === 'ALL' ? 'var(--oscar-primary-text)' : 'var(--oscar-text)',
                 fontSize: '0.8rem',
                 fontWeight: 600,
                 cursor: 'pointer',
@@ -661,7 +665,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                     backgroundColor: isSelected
                       ? 'var(--oscar-primary-active)'
                       : 'var(--oscar-surface-muted)',
-                    color: isSelected ? '#ffffff' : 'var(--oscar-text)',
+                    color: isSelected ? 'var(--oscar-primary-text)' : 'var(--oscar-text)',
                     fontSize: '0.8rem',
                     fontWeight: 600,
                     cursor: 'pointer',
@@ -766,7 +770,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   borderRadius: '6px',
                   border: 'none',
                   backgroundColor: 'var(--oscar-primary-active)',
-                  color: '#ffffff',
+                  color: 'var(--oscar-primary-text)',
                   fontSize: '0.8125rem',
                   fontWeight: 600,
                   cursor: 'pointer',
@@ -833,7 +837,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                             borderRadius: '4px',
                             border: 'none',
                             backgroundColor: 'var(--oscar-primary-active)',
-                            color: '#ffffff',
+                            color: 'var(--oscar-primary-text)',
                             fontSize: '0.75rem',
                             fontWeight: 600,
                             cursor: 'pointer',
@@ -972,7 +976,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
               onClick={() => void onRetryFetch()}
               style={{
                 backgroundColor: 'var(--oscar-danger-solid)',
-                color: '#ffffff',
+                color: 'var(--oscar-primary-text)',
                 border: 'none',
                 borderRadius: '6px',
                 padding: '0.35rem 0.75rem',

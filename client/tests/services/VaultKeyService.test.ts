@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PBKDF2_MIN_ITERATIONS } from '@oscar/shared';
-import { VaultKeyService } from '../../src/services/VaultKeyService';
+import { PBKDF2_MAX_ITERATIONS, VaultKeyService } from '../../src/services/VaultKeyService';
 
 describe('VaultKeyService', () => {
   it('generates a 256-bit (32-byte) DEK', () => {
@@ -53,12 +53,16 @@ describe('VaultKeyService', () => {
         }),
       );
 
-      const unwrapped = await VaultKeyService.unwrapWithYubiKey(slot, { credentials });
+      const unwrapped = await VaultKeyService.unwrapWithYubiKey(slot, {
+        credentials,
+        rpId: 'oscar.example.com',
+      });
       expect(unwrapped).toEqual(dek);
       expect(credentials.get).toHaveBeenCalledTimes(1);
       expect(credentials.get).toHaveBeenCalledWith(
         expect.objectContaining({
           publicKey: expect.objectContaining({
+            rpId: 'oscar.example.com',
             userVerification: 'required',
             allowCredentials: [
               expect.objectContaining({
@@ -91,7 +95,7 @@ describe('VaultKeyService', () => {
         };
 
         const slot = await VaultKeyService.enrollYubiKey(dek, 'NFC Key', [], { credentials });
-        expect(slot.transports).toEqual(['nfc', 'hybrid']);
+        expect(slot.transports).toEqual(['nfc', 'hybrid', 'usb']);
         expect(credentials.create).toHaveBeenCalledWith(
           expect.objectContaining({
             publicKey: expect.objectContaining({
@@ -105,6 +109,42 @@ describe('VaultKeyService', () => {
       } finally {
         vi.unstubAllEnvs();
       }
+    });
+
+    it('augments usb-only hardware keys with nfc and preserves strictly internal transports', async () => {
+      const dek = VaultKeyService.generateDek();
+      const rawId = new Uint8Array([2, 3, 4, 5]).buffer;
+      const prfOutput = new Uint8Array(32).fill(0x42).buffer;
+
+      const usbOnlyCreds = {
+        create: vi.fn().mockResolvedValue({
+          rawId,
+          response: { getTransports: () => ['usb'] },
+          getClientExtensionResults: () => ({
+            prf: { enabled: true, results: { first: prfOutput } },
+          }),
+        }),
+        get: vi.fn(),
+      };
+      const usbSlot = await VaultKeyService.enrollYubiKey(dek, 'USB-Only Key', [], {
+        credentials: usbOnlyCreds,
+      });
+      expect(usbSlot.transports).toEqual(['usb', 'nfc']);
+
+      const internalCreds = {
+        create: vi.fn().mockResolvedValue({
+          rawId,
+          response: { getTransports: () => ['internal'] },
+          getClientExtensionResults: () => ({
+            prf: { enabled: true, results: { first: prfOutput } },
+          }),
+        }),
+        get: vi.fn(),
+      };
+      const internalSlot = await VaultKeyService.enrollYubiKey(dek, 'Platform Key', [], {
+        credentials: internalCreds,
+      });
+      expect(internalSlot.transports).toEqual(['internal']);
     });
 
     it('falls back to credentials.get() during enrollment when create() only returns prf.enabled', async () => {
@@ -127,12 +167,16 @@ describe('VaultKeyService', () => {
         }),
       };
 
-      const slot = await VaultKeyService.enrollYubiKey(dek, 'Backup YubiKey', [], { credentials });
+      const slot = await VaultKeyService.enrollYubiKey(dek, 'Backup YubiKey', [], {
+        credentials,
+        rpId: 'oscar.example.com',
+      });
       expect(slot.transports).toEqual(['usb', 'nfc', 'ble']);
       expect(credentials.get).toHaveBeenCalledTimes(1);
       expect(credentials.get).toHaveBeenCalledWith(
         expect.objectContaining({
           publicKey: expect.objectContaining({
+            rpId: 'oscar.example.com',
             userVerification: 'required',
             allowCredentials: [
               expect.objectContaining({
@@ -208,6 +252,33 @@ describe('VaultKeyService', () => {
           },
         }),
       ).rejects.toThrow(/cancelled or returned no credential/i);
+
+      await expect(
+        VaultKeyService.enrollYubiKey(dek, 'Bad Crypto', [], {
+          crypto: {} as Crypto,
+          credentials: unsupportedCredentials,
+        }),
+      ).rejects.toThrow(/WebCrypto API is not available/i);
+
+      // Empty rpId falls back to window.location.hostname or 'localhost'
+      vi.stubEnv('VITE_WEBAUTHN_RP_ID', '   ');
+      try {
+        const credsWithPrf = {
+          create: vi.fn().mockResolvedValue({
+            rawId: new Uint8Array([7, 8, 9]).buffer,
+            getClientExtensionResults: () => ({
+              prf: { enabled: true, results: { first: new Uint8Array(32).fill(9).buffer } },
+            }),
+          }),
+          get: vi.fn(),
+        };
+        const slot = await VaultKeyService.enrollYubiKey(dek, 'Fallback RP', [], {
+          credentials: credsWithPrf,
+        });
+        expect(slot.type).toBe('webauthn-prf');
+      } finally {
+        vi.unstubAllEnvs();
+      }
     });
   });
 
@@ -228,6 +299,27 @@ describe('VaultKeyService', () => {
       await expect(
         VaultKeyService.unwrapWithRecoveryPassphrase(slot, 'wrong-passphrase'),
       ).rejects.toThrow(/Incorrect recovery passphrase/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MIN_ITERATIONS - 1 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MAX_ITERATIONS + 1 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
+
+      await expect(
+        VaultKeyService.unwrapWithRecoveryPassphrase(
+          { ...slot, iterations: PBKDF2_MIN_ITERATIONS + 0.5 },
+          'correct-horse-battery-staple',
+        ),
+      ).rejects.toThrow(/Invalid PBKDF2 iteration count/i);
     }, 15000);
   });
 

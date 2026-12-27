@@ -12,6 +12,34 @@ export default defineConfig({
       zod: path.resolve(__dirname, './node_modules/zod'),
     },
   },
+  build: {
+    rollupOptions: {
+      output: {
+        manualChunks(id: string) {
+          const normalized = id.replace(/\\/g, '/');
+          if (
+            normalized.includes('/node_modules/firebase/') ||
+            normalized.includes('/node_modules/@firebase/')
+          ) {
+            return 'firebase';
+          }
+          if (normalized.includes('/node_modules/libphonenumber-js/')) {
+            return 'libphonenumber';
+          }
+          if (normalized.includes('/node_modules/zod/')) {
+            return 'zod';
+          }
+          if (
+            normalized.includes('/node_modules/react/') ||
+            normalized.includes('/node_modules/react-dom/')
+          ) {
+            return 'react-vendor';
+          }
+          return undefined;
+        },
+      },
+    },
+  },
   server: {
     port: 5173,
     host: true,
