@@ -150,7 +150,7 @@ export function createApp(options: AppOptions = {}): Express {
   // Public API routers
   app.use('/api', createHealthRouter());
   if (!isProd) {
-    app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
+    app.use('/api/docs', apiRateLimiter, createDocsRouter({ specPath: options.specPath }));
   }
 
   // Default-deny protected API boundary (IP rate-limit -> Firebase Auth -> UID rate-limit)

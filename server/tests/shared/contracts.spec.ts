@@ -36,6 +36,9 @@ import {
   UpdateDocumentRequestSchema,
   DocumentListResponseSchema,
   DocumentResponseSchema,
+  DocumentChunkSchema,
+  DocumentIndexSchema,
+  ChunkSearchResultSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -503,14 +506,119 @@ describe('Shared Domain Contracts Suite', () => {
       expect(
         DocumentListResponseSchema.safeParse({ documents: [validDocumentEntity] }).success,
       ).toBe(true);
-      expect(
-        DocumentListResponseSchema.safeParse({ documents: [{ id: 'bad' }] }).success,
-      ).toBe(false);
+      expect(DocumentListResponseSchema.safeParse({ documents: [{ id: 'bad' }] }).success).toBe(
+        false,
+      );
 
-      expect(
-        DocumentResponseSchema.safeParse({ document: validDocumentEntity }).success,
-      ).toBe(true);
+      expect(DocumentResponseSchema.safeParse({ document: validDocumentEntity }).success).toBe(
+        true,
+      );
       expect(DocumentResponseSchema.safeParse({}).success).toBe(false);
+    });
+  });
+
+  describe('Local Encrypted Document Search Contracts (v2.0 Step A1)', () => {
+    const validDocId = 'doc_001_valid_entity_id_1234';
+    const validChunk = {
+      id: 'chunk_0001',
+      docId: validDocId,
+      documentTitle: '  Zero Knowledge Handbook  ',
+      chapterTitle: '  Chapter 1: Encryption  ',
+      pageNumber: 3,
+      paragraphIndex: 0,
+      text: 'AES-256-GCM provides authenticated encryption for document chunks.',
+      hasImages: false,
+    };
+
+    it('validates DocumentChunkSchema happy path, trimming, optional fields, and boundary rejections', () => {
+      const parsed = DocumentChunkSchema.parse(validChunk);
+      expect(parsed.documentTitle).toBe('Zero Knowledge Handbook');
+      expect(parsed.chapterTitle).toBe('Chapter 1: Encryption');
+      expect(parsed.hasImages).toBe(false);
+
+      const minimal = DocumentChunkSchema.parse({
+        id: 'c1',
+        docId: validDocId,
+        documentTitle: 'Minimal',
+        paragraphIndex: 2,
+        text: 'Content',
+      });
+      expect(minimal.chapterTitle).toBeUndefined();
+      expect(minimal.pageNumber).toBeUndefined();
+      expect(minimal.hasImages).toBeUndefined();
+
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, id: '' }).success).toBe(false);
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, id: 'x'.repeat(121) }).success).toBe(
+        false,
+      );
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, docId: 'bad_id' }).success).toBe(false);
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, documentTitle: '   ' }).success).toBe(
+        false,
+      );
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, pageNumber: 0 }).success).toBe(false);
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, pageNumber: 1.5 }).success).toBe(false);
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, paragraphIndex: -1 }).success).toBe(
+        false,
+      );
+      expect(DocumentChunkSchema.safeParse({ ...validChunk, text: '' }).success).toBe(false);
+      expect(
+        DocumentChunkSchema.safeParse({ ...validChunk, text: 'a'.repeat(20_001) }).success,
+      ).toBe(false);
+    });
+
+    it('validates DocumentIndexSchema happy path and boundary rejections', () => {
+      const validIndex = {
+        docId: validDocId,
+        version: 1 as const,
+        updatedAt: '2026-12-27T12:00:00.000Z',
+        chunks: [validChunk],
+      };
+
+      expect(DocumentIndexSchema.safeParse(validIndex).success).toBe(true);
+      expect(DocumentIndexSchema.safeParse({ ...validIndex, chunks: [] }).success).toBe(true);
+      expect(DocumentIndexSchema.safeParse({ ...validIndex, version: 2 }).success).toBe(false);
+      expect(
+        DocumentIndexSchema.safeParse({ ...validIndex, updatedAt: 'not-a-datetime' }).success,
+      ).toBe(false);
+      expect(
+        DocumentIndexSchema.safeParse({ ...validIndex, docId: 'task_1234567890123456' }).success,
+      ).toBe(false);
+    });
+
+    it('validates ChunkSearchResultSchema happy path and boundary rejections', () => {
+      const validResult = {
+        chunk: validChunk,
+        score: 4.25,
+        snippet: 'AES-256-GCM provides authenticated encryption...',
+        matchedTerms: ['aes', 'encryption'],
+      };
+
+      expect(ChunkSearchResultSchema.safeParse(validResult).success).toBe(true);
+      expect(ChunkSearchResultSchema.safeParse({ ...validResult, score: 0 }).success).toBe(true);
+      expect(ChunkSearchResultSchema.safeParse({ ...validResult, score: -0.1 }).success).toBe(
+        false,
+      );
+      expect(ChunkSearchResultSchema.safeParse({ ...validResult, score: Infinity }).success).toBe(
+        false,
+      );
+      expect(ChunkSearchResultSchema.safeParse({ ...validResult, score: Number.NaN }).success).toBe(
+        false,
+      );
+      expect(ChunkSearchResultSchema.safeParse({ ...validResult, snippet: '' }).success).toBe(
+        false,
+      );
+      expect(
+        ChunkSearchResultSchema.safeParse({ ...validResult, snippet: 's'.repeat(601) }).success,
+      ).toBe(false);
+      expect(
+        ChunkSearchResultSchema.safeParse({ ...validResult, matchedTerms: [''] }).success,
+      ).toBe(false);
+      expect(
+        ChunkSearchResultSchema.safeParse({
+          ...validResult,
+          matchedTerms: ['t'.repeat(101)],
+        }).success,
+      ).toBe(false);
     });
   });
 });

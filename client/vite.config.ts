@@ -29,6 +29,12 @@ export default defineConfig({
           if (normalized.includes('/node_modules/zod/')) {
             return 'zod';
           }
+          if (normalized.includes('/node_modules/fflate/')) {
+            return 'fflate';
+          }
+          if (normalized.includes('/node_modules/pdfjs-dist/')) {
+            return 'pdfjs';
+          }
           if (
             normalized.includes('/node_modules/react/') ||
             normalized.includes('/node_modules/react-dom/')
@@ -46,8 +52,8 @@ export default defineConfig({
     proxy: {
       '/api': {
         target: 'http://localhost:3000',
-        changeOrigin: true
-      }
-    }
-  }
+        changeOrigin: true,
+      },
+    },
+  },
 });

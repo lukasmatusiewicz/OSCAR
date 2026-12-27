@@ -678,3 +678,38 @@ export const NerWorkerResponseSchema = z.object({
   durationMs: z.number().nonnegative(),
 });
 export type NerWorkerResponse = z.infer<typeof NerWorkerResponseSchema>;
+
+// ==========================================
+// 9. Local Encrypted Document Search Contracts (v2.0 Step A1)
+// ==========================================
+
+export const DocumentChunkSchema = z.object({
+  id: z.string().min(1).max(120),
+  docId: DocumentIdSchema,
+  documentTitle: z.string().trim().min(1).max(200),
+  chapterTitle: z.string().trim().min(1).max(300).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  paragraphIndex: z.number().int().nonnegative(),
+  text: z.string().min(1).max(20_000),
+  hasImages: z.boolean().optional(),
+});
+
+export type DocumentChunk = z.infer<typeof DocumentChunkSchema>;
+
+export const DocumentIndexSchema = z.object({
+  docId: DocumentIdSchema,
+  version: z.literal(1),
+  updatedAt: z.iso.datetime(),
+  chunks: z.array(DocumentChunkSchema),
+});
+
+export type DocumentIndex = z.infer<typeof DocumentIndexSchema>;
+
+export const ChunkSearchResultSchema = z.object({
+  chunk: DocumentChunkSchema,
+  score: z.number().finite().nonnegative(),
+  snippet: z.string().min(1).max(600),
+  matchedTerms: z.array(z.string().min(1).max(100)),
+});
+
+export type ChunkSearchResult = z.infer<typeof ChunkSearchResultSchema>;

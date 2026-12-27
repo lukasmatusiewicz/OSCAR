@@ -11,6 +11,7 @@ import {
 import { ClientCryptoService } from '../services/ClientCryptoService';
 import { gatewayClient, GatewayError } from '../services/GatewayClient';
 import { OfflineUploadQueue, type PendingVaultUpload } from '../services/OfflineUploadQueue';
+import { DocumentIndexCache } from '../services/DocumentIndexCache';
 import { VaultStorageService } from '../services/VaultStorageService';
 import { logger } from '../utils/logger';
 
@@ -581,6 +582,16 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         }
       }
       await gatewayClient.deleteVaultDocument(docId);
+      try {
+        await DocumentIndexCache.remove(docId);
+      } catch (cacheErr: unknown) {
+        logger.warn(
+          'useVaultDocuments',
+          `Failed to remove encrypted index cache for ${docId}: ${
+            cacheErr instanceof Error ? cacheErr.message : String(cacheErr)
+          }`,
+        );
+      }
       if (isMountedRef.current) {
         setDocuments((prev) => prev.filter((d) => d.id !== docId));
         setDecryptedMetadata((prev) => {

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useVaultDocuments } from '../hooks/useVaultDocuments';
 import { PdfViewerModal } from '../components/organisms/PdfViewerModal';
+import { VaultSearchPanel } from '../components/organisms/VaultSearchPanel';
 
 export interface VaultViewProps {
   hasActiveKey: boolean;
@@ -25,6 +26,7 @@ export const VaultView: React.FC<VaultViewProps> = ({
   onNavigateToSettings,
 }) => {
   const {
+    documents,
     filteredDocuments,
     decryptedMetadata,
     undecryptableIds,
@@ -577,6 +579,17 @@ export const VaultView: React.FC<VaultViewProps> = ({
           </div>
         </form>
       </section>
+
+      {/* Local BM25 Content Search Panel */}
+      <VaultSearchPanel
+        hasActiveKey={hasActiveKey}
+        documents={documents}
+        decryptedMetadata={decryptedMetadata}
+        decryptDocumentBytes={decryptDocumentBytes}
+        onOpenDocument={(docId, title, mimeType, fileName) => {
+          void handleOpenViewer(docId, title, mimeType, fileName);
+        }}
+      />
 
       {/* Filter & Search Bar */}
       <section
