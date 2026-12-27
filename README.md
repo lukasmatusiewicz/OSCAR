@@ -1,11 +1,11 @@
-# OSCAR — Orchestrated Secure Confidential Agent Runtime
+# OSCAR — Confidential Document Vault & Privacy Assistant
 
-> **A single-user Confidential Document Vault & Privacy Assistant featuring client-side AES-256-GCM encryption for PDF and EPUB documents, cross-device WebAuthn PRF / PBKDF2 key wrapping, local PII masking, Gemini structured-output extraction with a deterministic offline fallback, and an installable PWA manifest.**
+> **A single-user Confidential Document Vault, manual zero-AI E2EE Tasks workspace, and local-by-default Privacy Lab featuring client-side AES-256-GCM encryption for PDF and EPUB documents, cross-device WebAuthn PRF / PBKDF2 key wrapping, an encrypted IndexedDB offline upload queue, and an installable PWA manifest.**
 
-[![Release](https://img.shields.io/badge/Release-v1.5%20(closing)-blue.svg)](package.json)
+[![Release](https://img.shields.io/badge/Release-v1.5-blue.svg)](package.json)
 [![Architecture](https://img.shields.io/badge/Architecture-Spec--Driven-0A66C2.svg)](docs/spec/architecture.md)
-[![Testing](https://img.shields.io/badge/Client%20Tests-298%2F298%20(39%20suites)-brightgreen.svg)](#verification--metrics)
-[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.44%25%20%7C%20Client%2090.16%25%20br.-brightgreen.svg)](#verification--metrics)
+[![Testing](https://img.shields.io/badge/Client%20Tests-346%20(42%20suites)-brightgreen.svg)](#verification--metrics)
+[![Coverage](https://img.shields.io/badge/Coverage-Server%2095.66%25%20%7C%20Client%2090.26%25%20br.-brightgreen.svg)](#verification--metrics)
 [![Regulatory](https://img.shields.io/badge/Regulatory-EU%20AI%20Act%20Art.%2013%20Provenance%20Fields-purple.svg)](docs/spec/multi-agent-system.md)
 [![PWA](https://img.shields.io/badge/PWA-Installable%20Manifest-success.svg)](client/public/manifest.webmanifest)
 [![CI / Vitest Pipeline](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml/badge.svg)](https://github.com/lukasmatusiewicz/OSCAR/actions/workflows/ci.yml)
@@ -14,16 +14,16 @@
 
 ---
 
-## Current Scope (v1.5 Closing)
+## Current Scope (v1.5)
 
-OSCAR is currently at **v1.5 closing** (`v1.0` + `v1.5a` + `v1.5b` + `v1.5c`).
+OSCAR is currently at **v1.5** (live deployed architecture covering `v1.5a–f` and Step C).
 
 * **What works today:**
-  * **Confidential Document Vault (`VaultView`):** Whole-file client-side `AES-256-GCM` encryption (`[12B IV | ciphertext+tag]`) for **PDF (`application/pdf`)** and **EPUB (`application/epub+zip`)** documents with encrypted metadata, collections, direct resumable Firebase Cloud Storage transfer (`storage.rules`, `<= 200 MB`, one-time CORS setup via `storage.cors.json.example`) or local/dev `/api/vault/documents/:id/blob` fallback, and a Browser-RAM Document Viewer (`PdfViewerModal`) that revokes ephemeral Blob URLs on close, unmount, or Vault Lock.
-  * **Cross-Device Zero-Knowledge Key Wrapping (`VaultKeyService` & `DeviceTrustStorage`):** Client-generated 256-bit `DEK` wrapped by `webauthn-prf` hardware security keys (`authenticatorAttachment: 'cross-platform'` with optional `transports` hints `['usb', 'nfc', 'ble']` for direct physical YubiKey targeting) and/or a `pbkdf2-recovery` passphrase slot (`>= 600,000` iterations), optional "Trust This Device" non-extractable `CryptoKey` in `IndexedDB` (`30`-day default TTL), and backward-compatible ephemeral session mode with an **ephemeral-key warning banner** in `VaultView`.
-  * **Theme Support (`useTheme`):** `Light` / `Dark` / `System` color mode toggle persisted in `localStorage` (`oscar_theme`) and synchronized with `prefers-color-scheme`.
-  * **Single-User Auth & Rules:** Firebase Auth `Google Sign-In` + server-side `firebase-admin` `ALLOWED_USER_UID` allowlist enforcement, default-deny owner-isolated `firestore.rules` and `storage.rules` verified against the Firebase Emulator, and `GEMINI_MAX_OUTPUT_TOKENS` FinOps bounds.
-  * **Privacy Lab & Manual Tasks:** 100% local, zero-persistence side-by-side PII inspector (`PrivacyLabView` — zero API calls, 10-category breakdown, and round-trip rehydration check), server-side `PrivacyGuard` + Gemini structured outputs with a deterministic offline fallback (`DeterministicFallbackExtractor`), manual zero-AI E2EE tasks (`TasksView`), an installable PWA manifest, an isolated adversarial holdout harness (`.eval-harness/` via `npm run eval:holdout`), `3` Playwright Chromium browser E2E tests (`e2e/oscar.e2e.spec.ts` via `npm run test:e2e:browser`), and GitHub Actions CI + CodeQL SAST gates.
+  * **Confidential Document Vault (`VaultView`):** Whole-file client-side `AES-256-GCM` encryption (`0x02` AAD-bound format with `oscar-blob-v1|<uid>|<docId>` additional authenticated data) for **PDF (`application/pdf`)** and **EPUB (`application/epub+zip`)** documents with encrypted metadata, collections, direct resumable Firebase Cloud Storage transfer (`storage.rules`, `<= 200 MB`, `contentType == 'application/octet-stream'`, one-time CORS setup via `storage.cors.json.example`) or local/dev `/api/vault/documents/:id/blob` fallback, server-side Cloud Storage blob cleanup on `DELETE /api/vault/documents/:id`, a Browser-RAM Document Viewer (`PdfViewerModal`) that revokes ephemeral Blob URLs on close, unmount, or Vault Lock, a locked-vault banner directing users to `Settings` only, and a **zero-knowledge encrypted offline upload queue** (`OfflineUploadQueue.ts`, IndexedDB `oscar_offline_uploads` / `pending_uploads` store) that persists only AES-256-GCM encrypted metadata and `0x02` AAD-bound blobs with `tx.oncomplete` commit gating, auto-flush on `window 'online'` / mount / unlock, and manual `"Retry Sync"` + `"Discard"` controls.
+  * **Cross-Device Zero-Knowledge Key Wrapping (`VaultKeyService` & `DeviceTrustStorage`):** Client-generated 256-bit `DEK` held strictly **in-memory** (`KEY_STORE` in `ClientCryptoService.ts`, never persisted to `window.sessionStorage` or Web Storage), wrapped by `webauthn-prf` hardware security keys (`authenticatorAttachment: 'cross-platform'`, `userVerification: 'required'`, optional `VITE_WEBAUTHN_RP_ID`, and `usb`+`nfc` transport augmentation preserving `['internal']`-only) and/or a `pbkdf2-recovery` passphrase slot (`>= 600,000` iterations, minimum 12-character passphrase, with defense-in-depth `PBKDF2_MIN_ITERATIONS` to `PBKDF2_MAX_ITERATIONS = 10_000_000` bounds enforced in `unwrapWithRecoveryPassphrase()`), optimistic concurrency on `PUT /api/vault/keys` (`expectedUpdatedAt` -> HTTP `409 Conflict` `BUNDLE_CONFLICT`), optional "Trust This Device" non-extractable `CryptoKey` in `IndexedDB` (`30`-day default TTL), and an **ephemeral-key warning banner** in `VaultView`.
+  * **Theme, Dark Mode & Branding (`useTheme`, `BrandLogo`):** `Light` / `Dark` / `System` color mode toggle persisted in `localStorage` (`oscar_theme`) and synchronized with `prefers-color-scheme`, WCAG 2.1 AA dark mode contrast (`--oscar-primary: #2563eb` / `--oscar-primary-hover: #1d4ed8` in dark mode), compact `Privacy Lab` panes, and the `Vault Dial Hexagon` emblem (`BrandLogo.tsx`, `favicon.svg`, `icon-192.svg`, `icon-512.svg`).
+  * **Single-User Auth, Security Hardening & Rules:** Firebase Auth `Google Sign-In` + server-side `firebase-admin` `ALLOWED_USER_UID` allowlist enforcement with fail-closed production detection (`K_SERVICE` / `NODE_ENV=production`) and explicit dev-only `OSCAR_ALLOW_AUTH_BYPASS=1` opt-in, `app.set('trust proxy', 1)` (`server/src/app.ts`), post-auth UID rate limiting (`apiRateLimiter -> authMiddleware -> uidRateLimiter`), `/api/docs` disabled in production (`!isProd`), owner-UID locked `firestore.rules` and `storage.rules` (`11 / 11` Firebase Emulator rules tests), Firebase Hosting CSP and security headers, `GEMINI_MAX_OUTPUT_TOKENS` FinOps bounds, and a multi-stage non-root Cloud Run `Dockerfile` (`node:24-slim`, `WORKDIR /app/server`, `USER node`, `PORT=8080`) + `.dockerignore`.
+  * **Privacy Lab & Manual Tasks (`v1.5` Polish + Step B Tier-2 Worker):** Local-by-default, zero-persistence side-by-side PII inspector (`PrivacyLabView` — zero automatic API calls, 10-category breakdown, and round-trip rehydration check), with an optional, explicit **`"Check with Tier-2 (ONNX NER)"`** button (`NerWorkerClient.ts`) that sends text strictly to `VITE_NER_WORKER_URL/api/ner/analyze` (Bearer ID token only, zero persistence, zero Gemini calls, never attaches `X-Oscar-Encryption-Key`). Also includes server-side `PrivacyGuard` + Gemini structured outputs with a deterministic offline fallback (`DeterministicFallbackExtractor`), manual zero-AI E2EE tasks (`TasksView`) with explicit `Title` + `Description` fields, editable custom category tabs (`useTaskCategories.ts`, `oscar_task_categories`), conditional `.ics` export, and removal of legacy AI/fallback clutter from manual cards, an installable PWA manifest, an isolated adversarial holdout harness (`.eval-harness/` via `npm run eval:holdout`), `3` Playwright Chromium browser E2E tests (`e2e/oscar.e2e.spec.ts` via `npm run test:e2e:browser`), SHA-pinned GitHub Actions (`firebase-tools@16.0.1`), `.github/dependabot.yml`, and CodeQL SAST (`queries: security-extended`).
 * **Future roadmap (`v2.0`, not yet implemented):** derived document workflows (renewal tracking, version diffing, auto-filing collections, chapter checklists), optional user-consented Vision OCR/image analysis strictly for specific pages containing images, scans, or diagrams (never sending plain-text pages automatically), Strict Grounded RAG, multi-tenant authentication, and Service Worker asset caching.
 
 ---
@@ -45,45 +45,53 @@ flowchart LR
 ### Repository Layers
 1. **Specifications & Contracts (`docs/spec/`):** OpenAPI 3.1, Zod schemas, PII masking rules, and system architecture.
 2. **Application Runtimes (`shared/`, `server/`, & `client/`):** Shared Zod v4 schemas and deterministic PII/temporal utilities (`@oscar/shared`), Express 5 gateway, and React 18 Vite 6.4 PWA implementing the contracts.
-3. **Automated Verification (`server/tests/`, `client/tests/`, `.eval-harness/`, `e2e/`, & `.github/workflows/`):** Standard Vitest v5 unit, integration, adversarial, and DOM privacy tests (`server`: `492` passing / `28` suites @ `95.44%` branch; `client`: `298` passing / `39` suites @ `90.16%` branch; `790` total across `67` suites), `89` isolated adversarial holdout tests across `3` suites in `.eval-harness/`, `3` deterministic Playwright Chromium browser E2E tests across `1` suite in `e2e/oscar.e2e.spec.ts`, and GitHub Actions CI (with blocking `security-audit` via `npm audit --audit-level=high`) + CodeQL SAST (`javascript-typescript`) workflows.
+3. **Automated Verification (`server/tests/`, `client/tests/`, `tests/firestore/`, `.eval-harness/`, `e2e/`, & `.github/workflows/`):** Standard Vitest v5 unit, integration, adversarial, and DOM privacy tests (`server`: `547` tests / `30` suites @ `95.66%` branch; `client`: `346` tests / `42` suites @ `90.26%` branch; `893` total across `72` suites), `223` isolated adversarial holdout tests across `5` suites in `.eval-harness/`, `11` Firebase Emulator security rules tests across `2` suites in `tests/firestore/`, `3` deterministic Playwright Chromium browser E2E tests across `1` suite in `e2e/oscar.e2e.spec.ts`, and SHA-pinned GitHub Actions CI (including `firebase-tools@16.0.1` and blocking `security-audit` via `npm audit --audit-level=high`) + CodeQL SAST (`javascript-typescript`, `queries: security-extended`) workflows + `.github/dependabot.yml`.
 4. **Agent Governance (`docs/spec/multi-agent-system.md` & `docs/spec/release-audit-checklist.md`):** Maker-Checker-Critic roles, pre-edit auditors, and release audit checklist.
 
 ---
 
 ## Overview
 
-OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prototype/showcase that masks sensitive PII locally before sending memos to a cloud LLM, then rehydrates extracted tasks and stores encrypted payloads at rest.
+OSCAR (**Confidential Document Vault & Privacy Assistant**) is a single-user, zero-knowledge web application centered on a client-encrypted document vault, manual encrypted task management, and a local-by-default PII inspector with an optional Tier-2 ONNX NER worker check.
 
-### 1. Privacy Guard & Encryption
-* **Encryption at Rest (Session Key over TLS):** AES-256-GCM encryption at rest with a per-request 256-bit session key generated on the client (`crypto.getRandomValues`, persisted in tab-scoped `window.sessionStorage` across `F5` reloads within the same tab) and supplied over TLS, using random 96-bit IVs and 128-bit authentication tags. Server-side memory zeroing (`Buffer.fill(0)`) is applied as best-effort cleanup on key buffers (subject to JS runtime/GC semantics).
-* **Multilingual Deterministic NER `PrivacyGuard`:** Deterministic algorithmic + regex NER heuristics combining `libphonenumber-js` (`findPhoneNumbersInText` across E.164 and `PL`/`DE`/`US`/`GB` with date/currency guards) for `PHONE`, generalized prefix-free PL/DE/EN `HEALTH_DATA` (everyday symptoms, clinical specialties, routine lab/imaging diagnostics, and guarded Rx dosages), structured validators (`SECRET_KEY`, `IBAN`, `NATIONAL_ID`, `CUSTOMER_ID`, `EMAIL`, `AMOUNT_MONEY`, `ADDRESS`), and multilingual (PL/DE/EN) morphological lemmatization (`LinguisticNormalizer`), with temporal boundary protection (`TemporalResolver`), deterministic bracketed token mapping (`[PERSON_1]`, `[PHONE_1]`, `[EMAIL_1]`), and an optional Tier-2 ML extension point (`maskAsync`, currently unused in production routes). *Tier-1 limitation:* lowercase or standalone first names without honorifics or relational context anchors may not be caught; an optional local ONNX ML NER tier is planned for `v2.0`.
+### 1. Confidential Document Vault (`VaultView`)
+* **Whole-File Client-Side Encryption (`AES-256-GCM`):** PDF (`application/pdf`) and EPUB (`application/epub+zip`) files are encrypted in the browser before leaving the device using `0x02` AAD-bound ciphertext (`oscar-blob-v1|<uid>|<docId>`), with random 96-bit IVs and 128-bit authentication tags.
+* **Direct Cloud Storage & Fail-Closed Rules:** Encrypted blobs upload directly to Firebase Cloud Storage (`storage.rules`: owner-UID locked, `contentType == 'application/octet-stream'`, `<= 200 MB`), with a local/dev `/api/vault/documents/:id/blob` fallback when `VITE_FIREBASE_STORAGE_BUCKET` is unset. Deleting a document cleans up the corresponding Cloud Storage object server-side.
+* **Browser-RAM Viewer (`PdfViewerModal`):** Decrypted documents render strictly from in-memory `Blob` URLs, with `URL.revokeObjectURL` called on modal close, unmount, or Vault Lock.
+* **Zero-Knowledge Offline Upload Queue (`OfflineUploadQueue.ts`):** When offline, encrypted metadata and `0x02` AAD-bound blobs are persisted in IndexedDB (`oscar_offline_uploads` / `pending_uploads`), with automatic flush on reconnect/mount/unlock plus manual `"Retry Sync"` and `"Discard"` controls.
+* **Cross-Device Key Wrapping & Single-User Auth:** A client-generated 256-bit Vault `DEK` stays strictly in memory (`KEY_STORE` in `ClientCryptoService.ts`, never persisted to `window.sessionStorage`). It is wrapped using `2× YubiKey WebAuthn PRF` slots (`authenticatorAttachment: 'cross-platform'`, `userVerification: 'required'`, `usb`+`nfc` transports, optional `VITE_WEBAUTHN_RP_ID`) and/or a `PBKDF2-SHA256` recovery passphrase (`>= 600,000` iterations, 12-char minimum). Server access is gated by single-user `ALLOWED_USER_UID` fail-closed authentication.
 
-### 2. Gemini 2.5 Flash Gateway & Fallback Extractor
-* **Structured Output Cloud Inference:** Built on the official Google GenAI SDK (`@google/genai`) targeting `gemini-2.5-flash` with JSON Schema output (`responseSchema`) and `<user_memo>` XML prompt-injection sandboxing.
-* **Runtime Zod Validation & Deterministic Fallback:** API payloads and model outputs are validated with Zod contracts. When Gemini is unavailable, rate-limited (global 12-RPM token-bucket limiter), or times out (`8,000ms` `AbortSignal.timeout(8000)`), `DeterministicFallbackExtractor` executes in `< 5ms` to extract tasks locally.
+### 2. Manual Zero-AI E2EE Tasks (`TasksView`)
+* **Explicit Manual Entry:** Tasks are created manually with explicit `Title` and `Description` fields and encrypted client-side before storage. Legacy AI/fallback badges and clutter have been removed from manual task cards.
+* **Custom Category Tabs & Calendar Export:** Editable custom category tabs are persisted via `useTaskCategories.ts` (`oscar_task_categories`). Scheduled tasks conditionally expose RFC 5545-style `.ics` calendar export (without 75-octet line folding).
 
-### 3. Metadata Separation & Firestore Persistence
-* **Encrypted Payload Storage:** Sensitive task fields (`title`, `summary`, `subtasks`, `location`, `contactPerson`, `amount`, `scheduledTime`) and raw memo contents are stored as `AES-256-GCM` encrypted blobs (`EncryptedPayload`, with `sanitizedContentPreview` omitted at rest on `MemoEntity`). Non-PII operational metadata (`category`, `priority`, `status`, `scheduledDate`, `provenance`, `tags`) remains queryable.
-* **Atomic `writeBatch` Mutations & CRUD Lifecycle:** `FirestoreTaskStore` uses `GoogleAuth`, startup `verifyConnection()` diagnostics, and Firestore atomic batch commits (`writeBatch`), with an automatic in-memory repository fallback (`TaskStore`) for local development without Firebase credentials. Supports the task lifecycle: **Draft -> Confirm -> Inline Edit -> Complete -> Delete**.
+### 3. Local-by-Default Side-by-Side Privacy Lab (`PrivacyLabView`)
+* **Local by Default, Zero Persistence:** All masking runs locally in the browser by default using the shared deterministic `PrivacyGuard` engine (`@oscar/shared`). Zero automatic API calls are made, and nothing is saved to disk or storage.
+* **Optional Tier-2 Check (`"Check with Tier-2 (ONNX NER)"`):** When `VITE_NER_WORKER_URL` is configured, users can explicitly trigger a secondary check via `NerWorkerClient.ts` to `VITE_NER_WORKER_URL/api/ner/analyze`. This sends only the current text with the Firebase Bearer ID token—zero persistence, zero Gemini calls, and `X-Oscar-Encryption-Key` is never attached.
+* **10-Category Breakdown & Rehydration Check:** Displays counters for all 10 PII categories summing to the exact total, alongside an opt-in `"Verify Rehydration"` round-trip check.
+* **Detection Scope & Tier-1 Limits:** Uses `libphonenumber-js` (`PHONE`), generalized PL/DE/EN `HEALTH_DATA`, and structured validators (`SECRET_KEY`, `IBAN`, `NATIONAL_ID`, `CUSTOMER_ID`, `EMAIL`, `AMOUNT_MONEY`, `ADDRESS`). Because Tier-1 is rule-based, lowercase or standalone un-cued names and multi-word cities without street context may be missed unless the optional Tier-2 ONNX NER check is run.
 
-### 4. Structured Telemetry
-* **Zero-PII Logging:** Structured JSON and console telemetry across both client and server (`debug`, `info`, `warn`, `error`) with correlation IDs and latency instrumentation, avoiding raw PII or key material in log outputs.
+### 4. Backend / Legacy Memo Intake Pipeline (`POST /api/memos`)
+* **Secondary Backend Capability:** OSCAR retains the earlier `POST /api/memos` server pipeline (`GeminiOrchestrator` with `@google/genai` `gemini-2.5-flash` structured outputs + `<user_memo>` XML sandboxing, falling back in `< 5ms` to `DeterministicFallbackExtractor` on timeout or quota exhaustion).
+* **Domain-Separated HKDF Subkey:** When invoked, `/api/memos` and `/api/tasks` derive an `HKDF-SHA-256` task subkey (`oscar-task-v1` / `oscar-task-subkey-salt-v1`) sent over TLS in `X-Oscar-Encryption-Key`. The raw Vault `DEK` is never sent to the server or stored in `window.sessionStorage`.
 
-### 5. Responsive UI & PWA Manifest
-* **Mobile-First Atomic Design & Dark Mode:** Built down to `360px` viewports with a responsive CSS grid, `Light` / `Dark` / `System` theme support (`useTheme` + `data-theme` CSS variables), Product Separation tabs (`Vault` / `Tasks` / `Privacy Lab` / `Settings`), `BrandLogo` / `favicon.svg` branding, ephemeral-key warning banner in `VaultView`, undecryptable/sync-error banners, installable PWA manifest (`manifest.webmanifest`) + `InstallPrompt`, and 1-click **RFC 5545-style `.ics` iCalendar export** (without 75-octet line folding) for scheduled tasks.
+### 5. Structured Telemetry, Responsive UI & PWA Manifest
+* **Zero-PII Logging:** Structured console/JSON telemetry (`debug`, `info`, `warn`, `error`) with correlation IDs and latency metrics across client and server, avoiding raw PII or key material.
+* **Mobile-First UI & Bundle Splitting:** Responsive down to `360px` with `Light` / `Dark` / `System` theme support (`useTheme`), Product Separation tabs (`Vault` / `Tasks` / `Privacy Lab` / `Settings`), `Vault Dial Hexagon` emblem (`BrandLogo.tsx`), and Vite `6.4` `manualChunks` splitting (`firebase`, `libphonenumber`, `zod`, `react-vendor`).
 
 ---
 
 ## Known Limitations & Roadmap
 
 ### What Works Today
-* **Single-User Confidential Document Vault (`v1.5` closing):** Whole-PDF (`application/pdf`) and EPUB (`application/epub+zip`) client-side `AES-256-GCM` encryption, Firebase Cloud Storage resumable transfers (`storage.rules` + `storage.cors.json.example`) or local `/api/vault/documents/:id/blob` fallback, and Browser-RAM Document Viewer with Blob URL revocation.
-* **Cross-Device Zero-Knowledge Key Wrapping:** Direct physical YubiKey targeting (`authenticatorAttachment: 'cross-platform'` + optional `transports` hints `['usb', 'nfc', 'ble']`), `pbkdf2-recovery` passphrase slot, optional "Trust This Device" `IndexedDB` key (`30`-day default TTL), and ephemeral-key warning when no persistent bundle is enrolled.
-* **Automated Test Suite:** Server verified at **`492` passing tests across `28` suites (`95.44%` branch coverage)**; client verified at **`298` passing tests across `39` suites (`90.16%` branch coverage)** — **`790` total standard Vitest tests across `67` suites**.
-* **Isolated Adversarial Holdout Harness (`.eval-harness/`):** `89` passing holdout tests across `3` suites (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
+* **Single-User Confidential Document Vault (`v1.5`):** Whole-PDF (`application/pdf`) and EPUB (`application/epub+zip`) client-side `AES-256-GCM` encryption with `0x02` AAD binding (`oscar-blob-v1|<uid>|<docId>`), Firebase Cloud Storage resumable transfers (`storage.rules` with `contentType == 'application/octet-stream'` + `storage.cors.json.example`) or local `/api/vault/documents/:id/blob` fallback, server-side Cloud Storage blob cleanup on `DELETE /api/vault/documents/:id`, zero-knowledge encrypted offline upload queue (`OfflineUploadQueue.ts`, IndexedDB `oscar_offline_uploads` / `pending_uploads`, `tx.oncomplete` commit gating, auto-flush on `window 'online'` / mount / unlock, manual `"Retry Sync"` + `"Discard"`), and Browser-RAM Document Viewer with Blob URL revocation.
+* **Cross-Device Zero-Knowledge Key Wrapping:** Direct physical YubiKey targeting (`authenticatorAttachment: 'cross-platform'`, `userVerification: 'required'`, optional `VITE_WEBAUTHN_RP_ID`, and `usb`+`nfc` transport augmentation preserving `['internal']`-only), `pbkdf2-recovery` passphrase slot (minimum 12-character passphrase; `PBKDF2_MIN_ITERATIONS` to `PBKDF2_MAX_ITERATIONS = 10_000_000` bounds enforced in `unwrapWithRecoveryPassphrase()`), `PUT /api/vault/keys` optimistic concurrency (`expectedUpdatedAt` -> HTTP `409 Conflict` `BUNDLE_CONFLICT`), optional "Trust This Device" `IndexedDB` key (`30`-day default TTL), strictly in-memory `DEK` (`KEY_STORE`), and ephemeral-key warning when no persistent bundle is enrolled.
+* **Automated Test Suite:** Server verified at **`547` tests across `30` suites (`98.71%` Stmts / `95.66%` Branch / `96.63%` Funcs / `98.85%` Lines)**; client verified at **`346` tests across `42` suites (`97.24%` Stmts / `90.26%` Branch / `98%` Funcs / `98.07%` Lines)** — **`893` total standard Vitest tests across `72` suites**.
+* **Isolated Adversarial Holdout Harness (`.eval-harness/`):** **`223 / 223` passing holdout tests across `5` suites** (`npm run eval:holdout`), physically excluded from standard unit test counts and coverage graphs.
+* **Firebase Emulator Security Rules (`tests/firestore/`):** **`11 / 11` passing tests across `2` suites** (`firestore.rules.spec.ts` `5`, `storage.rules.spec.ts` `6`).
 * **Playwright Chromium Browser E2E (`e2e/oscar.e2e.spec.ts`):** `3` deterministic browser E2E tests across `1` suite (`playwright.config.ts`, `npm run test:e2e:browser`) against local Express + Vite without `GEMINI_API_KEY`, exercising `DeterministicFallbackExtractor`, `PrivacyGuard`, `AES-256-GCM`, and `TaskStore`.
-* **CI & SAST Automation (`.github/workflows/`):** `.github/workflows/ci.yml` runs lint/typecheck/format, server/client Vitest with coverage, build verification, `eval-holdout`, `firestore-rules-emulator`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and the `e2e-playwright` gate (with a doc-only PR skip optimization); `.github/workflows/codeql.yml` runs CodeQL SAST for `javascript-typescript`.
-* **Dark Mode & PWA Manifest:** `Light`/`Dark`/`System` theme toggle (`useTheme`) and an installable `manifest.webmanifest`.
+* **CI, Security Headers, Container & SAST Automation:** `.github/workflows/ci.yml` (SHA-pinned actions, `firebase-tools@16.0.1`) runs lint/typecheck/format, server/client Vitest with coverage, build verification, `eval-holdout`, `firestore-rules-emulator`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and `e2e-playwright` (with a doc-only PR skip optimization); `.github/workflows/codeql.yml` runs CodeQL SAST (`javascript-typescript`, `queries: security-extended`); `.github/dependabot.yml` manages automated updates; `firebase.json` enforces Hosting CSP and HTTP security headers; `Dockerfile` (`node:24-slim`, `WORKDIR /app/server`, `USER node`, `PORT=8080`) + `.dockerignore` package the non-root Cloud Run API server.
+* **Dark Mode, Tasks & Branding Polish:** `Light`/`Dark`/`System` theme toggle (`useTheme`) with WCAG 2.1 AA dark mode contrast, compact `Privacy Lab` panes, manual `Tasks` with `Title` + `Description` fields and editable custom category tabs (`useTaskCategories.ts`, `oscar_task_categories`), conditional `.ics` export, `Vault Dial Hexagon` emblem (`BrandLogo.tsx`, `favicon.svg`, `icon-192.svg`, `icon-512.svg`), and an installable `manifest.webmanifest`.
 
 ### Roadmap (Future Goals — v2.0)
 * **Multi-Tenant Authentication:** Multi-user accounts and organization isolation beyond the current single-user `ALLOWED_USER_UID` allowlist.
@@ -95,83 +103,95 @@ OSCAR (**Orchestrated Secure Confidential Agent Runtime**) is a single-user prot
 
 ## Architecture
 
-### End-to-End Sequence & Data Flow
+### Vault, Key Wrapping & Offline Queue Flow (`v1.5`)
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as User (Text Memo)
-    participant UI as React 18 PWA Client<br/>(WebCrypto + Local Shield)
-    participant GW as Express 5 Gateway<br/>(RateLimiter + Zod Guard)
-    participant PG as PrivacyGuard Engine<br/>(Deterministic NER + Lemmatizer)
-    participant AI as Gemini 2.5 Flash<br/>(or <5ms DeterministicFallbackExtractor)
-    participant Crypto as AES-256-GCM Engine<br/>(Envelope Encryption)
-    participant DB as Cloud Firestore<br/>(Atomic writeBatch)
+    actor User as Single Owner
+    participant Client as React 18 PWA<br/>(In-Memory DEK / KEY_STORE)
+    participant KeyWrap as WebAuthn PRF (2x YubiKey)<br/>/ PBKDF2-SHA256
+    participant IDB as IndexedDB Queue<br/>(oscar_offline_uploads)
+    participant API as Express 5 Gateway<br/>(ALLOWED_USER_UID + RateLimit)
+    participant FS as Cloud Firestore<br/>(Metadata & Key Bundle)
+    participant GCS as Firebase Cloud Storage<br/>(octet-stream, <= 200 MB)
 
-    User->>UI: Input Multilingual Text Memo
-    UI->>UI: Real-time Client Privacy Shield Preview ([PERSON_1], [EMAIL_1])
-    UI->>GW: POST /api/memos (X-Oscar-Encryption-Key Header)
-    GW->>PG: mask(rawText) — Priority Overlap Resolution & RTL Substitution
-    PG-->>GW: Sanitized Text + Ephemeral In-Memory Vault Map
-    GW->>AI: Dispatch Sanitized Prompt (<user_memo>) + Strict JSON Schema
-    alt Gemini 2.5 Flash Available (< 8000ms SLA)
-        AI-->>GW: Structured Task Array (provenance: GEMINI_FLASH)
-    else Quota Exhausted / Offline / Timeout
-        AI-->>GW: DeterministicFallbackExtractor (< 5ms, provenance: DETERMINISTIC_FALLBACK)
+    User->>Client: Unlock Vault (YubiKey or Recovery Passphrase)
+    Client->>API: GET /api/vault/keys (Bearer Firebase ID Token)
+    API->>FS: Fetch encrypted key bundle
+    FS-->>API: Wrapped DEK slots + updatedAt
+    API-->>Client: Wrapped bundle
+    Client->>KeyWrap: Unwrap 256-bit DEK strictly in RAM
+    KeyWrap-->>Client: Raw DEK in KEY_STORE (never sessionStorage)
+
+    User->>Client: Upload PDF / EPUB
+    Client->>Client: Encrypt blob (AES-256-GCM, 0x02 AAD: oscar-blob-v1|uid|docId)
+    Client->>Client: Encrypt document metadata (AES-256-GCM)
+
+    alt Online
+        Client->>API: POST /api/vault/documents (encrypted metadata)
+        API->>FS: Persist metadata record
+        Client->>GCS: Direct resumable PUT (application/octet-stream)
+        Note over Client,GCS: Local dev fallback: PUT /api/vault/documents/:id/blob
+        GCS-->>Client: 200 OK
+    else Offline
+        Client->>IDB: Persist ciphertext blob + encrypted metadata (tx.oncomplete)
+        Note over Client,IDB: Auto-flush on online / mount / unlock or manual Retry Sync / Discard
     end
-    GW->>PG: rehydrate(extractedTasks, vaultMap) — Single-Pass Atomic Unmask
-    PG-->>GW: Cleartext Structured Tasks (In-Memory Only)
-    GW->>Crypto: Encrypt Sensitive Payload (AES-256-GCM, 96-bit IV, 128-bit AuthTag)
-    Crypto-->>GW: EncryptedPayload + Best-Effort Key Buffer Zeroing (.fill(0))
-    GW->>DB: Atomic writeBatch Commit (MemoEntity + TaskEntities)
-    DB-->>UI: 201 Created (Encrypted Tasks + PII Audit Telemetry)
+
+    User->>Client: View Document (RAM)
+    Client->>GCS: Download ciphertext blob
+    Client->>Client: Decrypt in RAM -> URL.createObjectURL(blob)
+    User->>Client: Close Viewer / Unmount / Lock Vault
+    Client->>Client: URL.revokeObjectURL(blobUrl)
 ```
 
-### Pipeline Overview
+### Vault Pipeline Overview
 
 ```text
 +---------------------------------------------------------------------------------------------------+
-|                           OSCAR CONFIDENTIAL INTAKE PIPELINE (v1.5)                               |
+|                            OSCAR v1.5 VAULT & KEY-WRAPPING ARCHITECTURE                           |
 +---------------------------------------------------------------------------------------------------+
 
-  [1. Text Memo]
-         │  "Meeting with John Doe (john@example.com, +49 600100200) tomorrow at 14:00. Note: 25 000 EUR"
-         ▼
-  [2. Local PrivacyGuard NER Masking & Morphological Lemmatization (PL / DE / EN)]
-         │  ├── Priority Overlap Resolution: SECRET_KEY > IBAN > EMAIL > PHONE > AMOUNT > PERSON
-         │  ├── Temporal Boundary Guard: Protects dates/times ("tomorrow at 14:00") from false NER capture
-         │  └── Ephemeral Token Vault: [PERSON_1], [EMAIL_1], [PHONE_1], [AMOUNT_MONEY_1]
-         ▼
-  [3. Sanitized Cloud Prompt (<user_memo> XML Sandbox)]
-         │  "Meeting with [PERSON_1] ([EMAIL_1], [PHONE_1]) tomorrow at 14:00. Note: [AMOUNT_MONEY_1]"
-         ▼
-  [4. Gemini 2.5 Flash Orchestrator  ───(8000ms timeout / error ─► <5ms Extractor)───►  DeterministicFallbackExtractor]
-         │  ├── Strict JSON Schema (responseSchema) + Runtime Zod Contract Validation
-         │  └── Multi-Intent Task Decomposition + EU AI Act Art. 13 Provenance Fields
-         ▼
-  [5. Local PII Rehydration & AES-256-GCM Envelope Encryption]
-         │  ├── Depth-First Single-Pass Atomic Regex Unmasking
-         │  ├── WebCrypto / Node Crypto AES-256-GCM (256-bit session key, 12-byte IV, 16-byte AuthTag)
-         │  └── Ephemeral Vault Garbage-Collected & Best-Effort Key Buffer Zeroing (.fill(0))
-         ▼
-  [6. Google Cloud Firestore Atomic Batch Commit]
-         ├── Ciphertext Blob: { ciphertext, iv, authTag, keyId } (Zero Cleartext PII at Rest)
-         └── Queryable Metadata: { category, priority, status: "DRAFT", provenance, scheduledDate, tags }
+  [Client Browser (In-Memory Only)]
+    ├── 256-bit Vault DEK (KEY_STORE) ──► Never stored in window.sessionStorage or sent to server
+    ├── Key Wrapping: 2x YubiKey WebAuthn PRF (cross-platform, usb+nfc) | PBKDF2-SHA256 (>= 600k)
+    ├── Optional Device Trust: non-extractable CryptoKey in IndexedDB (30-day default TTL)
+    ├── PDF / EPUB Ciphertext: AES-256-GCM with 0x02 AAD ("oscar-blob-v1|<uid>|<docId>")
+    ├── Browser-RAM Viewer: PdfViewerModal with strict URL.revokeObjectURL on close/unmount/lock
+    └── Offline Queue: IndexedDB "oscar_offline_uploads" (ciphertext only, auto-flush + Retry/Discard)
+               │                                                    │
+               ▼ (Encrypted Metadata + Bearer Token)                ▼ (Encrypted Octet-Stream Blob)
+  [Express 5 Gateway (Cloud Run)]                      [Firebase Cloud Storage]
+    ├── ALLOWED_USER_UID fail-closed auth                ├── Owner-UID storage.rules
+    ├── post-auth UID rate limiter                       ├── contentType == 'application/octet-stream'
+    └── Cloud Firestore (keys, vault docs, tasks)        └── Server-side blob cleanup on DELETE
+
+  Optional Tier-2 ONNX NER Worker (Privacy Lab only, explicit button click):
+    Client (NerWorkerClient) ──[Bearer ID Token ONLY, no X-Oscar-Encryption-Key]──►
+      VITE_NER_WORKER_URL/api/ner/analyze (Dockerfile.worker, @huggingface/transformers)
+      Zero persistence, zero Gemini calls; results reconciled locally via NerReconciler.
+
+  Secondary / Legacy Backend Pipeline (POST /api/memos):
+    Uses an HKDF-SHA-256 domain-separated task subkey ("oscar-task-v1") over TLS with
+    PrivacyGuard + GeminiOrchestrator (or <5ms DeterministicFallbackExtractor).
+    The raw Vault DEK never leaves client memory.
 ```
 
 ---
 
 ## Verification & Metrics
 
-OSCAR (`v1.5` closing) enforces strict V8 branch coverage thresholds (`>= 95%` on `server`, `>= 90%` on `client`), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). Combined standard Vitest totals **790 / 790 passing tests across 67 suites**: `server` is verified at **492 / 492 passing tests across 28 suites (`98.9%` Stmts / `95.44%` Branch / `97.68%` Funcs / `98.88%` Lines)** and `client` is verified at **298 / 298 passing tests across 39 suites (`96.71%` Stmts / `90.16%` Branch / `97.16%` Funcs / `97.69%` Lines)**. Separately from standard Vitest counts, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **89 / 89 tests across 3 suites**, and the Playwright Chromium browser E2E suite (`e2e/oscar.e2e.spec.ts`, `playwright.config.ts`, `npm run test:e2e:browser`) runs **3 deterministic browser E2E tests across 1 suite** against local Express + Vite without `GEMINI_API_KEY`. In CI, `.github/workflows/ci.yml` runs `lint-and-typecheck`, `test-server`, `test-client`, `build-verification`, `eval-holdout`, `firestore-rules-emulator`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and `e2e-playwright` (skipping Chromium install and Playwright execution on `pull_request` runs touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore`), while `.github/workflows/codeql.yml` runs CodeQL SAST analysis for `javascript-typescript`.
+OSCAR (`v1.5`) enforces strict V8 branch coverage thresholds (`>= 95%` on `server`, `>= 90%` on `client`), zero ESLint warnings/errors, and strict TypeScript compilation (`noImplicitAny`, `strictNullChecks`). Combined standard Vitest totals **893 tests across 72 suites**: `server` is at **547 tests across 30 suites (`98.71%` Stmts / `95.66%` Branch / `96.63%` Funcs / `98.85%` Lines)** and `client` is at **346 tests across 42 suites (`97.24%` Stmts / `90.26%` Branch / `98%` Funcs / `98.07%` Lines)**. Separately from standard Vitest counts, the physically isolated adversarial holdout harness (`.eval-harness/`, `npm run eval:holdout`) passes **223 / 223 tests across 5 suites**, Firebase Emulator security rules (`tests/firestore/`) pass **11 / 11 tests across 2 suites**, and the Playwright Chromium browser E2E suite (`e2e/oscar.e2e.spec.ts`, `playwright.config.ts`, `npm run test:e2e:browser`) runs **3 deterministic browser E2E tests across 1 suite** against local Express + Vite without `GEMINI_API_KEY`. In CI, `.github/workflows/ci.yml` (SHA-pinned actions, `firebase-tools@16.0.1`) runs `lint-and-typecheck`, `test-server`, `test-client`, `build-verification`, `eval-holdout`, `firestore-rules-emulator`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and `e2e-playwright` (skipping Chromium install and Playwright execution on `pull_request` runs touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore`), while `.github/workflows/codeql.yml` runs CodeQL SAST analysis (`javascript-typescript`, `queries: security-extended`).
 
 | Verification Tier | Workspace | Test Suites | Passing Tests | Coverage Gate / Measured | Key Assurance Domains |
 | :--- | :--- | :---: | :---: | :---: | :--- |
-| **Backend Unit, API & Adversarial** | `server` | 28 | 492 | `>= 95%` Gate (`95.44%` br.) | Deterministic NER `PrivacyGuard`, `libphonenumber-js` `PHONE`, generalized `HEALTH_DATA`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService`, `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `rateLimit`, `firebaseAuth`, `Firestore*Store`, `/api/memos`, `/api/tasks`, `/api/vault/keys`, `/api/vault/documents`, `/api/health`, `/api/docs` |
-| **Frontend Atomic UI, Hooks & Security** | `client` | 39 | 298 | `>= 90%` Gate (`90.16%` br.) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `useTheme`, `VaultView` (PDF + EPUB), `PdfViewerModal`, `PrivacyLabView` (local side-by-side inspector), `SettingsView`, `VaultKeyService` (`cross-platform` + `transports`), `VaultStorageService`, `DeviceTrustStorage`, `ClientCryptoService`, `clientPiiMasker.ts`, `GatewayClient`, `.ics` Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
-| **Isolated Adversarial Holdout** | `.eval-harness/` | 3 | 89 | Isolated (`npm run eval:holdout`; excluded from unit coverage) | `fallbackAndTemporal.holdout.spec.ts` (9), `privacyGuard.holdout.spec.ts` (72), `cryptoAndStorage.holdout.spec.ts` (8) |
-| **Playwright Browser E2E** | `e2e/` | 1 | 3 | Browser E2E (`npm run test:e2e:browser`; local Express + Vite, no `GEMINI_API_KEY`) | `e2e/oscar.e2e.spec.ts` (`playwright.config.ts`): Local PII Shield Preview & Real Confidential Intake, Tab-Scoped Session Key Persistence Across F5 Reload, Simulate Offline Toggle & Local Fallback Flow |
-| **Static Analysis, Types & SAST** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS + CodeQL + `npm audit`** | ESLint (`@typescript-eslint`), Prettier (`npm run format:check`), TypeScript 5.7 (`tsc --noEmit` & `vite build`), blocking `security-audit` (`npm audit --audit-level=high`), and `.github/workflows/codeql.yml` (CodeQL SAST for `javascript-typescript`) |
+| **Backend Unit, API & Adversarial** | `server` | 30 | 547 | `>= 95%` Gate (`98.71%` stmts / `95.66%` br. / `96.63%` funcs / `98.85%` lines) | Deterministic NER `PrivacyGuard`, `libphonenumber-js` `PHONE`, generalized `HEALTH_DATA`, `LinguisticNormalizer` (PL/DE/EN), `TemporalResolver`, `EncryptionService`, `GeminiOrchestrator`, `DeterministicFallbackExtractor`, `RateLimiter`, `rateLimit` (IP + post-auth UID), `firebaseAuth` (fail-closed `K_SERVICE`/`NODE_ENV=production` + explicit `OSCAR_ALLOW_AUTH_BYPASS=1`), `Firestore*Store`, `/api/memos`, `/api/tasks`, `/api/vault/keys` (`409 BUNDLE_CONFLICT`), `/api/vault/documents` (blob cleanup), `/api/health`, `/api/docs` (`!isProd`) |
+| **Frontend Atomic UI, Hooks & Security** | `client` | 42 | 346 | `>= 90%` Gate (`97.24%` stmts / `90.26%` br. / `98%` funcs / `98.07%` lines) | Atomic Design hierarchy (`atoms`, `molecules`, `organisms`, `views`), `useTheme`, `useTaskCategories`, `VaultView` (PDF + EPUB + offline queue UI), `PdfViewerModal`, `PrivacyLabView` (local side-by-side inspector), `SettingsView`, `VaultKeyService` (`cross-platform`, `userVerification: 'required'`, `usb`+`nfc`, `PBKDF2_MAX_ITERATIONS`), `VaultStorageService` (`0x02` AAD), `OfflineUploadQueue` (`oscar_offline_uploads`), `DeviceTrustStorage`, `ClientCryptoService` (in-memory `KEY_STORE`, HKDF task subkey), `clientPiiMasker.ts`, `GatewayClient`, `.ics` Export, PWA `InstallPrompt`, `zeroPiiLeakage.test.tsx` |
+| **Isolated Adversarial Holdout** | `.eval-harness/` | 5 | 223 | Isolated (`npm run eval:holdout`; excluded from unit coverage) | `223 / 223` adversarial holdout tests across `5` suites (`fallbackAndTemporal`, `privacyGuard`, `cryptoAndStorage`, `phoneHealthResilience`, `freeformPii.holdout.spec.ts (23)`) |
+| **Firebase Emulator Security Rules** | `tests/firestore/` | 2 | 11 | Emulator (`@firebase/rules-unit-testing`) | `firestore.rules.spec.ts` (5), `storage.rules.spec.ts` (6 — owner-UID lock, `contentType == 'application/octet-stream'`, `<= 200 MB`) |
+| **Playwright Browser E2E** | `e2e/` | 1 | 3 | Browser E2E (`npm run test:e2e:browser`; local Express + Vite, no `GEMINI_API_KEY`) | `e2e/oscar.e2e.spec.ts` (`playwright.config.ts`): `Vault` PDF E2EE + collection filter + Browser-RAM preview with Blob URL revocation, manual `Tasks` + custom category tabs + F5 reload persistence, 100% local side-by-side `Privacy Lab` with 10 categories + rehydration check |
+| **Static Analysis, Types & SAST** | `root` | — | **0 Errors / 0 Warnings** | **Strict TS + CodeQL + `npm audit`** | ESLint (`@typescript-eslint`), Prettier (`npm run format:check`), TypeScript 5.7 (`tsc --noEmit` & `vite build`), blocking `security-audit` (`npm audit --audit-level=high`), and `.github/workflows/codeql.yml` (CodeQL SAST `javascript-typescript`, `queries: security-extended`) |
 
 ---
 
@@ -180,17 +200,19 @@ OSCAR (`v1.5` closing) enforces strict V8 branch coverage thresholds (`>= 95%` o
 ```text
 OSCAR/
 ├── .github/
+│   ├── dependabot.yml                 # Automated dependency & GitHub Actions update policy
 │   └── workflows/
-│       ├── ci.yml                     # CI pipeline: lint/typecheck/format, Vitest, build, eval-holdout, security-audit, e2e-playwright (skips E2E on doc-only PRs)
-│       └── codeql.yml                 # CodeQL SAST workflow (javascript-typescript)
+│       ├── ci.yml                     # SHA-pinned CI pipeline (firebase-tools@16.0.1): lint/typecheck/format, Vitest, build, eval-holdout, firestore-rules-emulator, security-audit, e2e-playwright
+│       └── codeql.yml                 # SHA-pinned CodeQL SAST workflow (javascript-typescript, queries: security-extended)
+├── tests/
+│   └── firestore/                     # Firebase Emulator security rules (2 suites, 11 tests)
+│       ├── firestore.rules.spec.ts    # Firestore owner-UID lock & default-deny tests (5)
+│       └── storage.rules.spec.ts      # Storage owner-UID, contentType & <= 200 MB tests (6)
 ├── e2e/                               # Playwright Chromium browser E2E suite (1 suite, 3 tests)
-│   └── oscar.e2e.spec.ts              # Browser E2E tests (PII shield intake, session reload, offline fallback)
-├── .eval-harness/                     # Isolated adversarial holdout suite (3 suites, 89 tests)
+│   └── oscar.e2e.spec.ts              # Browser E2E tests (Vault PDF E2EE + RAM preview, manual Tasks + custom categories, local Privacy Lab)
+├── .eval-harness/                     # Isolated adversarial holdout suite (5 suites, 223 tests)
 │   ├── README.md                      # Holdout isolation rules & execution instructions
-│   ├── vitest.config.ts               # Holdout Vitest config targeting *.holdout.spec.ts
-│   ├── cryptoAndStorage.holdout.spec.ts
-│   ├── fallbackAndTemporal.holdout.spec.ts
-│   └── privacyGuard.holdout.spec.ts
+│   └── vitest.config.ts               # Holdout Vitest config targeting *.holdout.spec.ts (import.meta.dirname)
 ├── docs/
 │   └── spec/                          # Specifications & Architecture Docs
 │       ├── architecture.md            # System tiers, sequence flows, encryption, and rate limits
@@ -208,9 +230,10 @@ OSCAR/
 │       ├── contracts.ts               # Authoritative Zod schemas & inferred TypeScript types
 │       ├── DeterministicFallbackExtractor.ts # Shared offline rule-based extractor & command/bullet cleaners
 │       ├── LinguisticNormalizer.ts    # Deterministic PL/DE/EN name & address lemmatization
+│       ├── NerReconciler.ts           # Tier-1 vs Tier-2 NER reconciliation helper
 │       ├── PiiDetector.ts             # Shared deterministic 3-tier PII detection, validators & rehydration
 │       └── TemporalResolver.ts        # Relative date/time parsing & TEMPORAL_STOP_WORDS set
-├── client/                            # React 18 + TypeScript + Vite 6.4 PWA (39 suites, 298 tests)
+├── client/                            # React 18 + TypeScript + Vite 6.4 PWA (42 suites, 346 tests)
 │   ├── public/
 │   │   ├── favicon.svg                # Vector favicon for browser tab branding
 │   │   ├── manifest.webmanifest       # Web App Manifest for standalone installation
@@ -225,14 +248,14 @@ OSCAR/
 │   │   │   ├── atoms/                 # Badge, BrandLogo, Button, Input, InstallPrompt, PrivacyShieldBadge
 │   │   │   ├── molecules/             # CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge
 │   │   │   └── organisms/             # AuthGate, PdfViewerModal, TaskCard, TaskList, VaultUnlockModal
-│   │   ├── hooks/                     # useTasks, usePrivacyShield, useTheme, useVaultDocuments
-│   │   ├── services/                  # ClientCryptoService, DeviceTrustStorage, firebaseAuth, GatewayClient, VaultKeyService, VaultStorageService
+│   │   ├── hooks/                     # useTasks, useTaskCategories, usePrivacyShield, useTheme, useVaultDocuments
+│   │   ├── services/                  # ClientCryptoService, DeviceTrustStorage, firebaseAuth, GatewayClient, NerWorkerClient, OfflineUploadQueue, VaultKeyService, VaultStorageService
 │   │   ├── utils/                     # calendarExport (.ics), clientPiiMasker.ts, logger
 │   │   └── views/                     # VaultView (PDF + EPUB), TasksView, PrivacyLabView, SettingsView, TaskBoard
 │   ├── tests/                         # Vitest + React Testing Library + Zero-PII DOM Security Suite
 │   ├── package.json
 │   └── package-lock.json
-├── server/                            # Node.js + Express 5 + TypeScript Gateway (28 suites, 492 tests)
+├── server/                            # Node.js + Express 5 + TypeScript Gateway (30 suites, 547 tests)
 │   ├── src/
 │   │   ├── index.ts                   # HTTP server bootstrap, prod key check, shutdown handlers
 │   │   ├── app.ts                     # Express 5 application factory & middleware wiring
@@ -243,15 +266,21 @@ OSCAR/
 │   │   ├── routes/                    # memos, tasks, vaultDocuments.ts, vaultKeys.ts, health, docs (OpenAPI / Scalar viewer)
 │   │   ├── security/                  # EncryptionService (AES-256-GCM), requestKey derivation
 │   │   ├── store/                     # ITaskRepository, FirestoreTaskStore (GoogleAuth + verifyConnection + writeBatch), TaskStore, IVaultDocumentRepository.ts, FirestoreVaultDocumentStore.ts, VaultDocumentStore.ts, IVaultKeyRepository.ts, FirestoreVaultKeyStore.ts, VaultKeyStore.ts
-│   │   └── utils/                     # Structured logger
-│   ├── tests/                         # Unit, Route Integration, Chaotic Multilingual & E2E Test Suites
+│   │   ├── utils/                     # Structured logger
+│   │   └── worker/                    # Standalone Tier-2 ONNX NER worker (index.ts, nerApp.ts, nerPipeline.ts)
+│   ├── tests/                         # Unit, Route Integration, Chaotic Multilingual, Worker & E2E Test Suites
+│   │   ├── shared/                    # contracts, DeterministicFallbackExtractor, NerReconciler.spec.ts, PiiDetector
+│   │   └── worker/                    # nerApp.spec.ts (Tier-2 POST /api/ner/analyze tests)
 │   ├── package.json
 │   └── package-lock.json
+├── .dockerignore                      # Docker build context exclusions
+├── Dockerfile                         # Multi-stage non-root Cloud Run image (node:24-slim, WORKDIR /app/server, USER node, PORT=8080)
+├── Dockerfile.worker                  # Multi-stage non-root Cloud Run image for Tier-2 ONNX NER worker (node:24-slim, PORT=8080, USER node, optional PRELOAD_NER_MODEL)
 ├── .env.example                       # Sanitized environment configuration template
 ├── storage.cors.json.example          # Identity-neutral Cloud Storage CORS template
-├── storage.rules                      # Cloud Storage security rules (default-deny, owner-isolated, <= 200 MB)
-├── firestore.rules                    # Cloud Firestore security rules (default-deny, owner-isolated)
-├── firebase.json                      # Firebase Hosting & SPA rewrite configuration
+├── storage.rules                      # Cloud Storage security rules (owner-UID locked, octet-stream, <= 200 MB)
+├── firestore.rules                    # Cloud Firestore security rules (default-deny, owner-UID locked)
+├── firebase.json                      # Firebase Hosting, CSP/security headers & SPA rewrite configuration
 ├── LICENSE                            # MIT license notice
 ├── package.json                       # Workspace root orchestrator (v1.0.0)
 ├── package-lock.json                  # Root workspace dependency lockfile
@@ -295,6 +324,8 @@ PORT=3000
 NODE_ENV=development
 CORS_ORIGIN=http://localhost:5173
 LOG_LEVEL=info
+# Dev-only auth bypass (ignored in production when NODE_ENV=production or K_SERVICE is set):
+# OSCAR_ALLOW_AUTH_BYPASS=1
 # Optional when NODE_ENV=production without per-request X-Oscar-Encryption-Key:
 # OSCAR_MASTER_KEY=your_64_char_hex_or_32_byte_base64_key
 # Optional Firestore emulator:
@@ -304,6 +335,11 @@ LOG_LEVEL=info
 #### B. Frontend PWA (`client/.env` — public `VITE_*` variables only; NO secrets)
 ```env
 VITE_LOG_LEVEL=info
+VITE_API_URL=http://localhost:3000
+# Optional standalone Tier-2 ONNX NER worker URL for Privacy Lab's explicit button:
+# VITE_NER_WORKER_URL=<your-ner-worker-url>
+# Optional custom WebAuthn Relying Party ID (defaults to window.location.hostname):
+VITE_WEBAUTHN_RP_ID=
 VITE_FIREBASE_API_KEY=
 VITE_FIREBASE_AUTH_DOMAIN=
 VITE_FIREBASE_PROJECT_ID=
@@ -312,12 +348,53 @@ VITE_FIREBASE_MESSAGING_SENDER_ID=
 VITE_FIREBASE_APP_ID=
 ```
 
-#### C. One-Time Cloud Storage CORS Setup (for direct browser uploads)
+#### C. Optional Tier-2 ONNX NER Worker (`Dockerfile.worker` env & build args)
+Used only by the standalone Tier-2 ONNX NER worker (`server/src/worker/`):
+```env
+NER_MODEL_ID=<onnx-ner-model-id>
+NER_CACHE_DIR=/app/.cache/transformers
+NER_ALLOW_REMOTE_MODELS=false
+# Build arg for Dockerfile.worker (set to true to preload model weights into the image):
+# PRELOAD_NER_MODEL=false
+```
+
+#### D. One-Time Cloud Storage CORS Setup (for direct browser uploads)
 When using Firebase Cloud Storage (`VITE_FIREBASE_STORAGE_BUCKET`), copy [`storage.cors.json.example`](storage.cors.json.example) to `storage.cors.json`, replace the placeholder origin with your Hosting domain, and apply it once:
 
 ```bash
 cp storage.cors.json.example storage.cors.json
-gcloud storage buckets update gs://<bucket> --cors-file=storage.cors.json
+gcloud storage buckets update gs://<your-bucket> --cors-file=storage.cors.json
+```
+
+#### E. Production Deployment (Cloud Run + Firebase Hosting)
+Use identity-neutral placeholders substituted with your own project values:
+
+```bash
+# 1. Replace REPLACE_WITH_OWNER_UID in firestore.rules and storage.rules with <your-uid>
+
+# 2. Deploy Cloud Run API server from the multi-stage non-root Dockerfile
+gcloud run deploy oscar-api \
+  --source . \
+  --project <your-project> \
+  --region <your-region> \
+  --allow-unauthenticated \
+  --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=<your-project>,ALLOWED_USER_UID=<your-uid>,CORS_ORIGIN=https://<your-project>.web.app"
+
+# 3. (Optional) Build & deploy standalone Tier-2 ONNX NER worker from Dockerfile.worker
+gcloud run deploy oscar-ner-worker \
+  --project <your-project> \
+  --region <your-region> \
+  --image <your-region>-docker.pkg.dev/<your-project>/<your-repo>/oscar-ner-worker:latest \
+  --allow-unauthenticated \
+  --set-env-vars "NODE_ENV=production,FIREBASE_PROJECT_ID=<your-project>,ALLOWED_USER_UID=<your-uid>,CORS_ORIGIN=https://<your-project>.web.app,NER_MODEL_ID=<onnx-ner-model-id>,NER_CACHE_DIR=/app/.cache/transformers,NER_ALLOW_REMOTE_MODELS=false"
+
+# 4. Apply one-time Cloud Storage CORS (after replacing <your-project> in storage.cors.json)
+gcloud storage buckets update gs://<your-bucket> --cors-file=storage.cors.json
+
+# 5. Build client with VITE_API_URL=<your-cloud-run-url> (and optional VITE_NER_WORKER_URL=<your-ner-worker-url>)
+#    and deploy Hosting (firebase.json CSP) + rules
+npm --prefix client run build
+npx firebase deploy --project <your-project> --only hosting,firestore:rules,storage
 ```
 
 > [!IMPORTANT]
@@ -332,14 +409,15 @@ npm run dev
 ```
 
 * **Frontend Application:** `http://localhost:5173`
-* **Interactive OpenAPI 3.1 Docs (Scalar UI):** `http://localhost:3000/api/docs`
-* **Raw OpenAPI 3.1 YAML Specification:** `http://localhost:3000/api/docs/openapi.yaml`
+* **Interactive OpenAPI 3.1 Docs (Scalar UI — disabled in production):** `http://localhost:3000/api/docs`
+* **Raw OpenAPI 3.1 YAML Specification (disabled in production):** `http://localhost:3000/api/docs/openapi.yaml`
 * **Gateway Health Probe:** `http://localhost:3000/api/health`
+* **Production Placeholder Origins:** `https://<your-project>.web.app` (Hosting) / `https://<your-cloud-run-service>.run.app` (Cloud Run API)
 
 ### 3. Running Tests, Linting & Production Builds
 
 ```bash
-# Run all 790 standard automated tests across server (492) and client (298)
+# Run all 893 standard automated tests across server (547) and client (346)
 npm test
 
 # Run server or client test suites individually
@@ -356,7 +434,7 @@ npm run test:e2e
 # Starts local Express + Vite without GEMINI_API_KEY, exercising DeterministicFallbackExtractor, PrivacyGuard, AES-256-GCM, and TaskStore
 npm run test:e2e:browser
 
-# Run the isolated adversarial holdout harness (89 tests across 3 suites in .eval-harness/)
+# Run the isolated adversarial holdout harness (223 tests across 5 suites in .eval-harness/)
 npm run eval:holdout
 
 # Verify zero ESLint errors/warnings across both workspaces

@@ -2,11 +2,11 @@ import path from 'node:path';
 import { defineConfig } from '../server/node_modules/vitest/dist/config.js';
 
 export default defineConfig({
-  root: path.resolve(__dirname, '../server'),
+  root: path.resolve(import.meta.dirname, '../server'),
   resolve: {
     alias: {
-      '@oscar/shared': path.resolve(__dirname, '../shared/src'),
-      zod: path.resolve(__dirname, '../server/node_modules/zod'),
+      '@oscar/shared': path.resolve(import.meta.dirname, '../shared/src'),
+      zod: path.resolve(import.meta.dirname, '../server/node_modules/zod'),
     },
   },
   test: {

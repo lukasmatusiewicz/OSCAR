@@ -739,5 +739,191 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       );
       expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
     });
+
+    it('detects PHONE across multi-line text with double spaces, tabs, or newlines around labels without crossing newlines for suffix exclusions', () => {
+      const cases = [
+        { input: 'line one\nPhone:  +48 601 234 567\nline three', phone: '+48 601 234 567' },
+        { input: 'Phone:   +49 30 12345678\norder summary', phone: '+49 30 12345678' },
+        { input: 'Phone:\t+48 601 234 567\npage two', phone: '+48 601 234 567' },
+        { input: 'Tel:\n  +48 601 234 567\nwords here', phone: '+48 601 234 567' },
+        { input: 'Phone:  +48 601 234 567 order', phone: '+48 601 234 567' },
+      ];
+      for (const { input, phone } of cases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE' && t.originalValue === phone),
+          `Expected PHONE "${phone}" in ${JSON.stringify(input)}, got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Same-line count-noun false positives without explicit phone cue must remain rejected
+      for (const nonPhone of ['12345678 users', '123456789 lines']) {
+        const res = maskDeterministicPii(nonPhone);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in ${JSON.stringify(nonPhone)}: ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('detects multilingual SECRET_KEY credential assignments and ignores bare labels', () => {
+      const syntheticCases: Array<{ input: string; expected: string }> = [
+        { input: 'hasło: Syn!@9_ab\\c-1', expected: 'Syn!@9_ab\\c-1' },
+        { input: 'super tajne hasło: Test@123!_val.', expected: 'Test@123!_val' },
+        { input: 'passwort: Geh!m_42\\x-9', expected: 'Geh!m_42\\x-9' },
+        { input: 'kennwort: Kenn@77-ab_1', expected: 'Kenn@77-ab_1' },
+        { input: 'pass: P@ss_123!', expected: 'P@ss_123!' },
+        { input: 'pwd: Qwerty-99!@', expected: 'Qwerty-99!@' },
+        { input: 'password: My_Pass!2026\\ok', expected: 'My_Pass!2026\\ok' },
+        { input: 'secret: s3cr3t!@_-val', expected: 's3cr3t!@_-val' },
+        { input: 'pin: 482910', expected: '482910' },
+        { input: 'token: tok_syn-123!@ab', expected: 'tok_syn-123!@ab' },
+        { input: 'klucz: Klucz_99-!@xyz', expected: 'Klucz_99-!@xyz' },
+        { input: 'api_key: syn_key_123456', expected: 'syn_key_123456' },
+      ];
+
+      for (const { input, expected } of syntheticCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'SECRET_KEY' && t.originalValue === expected),
+          `Expected SECRET_KEY "${expected}" in ${JSON.stringify(input)}, got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Bare labels with no value or value only on a following line must NOT match
+      const bareLabels = ['Hasło:', 'Password:   ', 'Passwort: \t ', 'Hasło:\nNextLine'];
+      for (const input of bareLabels) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'SECRET_KEY'),
+          `Unexpected SECRET_KEY in bare label ${JSON.stringify(input)}: ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('tags valid spaced and unspaced IBANs as IBAN and rejects PHONE on invalid-checksum IBAN chunks', () => {
+      const validIbans = ['PL61 1090 1014 0000 0712 1981 2874', 'PL61109010140000071219812874'];
+      for (const iban of validIbans) {
+        const input = `Transfer to ${iban} today.`;
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.filter((t) => t.type === 'IBAN'),
+          `Expected single IBAN for "${iban}", got: ${JSON.stringify(res.tokens)}`,
+        ).toHaveLength(1);
+        expect(res.tokens.find((t) => t.type === 'IBAN')?.originalValue).toBe(iban);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Invalid MOD-97 IBAN-shaped strings must NOT produce any PHONE tokens
+      const invalidIbans = [
+        'PL62 1090 1014 0000 0712 1981 2874',
+        'PL00 1090 1014 0000 0712 1981 2874',
+        'DE23 3704 0044 0532 0130 00',
+      ];
+      for (const badIban of invalidIbans) {
+        const input = `Ref ${badIban}.`;
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in invalid IBAN "${badIban}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(res.tokens.some((t) => t.type === 'IBAN')).toBe(false);
+      }
+    });
+
+    it('captures full street + postal code + city as a single ADDRESS token with zero PHONE tokens', () => {
+      const addressCases = [
+        'Hannoverstr. 23, 32414 Essen',
+        'ul. Marszałkowska 10, 00-950 Warszawa',
+        'ul. Przykładowa 5, 58-500 Jelenia Góra',
+        'ul. Testowa 12A/4, 00-950 Warszawa',
+      ];
+      for (const addr of addressCases) {
+        const input = `Address: ${addr}.`;
+        const res = maskDeterministicPii(input);
+        const addrTokens = res.tokens.filter((t) => t.type === 'ADDRESS');
+        expect(
+          addrTokens,
+          `Expected single ADDRESS token for "${addr}", got: ${JSON.stringify(res.tokens)}`,
+        ).toHaveLength(1);
+        expect(addrTokens[0].originalValue).toBe(addr);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in "${addr}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        // rehydrateTokens applies normalizeAddressCasing to [ADDRESS_*] tokens (e.g., 12A/4 -> 12a/4)
+        expect(rehydrateTokens(res.sanitizedText, res.tokens).toLowerCase()).toBe(
+          input.toLowerCase(),
+        );
+      }
+    });
+
+    it('detects PL/DE/EN street abbreviation prefixes with postal code and city as ADDRESS', () => {
+      const cases = [
+        {
+          input: 'Mieszkam przy al. Jerozolimskich 44, 31-154 Kraków od roku.',
+          expected: 'al. Jerozolimskich 44, 31-154 Kraków',
+        },
+        {
+          input: 'Biuro: pl. Defilad 1, 00-901 Warszawa.',
+          expected: 'pl. Defilad 1, 00-901 Warszawa',
+        },
+        {
+          input: 'Adres: os. Piastów 12, 31-623 Kraków.',
+          expected: 'os. Piastów 12, 31-623 Kraków',
+        },
+        {
+          input: 'Wysyłka: ul. Marszałkowska 10, 00-950 Warszawa.',
+          expected: 'ul. Marszałkowska 10, 00-950 Warszawa',
+        },
+        {
+          input: 'Adresse: Str. Muster 8, 10115 Berlin.',
+          expected: 'Str. Muster 8, 10115 Berlin',
+        },
+        {
+          input: 'Office: av. Victor Hugo 15, 75016 Paris.',
+          expected: 'av. Victor Hugo 15, 75016 Paris',
+        },
+        {
+          input: 'HQ: ave. Madison 300, 10017 New York.',
+          expected: 'ave. Madison 300, 10017 New York',
+        },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        const addrTokens = res.tokens.filter((t) => t.type === 'ADDRESS');
+        expect(
+          addrTokens,
+          `Expected single ADDRESS token "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toHaveLength(1);
+        expect(addrTokens[0].originalValue).toBe(expected);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(res.tokens.some((t) => t.type === 'AMOUNT_MONEY')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens).toLowerCase()).toBe(
+          input.toLowerCase(),
+        );
+      }
+
+      // Ensure AMOUNT_MONEY multiplier word boundary still matches legitimate shorthand amounts
+      for (const amount of ['50k', '50k PLN', '10k€', '5 mln EUR', '2 tys. zł']) {
+        const res = maskDeterministicPii(`Budget: ${amount} total.`);
+        expect(
+          res.tokens.some((t) => t.type === 'AMOUNT_MONEY'),
+          `Expected AMOUNT_MONEY for "${amount}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+      }
+      // Ensure number followed by a K-initial word (e.g., km/kg/city) is not misclassified as AMOUNT_MONEY
+      for (const nonMoney of ['Distance: 120 km.', 'Weight: 75 kg.', '34117 Kassel']) {
+        const res = maskDeterministicPii(nonMoney);
+        expect(
+          res.tokens.some((t) => t.type === 'AMOUNT_MONEY'),
+          `Unexpected AMOUNT_MONEY in "${nonMoney}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
   });
 });

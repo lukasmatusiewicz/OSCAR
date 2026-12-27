@@ -12,10 +12,30 @@ const PRIORITY_CONFIG: Record<
   TaskPriority,
   { label: string; bg: string; text: string; border: string }
 > = {
-  LOW: { label: 'Low', bg: '#f1f5f9', text: '#475569', border: '#cbd5e1' },
-  MEDIUM: { label: 'Medium', bg: '#eff6ff', text: '#2563eb', border: '#bfdbfe' },
-  HIGH: { label: 'High', bg: '#fff7ed', text: '#ea580c', border: '#fed7aa' },
-  URGENT: { label: 'Urgent', bg: '#fef2f2', text: '#dc2626', border: '#fecaca' },
+  LOW: {
+    label: 'Low',
+    bg: 'var(--oscar-surface-muted)',
+    text: 'var(--oscar-text-muted)',
+    border: 'var(--oscar-border-strong)',
+  },
+  MEDIUM: {
+    label: 'Medium',
+    bg: 'var(--oscar-info-bg)',
+    text: 'var(--oscar-info-text)',
+    border: 'var(--oscar-info-border)',
+  },
+  HIGH: {
+    label: 'High',
+    bg: 'var(--oscar-warning-bg)',
+    text: 'var(--oscar-warning-text)',
+    border: 'var(--oscar-warning-border)',
+  },
+  URGENT: {
+    label: 'Urgent',
+    bg: 'var(--oscar-danger-bg)',
+    text: 'var(--oscar-danger-text)',
+    border: 'var(--oscar-danger-border)',
+  },
 };
 
 export const PrioritySelector: React.FC<PrioritySelectorProps> = ({
@@ -57,9 +77,9 @@ export const PrioritySelector: React.FC<PrioritySelectorProps> = ({
         display: 'inline-flex',
         gap: '0.25rem',
         padding: '0.15rem',
-        backgroundColor: '#f8fafc',
+        backgroundColor: 'var(--oscar-surface-muted)',
         borderRadius: '6px',
-        border: '1px solid #e2e8f0',
+        border: '1px solid var(--oscar-border)',
       }}
     >
       {priorities.map((p) => {
@@ -78,7 +98,7 @@ export const PrioritySelector: React.FC<PrioritySelectorProps> = ({
               fontSize: '0.75rem',
               fontWeight: isSelected ? 700 : 500,
               backgroundColor: isSelected ? cfg.bg : 'transparent',
-              color: isSelected ? cfg.text : '#64748b',
+              color: isSelected ? cfg.text : 'var(--oscar-text-subtle)',
               border: isSelected ? `1px solid ${cfg.border}` : '1px solid transparent',
               cursor: 'pointer',
               transition: 'all 0.15s ease',

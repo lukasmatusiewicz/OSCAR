@@ -19,20 +19,40 @@ export const PrivacyShieldBadge: React.FC<PrivacyShieldBadgeProps> = ({
   const getRiskColor = (level: RiskLevel) => {
     switch (level) {
       case 'NONE':
-        return { bg: '#ecfdf5', text: '#047857', border: '#a7f3d0', label: 'No PII Detected' };
+        return {
+          bg: 'var(--oscar-success-bg)',
+          text: 'var(--oscar-success-text)',
+          border: 'var(--oscar-success-border)',
+          label: 'No PII Detected',
+        };
       case 'LOW':
-        return { bg: '#f0fdf4', text: '#15803d', border: '#bbf7d0', label: 'Protected' };
+        return {
+          bg: 'var(--oscar-success-bg)',
+          text: 'var(--oscar-success-text)',
+          border: 'var(--oscar-success-border)',
+          label: 'Protected',
+        };
       case 'MEDIUM':
-        return { bg: '#fffbeb', text: '#b45309', border: '#fde68a', label: 'Sanitized' };
+        return {
+          bg: 'var(--oscar-warning-bg)',
+          text: 'var(--oscar-warning-text)',
+          border: 'var(--oscar-warning-border)',
+          label: 'Sanitized',
+        };
       case 'HIGH':
         return {
-          bg: '#fef2f2',
-          text: '#b91c1c',
-          border: '#fecaca',
+          bg: 'var(--oscar-danger-bg)',
+          text: 'var(--oscar-danger-text)',
+          border: 'var(--oscar-danger-border)',
           label: 'High Privacy Sensitivity',
         };
       default:
-        return { bg: '#f1f5f9', text: '#334155', border: '#cbd5e1', label: 'Shield Active' };
+        return {
+          bg: 'var(--oscar-surface-muted)',
+          text: 'var(--oscar-text-muted)',
+          border: 'var(--oscar-border-strong)',
+          label: 'Shield Active',
+        };
     }
   };
 
@@ -50,9 +70,9 @@ export const PrivacyShieldBadge: React.FC<PrivacyShieldBadgeProps> = ({
         gap: '0.375rem',
         padding: '0.25rem 0.65rem',
         borderRadius: '9999px',
-        backgroundColor: isSecured ? config.bg : '#f1f5f9',
-        border: `1px solid ${isSecured ? config.border : '#cbd5e1'}`,
-        color: isSecured ? config.text : '#475569',
+        backgroundColor: isSecured ? config.bg : 'var(--oscar-surface-muted)',
+        border: `1px solid ${isSecured ? config.border : 'var(--oscar-border-strong)'}`,
+        color: isSecured ? config.text : 'var(--oscar-text-muted)',
         fontSize: '0.75rem',
         fontWeight: 600,
         cursor: onClick ? 'pointer' : 'default',
@@ -68,8 +88,9 @@ export const PrivacyShieldBadge: React.FC<PrivacyShieldBadgeProps> = ({
         <span
           data-testid="privacy-shield-token-count"
           style={{
-            backgroundColor: isSecured ? config.text : '#475569',
-            color: '#ffffff',
+            backgroundColor: 'var(--oscar-surface)',
+            color: isSecured ? config.text : 'var(--oscar-text-muted)',
+            border: `1px solid ${isSecured ? config.border : 'var(--oscar-border-strong)'}`,
             borderRadius: '9999px',
             padding: '0.05rem 0.35rem',
             fontSize: '0.6875rem',
