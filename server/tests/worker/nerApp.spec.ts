@@ -1,0 +1,588 @@
+import request from 'supertest';
+import type { Express } from 'express';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { NER_WORKER_MAX_TEXT_LENGTH } from '@oscar/shared';
+import { createNerWorkerApp, parseCorsOrigins } from '../../src/worker/nerApp.js';
+import {
+  createDefaultNerPipeline,
+  createNerAnalyzer,
+  DEFAULT_NER_MODEL_ID,
+  normalizeNerLabel,
+  normalizeNerOutputs,
+} from '../../src/worker/nerPipeline.js';
+import { logger } from '../../src/utils/logger.js';
+
+const mockTransformersEnv: { cacheDir?: string; allowRemoteModels?: boolean } = {};
+const mockPipelineRunner = vi.fn(
+  async (_text: string, _opts?: { aggregation_strategy?: string }) => [
+    { entity_group: 'LOC', start: 0, end: 4, score: 0.96 },
+  ],
+);
+const mockPipelineFactory = vi.fn(async (_task: string, _modelId: string) => mockPipelineRunner);
+
+vi.mock('@huggingface/transformers', () => ({
+  env: mockTransformersEnv,
+  pipeline: (...args: [string, string]) => mockPipelineFactory(...args),
+}));
+
+const TEST_ALLOWED_UID = 'owner-uid-123';
+const TEST_ORIGIN = 'https://oscar.example.com';
+
+describe('nerPipeline normalization helpers', () => {
+  it('normalizes BIO/BIOES and verbose NER labels', () => {
+    expect(normalizeNerLabel('B-PER')).toBe('PER');
+    expect(normalizeNerLabel('I-PER')).toBe('PER');
+    expect(normalizeNerLabel('person')).toBe('PER');
+    expect(normalizeNerLabel('B-LOC')).toBe('LOC');
+    expect(normalizeNerLabel('location')).toBe('LOC');
+    expect(normalizeNerLabel('GPE')).toBe('LOC');
+    expect(normalizeNerLabel('I-ORG')).toBe('ORG');
+    expect(normalizeNerLabel('ORGANIZATION')).toBe('ORG');
+    expect(normalizeNerLabel('S-MISC')).toBe('MISC');
+    expect(normalizeNerLabel('O')).toBeNull();
+    expect(normalizeNerLabel('UNKNOWN')).toBeNull();
+    expect(normalizeNerLabel('   ')).toBeNull();
+  });
+
+  it('filters invalid raw outputs and derives text safely from sourceText', () => {
+    const source = 'Meet Clara in Bad Homburg at CloudWorks.';
+    const raw = [
+      null,
+      'invalid',
+      { entity_group: 'PER', start: 5, end: 10, score: 1.4, word: 'ignored' },
+      { entity: 'B-LOC', start: 14, end: 25, score: 0.91 },
+      { entity_group: 'ORG', start: 29, end: 39, score: -0.2 },
+      // Non-string entity/entity_group (skipped)
+      { start: 0, end: 4, score: 0.9 },
+      // Unsupported label
+      { entity_group: 'DATE', start: 0, end: 4, score: 0.99 },
+      // Non-integer / invalid spans
+      { entity_group: 'PER', start: 1.5, end: 5, score: 0.9 },
+      { entity_group: 'PER', start: -1, end: 5, score: 0.9 },
+      { entity_group: 'PER', start: 5, end: 5, score: 0.9 },
+      { entity_group: 'PER', start: 5, end: 999, score: 0.9 },
+      // Non-finite score
+      { entity_group: 'PER', start: 5, end: 10, score: Number.NaN },
+      { entity_group: 'PER', start: 5, end: 10, score: Number.POSITIVE_INFINITY },
+      // Whitespace slice with valid word fallback
+      { entity_group: 'MISC', start: 4, end: 5, score: 0.5, word: 'token' },
+      // Whitespace slice with empty word fallback (skipped)
+      { entity_group: 'MISC', start: 4, end: 5, score: 0.5, word: '   ' },
+    ];
+
+    expect(normalizeNerOutputs('not-an-array', source)).toEqual([]);
+    expect(normalizeNerOutputs(raw, source)).toEqual([
+      { type: 'PER', text: 'Clara', start: 5, end: 10, score: 1 },
+      { type: 'LOC', text: 'Bad Homburg', start: 14, end: 25, score: 0.91 },
+      { type: 'ORG', text: 'CloudWorks', start: 29, end: 39, score: 0 },
+      { type: 'MISC', text: 'token', start: 4, end: 5, score: 0.5 },
+    ]);
+  });
+});
+
+describe('createNerWorkerApp', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalKService = process.env.K_SERVICE;
+  const originalCorsOrigin = process.env.CORS_ORIGIN;
+  const originalAllowedUid = process.env.ALLOWED_USER_UID;
+  const originalAllowAuthBypass = process.env.OSCAR_ALLOW_AUTH_BYPASS;
+
+  beforeEach(() => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.K_SERVICE;
+    delete process.env.CORS_ORIGIN;
+    delete process.env.ALLOWED_USER_UID;
+    delete process.env.OSCAR_ALLOW_AUTH_BYPASS;
+  });
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+    if (originalKService === undefined) {
+      delete process.env.K_SERVICE;
+    } else {
+      process.env.K_SERVICE = originalKService;
+    }
+    if (originalCorsOrigin === undefined) {
+      delete process.env.CORS_ORIGIN;
+    } else {
+      process.env.CORS_ORIGIN = originalCorsOrigin;
+    }
+    if (originalAllowedUid === undefined) {
+      delete process.env.ALLOWED_USER_UID;
+    } else {
+      process.env.ALLOWED_USER_UID = originalAllowedUid;
+    }
+    if (originalAllowAuthBypass === undefined) {
+      delete process.env.OSCAR_ALLOW_AUTH_BYPASS;
+    } else {
+      process.env.OSCAR_ALLOW_AUTH_BYPASS = originalAllowAuthBypass;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('parses comma-separated CORS origins', () => {
+    expect(parseCorsOrigins(undefined)).toEqual([]);
+    expect(parseCorsOrigins('https://a.example, https://b.example ,')).toEqual([
+      'https://a.example',
+      'https://b.example',
+    ]);
+  });
+
+  it('fails fast in production if CORS_ORIGIN or ALLOWED_USER_UID is missing or wildcard', () => {
+    process.env.NODE_ENV = 'production';
+    expect(() => createNerWorkerApp()).toThrow(/CORS_ORIGIN must be set/);
+
+    process.env.CORS_ORIGIN = '*';
+    expect(() => createNerWorkerApp()).toThrow(/wildcard \*/);
+
+    process.env.CORS_ORIGIN = TEST_ORIGIN;
+    expect(() => createNerWorkerApp()).toThrow(/ALLOWED_USER_UID must be set/);
+  });
+
+  it('exposes GET /api/health publicly without authentication', async () => {
+    const app = createNerWorkerApp({
+      corsOrigin: TEST_ORIGIN,
+      allowedUid: TEST_ALLOWED_UID,
+      analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+    });
+
+    const res = await request(app).get('/api/health');
+    expect(res.status).toBe(200);
+    expect(res.body.status).toBe('ok');
+    expect(typeof res.body.timestamp).toBe('string');
+  });
+
+  it('fails closed on auth: 500 when unconfigured, 401 on missing/bad token, 403 on wrong UID', async () => {
+    const analyzer = createNerAnalyzer({ pipeline: async () => [] });
+
+    const unconfiguredApp = createNerWorkerApp({ analyzer });
+    const unconfiguredRes = await request(unconfiguredApp)
+      .post('/api/ner/analyze')
+      .send({ text: 'Hello world' });
+    expect(unconfiguredRes.status).toBe(500);
+    expect(unconfiguredRes.body.code).toBe('AUTH_MISCONFIGURED');
+
+    const protectedApp = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      analyzer,
+      verifyIdToken: async (token) => {
+        if (token === 'valid-owner') return { uid: TEST_ALLOWED_UID };
+        if (token === 'valid-other') return { uid: 'other-uid' };
+        throw new Error('Invalid token');
+      },
+    });
+
+    const noHeader = await request(protectedApp)
+      .post('/api/ner/analyze')
+      .send({ text: 'Hello world' });
+    expect(noHeader.status).toBe(401);
+
+    const badToken = await request(protectedApp)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer expired')
+      .send({ text: 'Hello world' });
+    expect(badToken.status).toBe(401);
+
+    const wrongUid = await request(protectedApp)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer valid-other')
+      .send({ text: 'Hello world' });
+    expect(wrongUid.status).toBe(403);
+  });
+
+  it('enforces rate limiting (429)', async () => {
+    const app = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+      analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+      rateLimit: { windowMs: 60_000, limit: 1 },
+    });
+
+    const first = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: 'First call' });
+    expect(first.status).toBe(200);
+
+    const second = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: 'Second call' });
+    expect(second.status).toBe(429);
+    expect(second.body.error).toBe('RATE_LIMIT_EXCEEDED');
+  });
+
+  it('returns 400 for empty or oversized request payloads', async () => {
+    const app = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+      analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+    });
+
+    const emptyRes = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: '' });
+    expect(emptyRes.status).toBe(400);
+    expect(emptyRes.body.error).toBe('Validation failed');
+
+    const oversizedRes = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: 'a'.repeat(NER_WORKER_MAX_TEXT_LENGTH + 1) });
+    expect(oversizedRes.status).toBe(400);
+    expect(oversizedRes.body.error).toBe('Validation failed');
+  });
+
+  it('echoes allowed CORS origin without access-control-allow-credentials', async () => {
+    const app = createNerWorkerApp({
+      corsOrigin: TEST_ORIGIN,
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+      analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+    });
+
+    const res = await request(app)
+      .post('/api/ner/analyze')
+      .set('Origin', TEST_ORIGIN)
+      .set('Authorization', 'Bearer ok')
+      .send({ text: 'CORS check' });
+
+    expect(res.status).toBe(200);
+    expect(res.headers['access-control-allow-origin']).toBe(TEST_ORIGIN);
+    expect(res.headers['access-control-allow-credentials']).toBeUndefined();
+  });
+
+  it('returns normalized entities on happy path and logs zero PII', async () => {
+    const sensitiveInput = 'Meet Helena Richter in Bad Homburg regarding Helion Systems.';
+    const infoSpy = vi.spyOn(logger, 'info');
+    const warnSpy = vi.spyOn(logger, 'warn');
+    const errorSpy = vi.spyOn(logger, 'error');
+    const debugSpy = vi.spyOn(logger, 'debug');
+
+    const analyzer = createNerAnalyzer({
+      modelId: 'mock/ner-model',
+      pipeline: async () => [
+        { entity_group: 'PER', start: 5, end: 19, score: 0.98 },
+        { entity_group: 'LOC', start: 23, end: 34, score: 0.95 },
+        { entity_group: 'ORG', start: 45, end: 59, score: 0.92 },
+      ],
+    });
+
+    const app = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+      analyzer,
+    });
+
+    const res = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: sensitiveInput });
+
+    expect(res.status).toBe(200);
+    expect(res.body.modelId).toBe('mock/ner-model');
+    expect(typeof res.body.durationMs).toBe('number');
+    expect(res.body.entities).toEqual([
+      { type: 'PER', text: 'Helena Richter', start: 5, end: 19, score: 0.98 },
+      { type: 'LOC', text: 'Bad Homburg', start: 23, end: 34, score: 0.95 },
+      { type: 'ORG', text: 'Helion Systems', start: 45, end: 59, score: 0.92 },
+    ]);
+
+    expect(infoSpy).toHaveBeenCalledWith(
+      'NerWorker',
+      'NER analysis completed',
+      expect.objectContaining({
+        statusCode: 200,
+        entityCount: 3,
+        labelCounts: { PER: 1, LOC: 1, ORG: 1 },
+        modelId: 'mock/ner-model',
+      }),
+    );
+
+    const allLogOutput = JSON.stringify([
+      ...infoSpy.mock.calls,
+      ...warnSpy.mock.calls,
+      ...errorSpy.mock.calls,
+      ...debugSpy.mock.calls,
+    ]);
+
+    for (const forbidden of [
+      sensitiveInput,
+      'Helena Richter',
+      'Bad Homburg',
+      'Helion Systems',
+      'Helena',
+      'Richter',
+    ]) {
+      expect(allLogOutput).not.toContain(forbidden);
+    }
+  });
+
+  it('returns 500 without leaking raw input text when the pipeline throws', async () => {
+    const secretText = 'Confidential memo about Nadia Weber in Zurich.';
+    const errorSpy = vi.spyOn(logger, 'error');
+
+    const app = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+      analyzer: createNerAnalyzer({
+        pipeline: async () => {
+          throw new Error('ONNX runtime failure');
+        },
+      }),
+    });
+
+    const res = await request(app)
+      .post('/api/ner/analyze')
+      .set('Authorization', 'Bearer ok')
+      .send({ text: secretText });
+
+    expect(res.status).toBe(500);
+    expect(res.body.error).toBe('Internal server error');
+    expect(JSON.stringify(res.body)).not.toContain('Nadia Weber');
+    expect(JSON.stringify(res.body)).not.toContain('Zurich');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('Nadia Weber');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('Zurich');
+  });
+
+  it('uses default analyzer when options.analyzer is omitted', () => {
+    const app = createNerWorkerApp({
+      allowedUid: TEST_ALLOWED_UID,
+      verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+    });
+    expect(app).toBeDefined();
+  });
+});
+
+describe('createDefaultNerPipeline & createNerAnalyzer', () => {
+  const originalModelId = process.env.NER_MODEL_ID;
+  const originalCacheDir = process.env.NER_CACHE_DIR;
+  const originalAllowRemote = process.env.NER_ALLOW_REMOTE_MODELS;
+
+  beforeEach(() => {
+    delete process.env.NER_MODEL_ID;
+    delete process.env.NER_CACHE_DIR;
+    delete process.env.NER_ALLOW_REMOTE_MODELS;
+    delete mockTransformersEnv.cacheDir;
+    delete mockTransformersEnv.allowRemoteModels;
+    mockPipelineFactory.mockClear();
+    mockPipelineRunner.mockClear();
+  });
+
+  afterEach(() => {
+    if (originalModelId === undefined) delete process.env.NER_MODEL_ID;
+    else process.env.NER_MODEL_ID = originalModelId;
+    if (originalCacheDir === undefined) delete process.env.NER_CACHE_DIR;
+    else process.env.NER_CACHE_DIR = originalCacheDir;
+    if (originalAllowRemote === undefined) delete process.env.NER_ALLOW_REMOTE_MODELS;
+    else process.env.NER_ALLOW_REMOTE_MODELS = originalAllowRemote;
+  });
+
+  it('lazy-loads @huggingface/transformers, configures cacheDir/allowRemoteModels, and caches promise', async () => {
+    const runner = createDefaultNerPipeline({
+      modelId: 'custom/ner-model',
+      cacheDir: '/tmp/ner-cache',
+      allowRemoteModels: true,
+    });
+
+    const first = await runner('Bonn is nice');
+    const second = await runner('Bonn again');
+
+    expect(first).toEqual([{ entity_group: 'LOC', start: 0, end: 4, score: 0.96 }]);
+    expect(second).toEqual([{ entity_group: 'LOC', start: 0, end: 4, score: 0.96 }]);
+    expect(mockPipelineFactory).toHaveBeenCalledTimes(1);
+    expect(mockPipelineFactory).toHaveBeenCalledWith('token-classification', 'custom/ner-model');
+    expect(mockTransformersEnv.cacheDir).toBe('/tmp/ner-cache');
+    expect(mockTransformersEnv.allowRemoteModels).toBe(true);
+    expect(mockPipelineRunner).toHaveBeenCalledWith('Bonn is nice', {
+      aggregation_strategy: 'simple',
+    });
+  });
+
+  it('resolves env defaults when options are omitted', async () => {
+    process.env.NER_ALLOW_REMOTE_MODELS = 'true';
+    const runner = createDefaultNerPipeline({});
+
+    await runner('Bonn');
+    expect(mockPipelineFactory).toHaveBeenCalledWith('token-classification', DEFAULT_NER_MODEL_ID);
+    expect(mockTransformersEnv.cacheDir).toBeUndefined();
+    expect(mockTransformersEnv.allowRemoteModels).toBe(true);
+  });
+
+  it('supports injectable pipelineFactory and default analyzer creation', async () => {
+    const factory = vi.fn(() => async () => [
+      { entity_group: 'LOC', start: 0, end: 4, score: 0.9 },
+    ]);
+    const analyzer = createNerAnalyzer({ pipelineFactory: factory });
+    expect(factory).toHaveBeenCalledWith({
+      modelId: DEFAULT_NER_MODEL_ID,
+      cacheDir: undefined,
+      allowRemoteModels: false,
+    });
+    const res = await analyzer.analyze('Bonn');
+    expect(res.entities).toEqual([{ type: 'LOC', text: 'Bonn', start: 0, end: 4, score: 0.9 }]);
+
+    const defaultAnalyzer = createNerAnalyzer();
+    expect(defaultAnalyzer.modelId).toBe(DEFAULT_NER_MODEL_ID);
+  });
+});
+
+describe('worker/index entrypoint', () => {
+  const originalNodeEnv = process.env.NODE_ENV;
+  const originalKService = process.env.K_SERVICE;
+  const originalCorsOrigin = process.env.CORS_ORIGIN;
+  const originalAllowedUid = process.env.ALLOWED_USER_UID;
+
+  beforeEach(() => {
+    process.env.NODE_ENV = 'test';
+    delete process.env.K_SERVICE;
+    delete process.env.CORS_ORIGIN;
+    delete process.env.ALLOWED_USER_UID;
+    vi.resetModules();
+  });
+
+  afterEach(() => {
+    process.env.NODE_ENV = originalNodeEnv;
+    if (originalKService === undefined) delete process.env.K_SERVICE;
+    else process.env.K_SERVICE = originalKService;
+    if (originalCorsOrigin === undefined) delete process.env.CORS_ORIGIN;
+    else process.env.CORS_ORIGIN = originalCorsOrigin;
+    if (originalAllowedUid === undefined) delete process.env.ALLOWED_USER_UID;
+    else process.env.ALLOWED_USER_UID = originalAllowedUid;
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it('enforces production guards in startWorkerServer', async () => {
+    const mod = await import('../../src/worker/index.js');
+    process.env.NODE_ENV = 'production';
+
+    await expect(mod.startWorkerServer()).rejects.toThrow(/ALLOWED_USER_UID must be set/);
+
+    process.env.ALLOWED_USER_UID = TEST_ALLOWED_UID;
+    await expect(mod.startWorkerServer()).rejects.toThrow(/CORS_ORIGIN must be set/);
+
+    process.env.CORS_ORIGIN = '*';
+    await expect(mod.startWorkerServer()).rejects.toThrow(/wildcard \*/);
+  });
+
+  it('starts server, handles idempotent shutdown, close success, and close error', async () => {
+    const { logger: freshLogger } = await import('../../src/utils/logger.js');
+    const infoSpy = vi.spyOn(freshLogger, 'info');
+    const errorSpy = vi.spyOn(freshLogger, 'error');
+    const mod = await import('../../src/worker/index.js');
+
+    let closeImpl: (cb?: (err?: Error) => void) => void = (cb) => cb?.();
+    const fakeServer = {
+      close: vi.fn((cb?: (err?: Error) => void) => closeImpl(cb)),
+    };
+    const fakeApp = {
+      listen: vi.fn((_port: number, _host: string, cb: () => void) => {
+        cb();
+        return fakeServer;
+      }),
+    } as unknown as Express;
+
+    await mod.startWorkerServer(fakeApp);
+    expect(fakeApp.listen).toHaveBeenCalledWith(mod.WORKER_PORT, '0.0.0.0', expect.any(Function));
+    expect(infoSpy).toHaveBeenCalledWith(
+      'NerWorker',
+      'OSCAR Tier-2 NER worker started',
+      expect.objectContaining({ port: mod.WORKER_PORT }),
+    );
+
+    vi.useFakeTimers();
+    mod.handleWorkerShutdown('SIGTERM');
+    mod.handleWorkerShutdown('SIGINT'); // idempotent second call
+    expect(fakeServer.close).toHaveBeenCalledTimes(1);
+    expect(infoSpy).toHaveBeenCalledWith('NerWorker', 'Worker shutdown completed', {
+      signal: 'SIGTERM',
+    });
+
+    vi.advanceTimersByTime(10_000);
+    expect(errorSpy).toHaveBeenCalledWith('NerWorker', 'Forced worker shutdown timeout exceeded', {
+      signal: 'SIGTERM',
+    });
+
+    // Separate module instance for close error branch
+    vi.resetModules();
+    const { logger: freshLoggerErr } = await import('../../src/utils/logger.js');
+    const errorSpyErr = vi.spyOn(freshLoggerErr, 'error');
+    const modErr = await import('../../src/worker/index.js');
+    closeImpl = (cb) => cb?.(new Error('close failure'));
+    await modErr.startWorkerServer(fakeApp);
+    modErr.handleWorkerShutdown('SIGTERM');
+    expect(errorSpyErr).toHaveBeenCalledWith(
+      'NerWorker',
+      'Error during worker shutdown',
+      expect.objectContaining({ signal: 'SIGTERM', message: 'close failure' }),
+    );
+  });
+
+  it('handles shutdown with no active server', async () => {
+    const { logger: freshLogger } = await import('../../src/utils/logger.js');
+    const infoSpy = vi.spyOn(freshLogger, 'info');
+    const mod = await import('../../src/worker/index.js');
+    mod.handleWorkerShutdown('SIGINT');
+    expect(infoSpy).toHaveBeenCalledWith('NerWorker', 'Shutdown signal received', {
+      signal: 'SIGINT',
+    });
+  });
+
+  it('calls process.exit during shutdown outside test mode', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const modNoServer = await import('../../src/worker/index.js');
+    process.env.NODE_ENV = 'development';
+    modNoServer.handleWorkerShutdown('SIGINT');
+    expect(exitSpy).toHaveBeenCalledWith(0);
+
+    vi.resetModules();
+    const modClose = await import('../../src/worker/index.js');
+    vi.useFakeTimers();
+    const fakeOkServer = {
+      close: vi.fn((cb?: (err?: Error) => void) => cb?.()),
+    };
+    const fakeOkApp = {
+      listen: vi.fn((_port: number, _host: string, cb: () => void) => {
+        cb();
+        return fakeOkServer;
+      }),
+    } as unknown as Express;
+    await modClose.startWorkerServer(fakeOkApp);
+    modClose.handleWorkerShutdown('SIGTERM');
+    expect(exitSpy).toHaveBeenCalledWith(0);
+    vi.advanceTimersByTime(10_000);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    vi.resetModules();
+    const modErr = await import('../../src/worker/index.js');
+    const fakeErrServer = {
+      close: vi.fn((cb?: (err?: Error) => void) => cb?.(new Error('boom'))),
+    };
+    const fakeErrApp = {
+      listen: vi.fn((_port: number, _host: string, cb: () => void) => {
+        cb();
+        return fakeErrServer;
+      }),
+    } as unknown as Express;
+    await modErr.startWorkerServer(fakeErrApp);
+    modErr.handleWorkerShutdown('SIGTERM');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+
+  it('logs and exits on unhandledRejection and uncaughtException', async () => {
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation((() => undefined) as never);
+    const { logger: freshLogger } = await import('../../src/utils/logger.js');
+    const errorSpy = vi.spyOn(freshLogger, 'error');
+    const mod = await import('../../src/worker/index.js');
+
+    mod.handleWorkerUnhandledRejection(new Error('boom'));
+    mod.handleWorkerUnhandledRejection('non-error');
+    mod.handleWorkerUncaughtException(new Error('fatal'));
+
+    expect(errorSpy).toHaveBeenCalledTimes(3);
+    expect(exitSpy).toHaveBeenCalledTimes(3);
+    expect(exitSpy).toHaveBeenCalledWith(1);
+  });
+});

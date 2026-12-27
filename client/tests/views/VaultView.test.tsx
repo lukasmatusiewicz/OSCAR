@@ -4,6 +4,10 @@ import { EncryptedDocumentEntity } from '@oscar/shared';
 import { VaultView } from '../../src/views/VaultView';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
 import { gatewayClient } from '../../src/services/GatewayClient';
+import {
+  OfflineUploadQueue,
+  type PendingVaultUpload,
+} from '../../src/services/OfflineUploadQueue';
 import { VaultStorageService } from '../../src/services/VaultStorageService';
 
 describe('VaultView', () => {
@@ -153,11 +157,93 @@ describe('VaultView', () => {
     });
   });
 
-  it('shows locked banner when hasActiveKey is false', () => {
+  it('shows locked banner referencing Settings only when hasActiveKey is false', () => {
     ClientCryptoService.logout();
     render(<VaultView hasActiveKey={false} />);
-    expect(screen.getByTestId('vault-locked-banner')).toBeInTheDocument();
+    const banner = screen.getByTestId('vault-locked-banner');
+    expect(banner).toBeInTheDocument();
+    expect(banner).toHaveTextContent(/Settings/i);
+    expect(banner).not.toHaveTextContent(/Privacy Lab/i);
     expect(screen.getByTestId('vault-upload-btn')).toBeDisabled();
+  });
+
+  it('renders offline upload queue banner with decrypted title when unlocked, fallback when locked, Retry Sync, and Discard', async () => {
+    const docId = 'doc_queue_0123456789abcd';
+    const createdAt = '2026-12-23T10:00:00.000Z';
+    const encryptedMetadata = await ClientCryptoService.encrypt({
+      title: 'Queued Audit PDF',
+      collection: 'Audit',
+      tags: ['offline'],
+      fileName: 'audit.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 512,
+      storagePath: VaultStorageService.getBlobPath(docId),
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const encryptedBytes = await ClientCryptoService.encryptBytes(
+      new TextEncoder().encode('%PDF-1.7'),
+      undefined,
+      VaultStorageService.getBlobAad(docId),
+    );
+    const entry: PendingVaultUpload = {
+      id: docId,
+      encryptedMetadata,
+      encryptedBytes,
+      createdAt,
+      retryCount: 1,
+      lastError: 'Network unreachable',
+    };
+
+    const queue = new Map<string, PendingVaultUpload>([[docId, entry]]);
+    vi.spyOn(OfflineUploadQueue, 'list').mockImplementation(async () => Array.from(queue.values()));
+    vi.spyOn(OfflineUploadQueue, 'remove').mockImplementation(async (id) => {
+      queue.delete(id);
+    });
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
+
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+
+    try {
+      const { rerender } = render(<VaultView hasActiveKey={true} />);
+      await waitFor(() => {
+        expect(screen.getByTestId('offline-upload-queue')).toBeInTheDocument();
+        expect(screen.getByText('Queued Audit PDF')).toBeInTheDocument();
+      });
+      expect(screen.getByText(/Retries: 1 • Last error: Network unreachable/i)).toBeInTheDocument();
+      expect(screen.getByRole('button', { name: /retry sync/i })).toBeEnabled();
+
+      // Click Retry Sync triggers gateway upload
+      vi.spyOn(gatewayClient, 'createVaultDocument').mockResolvedValueOnce({
+        id: docId,
+        encryptedMetadata,
+        createdAt,
+        updatedAt: createdAt,
+      });
+      vi.spyOn(VaultStorageService, 'uploadBlob').mockResolvedValueOnce(
+        `users/local/vault/blobs/${docId}.enc`,
+      );
+      fireEvent.click(screen.getByRole('button', { name: /retry sync/i }));
+      await waitFor(() => {
+        expect(screen.getByTestId('offline-queue-status')).toHaveTextContent(/synced/i);
+      });
+
+      // Re-seed entry for locked fallback + Discard assertions
+      queue.set(docId, entry);
+      rerender(<VaultView hasActiveKey={false} />);
+      await waitFor(() => {
+        expect(screen.getByText(`Encrypted Upload (${docId})`)).toBeInTheDocument();
+      });
+      expect(screen.getByRole('button', { name: /retry sync/i })).toBeDisabled();
+
+      // Discard removes entry
+      fireEvent.click(screen.getByRole('button', { name: /discard/i }));
+      await waitFor(() => {
+        expect(screen.queryByTestId(`pending-upload-item-${docId}`)).not.toBeInTheDocument();
+      });
+    } finally {
+      onLineSpy.mockRestore();
+    }
   });
 
   it('handles non-PDF rejection, empty file rejection, upload rollback, undecryptable docs, viewer error, and Vault Lock while viewing', async () => {

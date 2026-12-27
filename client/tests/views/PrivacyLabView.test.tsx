@@ -1,8 +1,9 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import { PrivacyLabView } from '../../src/views/PrivacyLabView';
 import * as oscarShared from '@oscar/shared';
-import { maskDeterministicPii, type PIIType } from '@oscar/shared';
+import { maskDeterministicPii, type NerWorkerResponse, type PIIType } from '@oscar/shared';
+import * as nerWorkerClient from '../../src/services/NerWorkerClient';
 
 const ALL_PII_TYPES: readonly PIIType[] = [
   'SECRET_KEY',
@@ -25,6 +26,7 @@ function getMetricValue(type: PIIType): number {
 
 describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
   afterEach(() => {
+    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -203,5 +205,184 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     const panel = screen.getByTestId('rehydration-verification-panel');
     expect(panel).toHaveTextContent(/FAIL/i);
     expect(panel).toHaveTextContent(/Mismatch detected/i);
+  });
+
+  it('shows factual unconfigured note when VITE_NER_WORKER_URL is unset and makes zero fetch calls', () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', '');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input');
+    fireEvent.change(input, { target: { value: 'Alice Newman visited Berlin' } });
+
+    expect(screen.getByTestId('tier2-ner-unconfigured-note')).toHaveTextContent(
+      /VITE_NER_WORKER_URL/i,
+    );
+    expect(screen.getByTestId('tier2-ner-unconfigured-note')).toHaveTextContent(/100% local/i);
+
+    const checkBtn = screen.getByTestId('tier2-ner-check-btn');
+    expect(checkBtn).toBeDisabled();
+    fireEvent.click(checkBtn);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('runs optional Tier-2 NER on click, shows loading state, renders side-by-side reconciled entities, and clears stale results on input edit', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+
+    let resolveWorker!: (value: NerWorkerResponse) => void;
+    const analyzeSpy = vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockImplementation(
+      () =>
+        new Promise<NerWorkerResponse>((resolve) => {
+          resolveWorker = resolve;
+        }),
+    );
+
+    render(<PrivacyLabView />);
+
+    const sample = 'Call Alice Newman at Acme Corp in New York about GDPR.';
+    const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: sample } });
+
+    // No automatic call before clicking the explicit button
+    expect(analyzeSpy).not.toHaveBeenCalled();
+
+    const checkBtn = screen.getByTestId('tier2-ner-check-btn');
+    expect(checkBtn).toBeEnabled();
+    fireEvent.click(checkBtn);
+
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    expect(analyzeSpy.mock.calls[0][0]).toBe(sample);
+    expect(screen.getByTestId('tier2-ner-loading')).toHaveTextContent(
+      /Analyzing with Tier-2 ONNX NER/i,
+    );
+
+    const aliceStart = sample.indexOf('Alice Newman');
+    const acmeStart = sample.indexOf('Acme Corp');
+    const nyStart = sample.indexOf('New York');
+    const gdprStart = sample.indexOf('GDPR');
+
+    resolveWorker({
+      entities: [
+        { type: 'PER', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.98 },
+        { type: 'ORG', text: 'Acme Corp', start: acmeStart, end: acmeStart + 9, score: 0.89 },
+        { type: 'LOC', text: 'New York', start: nyStart, end: nyStart + 8, score: 0.94 },
+        { type: 'MISC', text: 'GDPR', start: gdprStart, end: gdprStart + 4, score: 0.81 },
+      ],
+      modelId: 'Xenova/bert-base-multilingual-cased-ner-hrl',
+      durationMs: 215.4,
+    });
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-results')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByTestId('tier2-ner-loading')).not.toBeInTheDocument();
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent(
+      'Xenova/bert-base-multilingual-cased-ner-hrl',
+    );
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent('215 ms');
+
+    expect(screen.getByTestId('tier1-comparison-column')).toHaveTextContent('Tier-1 (Rule-Based)');
+    const tier2Col = screen.getByTestId('tier2-comparison-column');
+    expect(tier2Col).toHaveTextContent('Alice Newman');
+    expect(tier2Col).toHaveTextContent('confirmed');
+    expect(tier2Col).toHaveTextContent('98%');
+    expect(tier2Col).toHaveTextContent('Acme Corp');
+    expect(tier2Col).toHaveTextContent('ORG');
+    expect(tier2Col).toHaveTextContent('organization');
+    expect(tier2Col).toHaveTextContent('89%');
+    expect(tier2Col).toHaveTextContent('New York');
+    expect(tier2Col).toHaveTextContent('LOC');
+    expect(tier2Col).toHaveTextContent('location');
+    expect(tier2Col).toHaveTextContent('reclassified');
+    expect(tier2Col).toHaveTextContent('94%');
+    expect(tier2Col).toHaveTextContent('GDPR');
+    expect(tier2Col).toHaveTextContent('MISC');
+    expect(tier2Col).toHaveTextContent('misc');
+    expect(tier2Col).toHaveTextContent('tier2-only');
+    expect(tier2Col).toHaveTextContent('81%');
+
+    // Editing the textarea immediately clears stale Tier-2 results
+    fireEvent.change(input, { target: { value: `${sample} Updated.` } });
+    expect(screen.queryByTestId('tier2-ner-results')).not.toBeInTheDocument();
+  });
+
+  it('displays role=alert error banner on Tier-2 failure without clearing input and resets on Clear', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+    vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockRejectedValue(
+      new nerWorkerClient.NerWorkerError('Worker unavailable', 503),
+    );
+
+    render(<PrivacyLabView />);
+
+    const sample = 'Call Alice Newman regarding invoice.';
+    const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
+    fireEvent.change(input, { target: { value: sample } });
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-error')).toBeInTheDocument();
+    });
+
+    const alert = screen.getByRole('alert');
+    expect(alert).toHaveTextContent('Worker unavailable');
+    expect(input.value).toBe(sample);
+
+    fireEvent.click(screen.getByTestId('privacy-lab-clear-btn'));
+    expect(input.value).toBe('');
+    expect(screen.queryByTestId('tier2-ner-error')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tier2-ner-results')).not.toBeInTheDocument();
+  });
+
+  it('cancels an in-flight Tier-2 request via Cancel button and handles generic Error and non-Error rejections', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+
+    let capturedSignal: AbortSignal | undefined;
+    const analyzeSpy = vi
+      .spyOn(nerWorkerClient, 'analyzeWithTier2Ner')
+      .mockImplementationOnce(async (_text, options) => {
+        capturedSignal = options?.signal;
+        return new Promise<NerWorkerResponse>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      })
+      .mockRejectedValueOnce(new Error('Network down'))
+      .mockRejectedValueOnce('unexpected-string-error');
+
+    render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input');
+    fireEvent.change(input, { target: { value: 'Call Alice Newman.' } });
+
+    // Cancel in-flight request
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    const cancelBtn = screen.getByTestId('tier2-ner-cancel-btn');
+    expect(cancelBtn).toBeInTheDocument();
+    fireEvent.click(cancelBtn);
+
+    expect(capturedSignal?.aborted).toBe(true);
+    await waitFor(() => {
+      expect(screen.queryByTestId('tier2-ner-loading')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByTestId('tier2-ner-error')).not.toBeInTheDocument();
+
+    // Generic Error instance
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-error')).toHaveTextContent('Network down');
+    });
+
+    // Non-Error rejection falls back to generic message
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-error')).toHaveTextContent(
+        'Tier-2 NER analysis failed. Please try again.',
+      );
+    });
+
+    expect(analyzeSpy).toHaveBeenCalledTimes(3);
   });
 });
