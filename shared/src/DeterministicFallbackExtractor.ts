@@ -98,6 +98,77 @@ function stripCardMetadataMarkers(text: string): string {
   return text.replace(new RegExp(CARD_METADATA_MARKER_REGEX.source, 'gi'), '');
 }
 
+function trimTrailingClausePunctuation(text: string): string {
+  let end = text.length;
+  while (end > 0) {
+    const ch = text[end - 1];
+    if (
+      ch === '.' ||
+      ch === '?' ||
+      ch === '!' ||
+      ch === ',' ||
+      ch === ':' ||
+      ch === ';' ||
+      /\s/.test(ch)
+    ) {
+      end -= 1;
+    } else {
+      break;
+    }
+  }
+  return text.slice(0, end).trim();
+}
+
+function isAsciiDigit(code: number): boolean {
+  return code >= 48 && code <= 57;
+}
+
+function isSentenceTerminator(ch: string): boolean {
+  return ch === '.' || ch === '?' || ch === '!';
+}
+
+function splitIntoClauses(memoText: string): string[] {
+  const clauses: string[] = [];
+  const len = memoText.length;
+  let start = 0;
+
+  for (let i = 0; i < len; i += 1) {
+    const ch = memoText[i];
+    if (ch === '\r' || ch === '\n') {
+      const part = memoText.slice(start, i).trim();
+      if (part.length > 0) {
+        clauses.push(part);
+      }
+      if (ch === '\r' && i + 1 < len && memoText[i + 1] === '\n') {
+        i += 1;
+      }
+      start = i + 1;
+      continue;
+    }
+
+    if (isSentenceTerminator(ch)) {
+      const prevIsDigit = i > 0 && isAsciiDigit(memoText.charCodeAt(i - 1));
+      const nextIsBoundary = i + 1 === len || /\s/.test(memoText[i + 1]);
+      if (!prevIsDigit && nextIsBoundary) {
+        const part = memoText.slice(start, i).trim();
+        if (part.length > 0) {
+          clauses.push(part);
+        }
+        start = i + 1;
+      }
+    }
+  }
+
+  if (start < len) {
+    const tail = memoText.slice(start).trim();
+    if (tail.length > 0) {
+      clauses.push(tail);
+    }
+  }
+
+  return clauses;
+}
+
 /**
  * DeterministicFallbackExtractor provides rule-based structured extraction
  * for user memos when upstream AI providers fail, timeout, or hit rate limits.
@@ -121,10 +192,7 @@ export class DeterministicFallbackExtractor {
       .filter(Boolean);
 
     // Extract first clause/sentence by splitting on sentence terminators ([.?!]) or newlines
-    const rawClauses = memoText
-      .split(/(?:(?<!\d)[.?!](?:\s+|$)|(?<!\d)[.?!]$|\r?\n)+/)
-      .map((c) => c.trim())
-      .filter((c) => c.length > 0);
+    const rawClauses = splitIntoClauses(memoText);
 
     const nonMetadataClause = rawClauses.find((c) => stripCardMetadataMarkers(c).trim().length > 0);
     const firstClause = nonMetadataClause ?? rawClauses[0] ?? lines[0] ?? 'New Memo Action Item';
@@ -139,7 +207,7 @@ export class DeterministicFallbackExtractor {
     cleaned = stripCardMetadataMarkers(cleaned).trim();
 
     // Trim trailing punctuation ([.?!,:;])
-    cleaned = cleaned.replace(/[.?!,:;\s]+$/, '').trim();
+    cleaned = trimTrailingClausePunctuation(cleaned);
 
     if (cleaned.length > 0) {
       cleaned = cleaned.charAt(0).toUpperCase() + cleaned.slice(1);
@@ -217,7 +285,7 @@ export class DeterministicFallbackExtractor {
         location = normalizeAddressCasing(cityMatch[0]);
       } else {
         const streetMatch = memoText.match(
-          /\b(?:(?:ul\.|al\.|pl\.|os\.|plac|rue|boulevard|bd\.?)\s+[\p{L}\d\s-]+?\d+[a-z]?|[\p{L}\d-]+(?:straße|strasse|str\.)\s*\d+[a-z]?|\d+\s+[\p{L}\s]+(?:street|st|avenue|ave|boulevard|blvd|road|rd)\b|[\p{L}\s]+(?:street|st|avenue|ave|boulevard|blvd|road|rd)\s+\d+[a-z]?)/iu,
+          /\b(?:(?:ul\.|al\.|pl\.|os\.|plac|rue|boulevard|bd\.?)[ \t]+(?:[\p{L}-]{1,40}[ \t]+){0,5}\d{1,6}[a-z]?|[\p{L}\d-]{1,40}(?:straße|strasse|str\.)[ \t]{0,3}\d{1,6}[a-z]?|\d{1,6}[ \t]+(?:[\p{L}]{1,40}[ \t]+){1,4}(?:street|st|avenue|ave|boulevard|blvd|road|rd)\b|(?:[\p{L}]{1,40}[ \t]+){1,4}(?:street|st|avenue|ave|boulevard|blvd|road|rd)[ \t]+\d{1,6}[a-z]?)/iu,
         );
         if (streetMatch) {
           location = normalizeAddressCasing(streetMatch[0]);
@@ -293,9 +361,7 @@ export class DeterministicFallbackExtractor {
 
     // Google Calendar-Style Structured Summary (RFC 5545 alignment)
     let coreObjective = cleaned;
-    const firstClauseCleaned = stripCardMetadataMarkers(firstClause)
-      .replace(/[.?!,:;\s]+$/, '')
-      .trim();
+    const firstClauseCleaned = trimTrailingClausePunctuation(stripCardMetadataMarkers(firstClause));
     if (
       firstClauseCleaned.length > 0 &&
       cleaned.toLowerCase() === firstClauseCleaned.toLowerCase()
@@ -342,7 +408,7 @@ export class DeterministicFallbackExtractor {
 
     // Extra clauses from multi-sentence memos
     for (const clause of rawClauses.slice(1)) {
-      const trimmedClause = clause.replace(/[.?!,:;\s]+$/, '').trim();
+      const trimmedClause = trimTrailingClausePunctuation(clause);
       if (!trimmedClause) continue;
       if (stripCardMetadataMarkers(trimmedClause).trim().length === 0) {
         continue;

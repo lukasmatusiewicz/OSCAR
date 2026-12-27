@@ -150,4 +150,23 @@ describe('API Rate Limiting Middleware', () => {
     const resNoUid = await inProcessApp(app).get('/api/tasks');
     expect(resNoUid.status).toBe(200);
   });
+
+  it('enforces apiRateLimiter on GET /api/docs/openapi.yaml and returns 429 RATE_LIMIT_EXCEEDED', async () => {
+    const app = createApp({
+      taskStore,
+      rateLimit: { windowMs: 60_000, limit: 2 },
+    });
+
+    const res1 = await inProcessApp(app).get('/api/docs/openapi.yaml');
+    const res2 = await inProcessApp(app).get('/api/docs/openapi.yaml');
+    const res3 = await inProcessApp(app).get('/api/docs/openapi.yaml');
+
+    expect(res1.status).toBe(200);
+    expect(res2.status).toBe(200);
+    expect(res3.status).toBe(429);
+    expect(res3.body).toEqual({
+      error: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many requests, please try again later.',
+    });
+  });
 });

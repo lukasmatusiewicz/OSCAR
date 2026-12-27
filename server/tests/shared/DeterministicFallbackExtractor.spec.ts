@@ -38,9 +38,7 @@ describe('Shared DeterministicFallbackExtractor Suite (@oscar/shared)', () => {
     expect(stripCommandPrefixes('Hey team, please remind me to submit quarterly report')).toBe(
       'Submit quarterly report',
     );
-    expect(stripCommandPrefixes('Cześć, przypomnij mi żeby wysłać fakturę')).toBe(
-      'Wysłać fakturę',
-    );
+    expect(stripCommandPrefixes('Cześć, przypomnij mi żeby wysłać fakturę')).toBe('Wysłać fakturę');
     expect(stripCommandPrefixes('Hallo, vergiss nicht zu bezahlen')).toBe('Bezahlen');
   });
 
@@ -62,5 +60,60 @@ describe('Shared DeterministicFallbackExtractor Suite (@oscar/shared)', () => {
     expect(deduped).not.toContain('Duplicate Location');
     expect(deduped).toContain('• 💰 Amount: 500 EUR');
     expect(deduped).not.toContain('999 EUR');
+  });
+
+  describe('ReDoS regression & clause/address preservation', () => {
+    it('handles 50,000+ char punctuation, whitespace, and letter flood inputs in linear time (< 200ms)', () => {
+      const inputs = [
+        `Check invoice${'.?!,:; \t'.repeat(7_000)}`,
+        `${'a'.repeat(50_000)}.${' '.repeat(50_000)}`,
+        `ul. ${'abcdefghij '.repeat(5_000)}`,
+        `${'Abcdefghij '.repeat(5_000)}no suffix`,
+        `123 ${'Abcdefghij '.repeat(5_000)}`,
+      ];
+
+      for (const input of inputs) {
+        const start = performance.now();
+        const extracted = DeterministicFallbackExtractor.extract(input);
+        const elapsedMs = performance.now() - start;
+
+        expect(ExtractedTaskSchema.safeParse(extracted).success).toBe(true);
+        expect(elapsedMs).toBeLessThan(200);
+      }
+    });
+
+    it('preserves multi-sentence clause splitting, CRLF handling, and decimal amounts without splitting on digits', () => {
+      const memo = 'Pay 12.50 EUR for hosting.\r\nConfirm receipt tomorrow!\nThank you? Yes.';
+      const extracted = DeterministicFallbackExtractor.extract(memo);
+
+      expect(extracted.title).toBe('Pay 12.50 EUR for hosting');
+      expect(extracted.amount).toBe('12.50 EUR');
+      expect(extracted.summary).toContain('Confirm receipt tomorrow');
+      expect(extracted.summary).toContain('Thank you');
+      expect(extracted.summary).toContain('Yes');
+    });
+
+    it('strips trailing punctuation from title and extra clauses', () => {
+      const memo = 'Review quarterly report...:;?! \nVerify numbers,;:.';
+      const extracted = DeterministicFallbackExtractor.extract(memo);
+
+      expect(extracted.title).toBe('Review quarterly report');
+      expect(extracted.summary).toContain('Verify numbers');
+      expect(extracted.summary).not.toMatch(/Verify numbers[,;:.]/);
+    });
+
+    it('preserves PL, DE, and EN street address extraction', () => {
+      const cases = [
+        { memo: 'Meet at ul. Marszałkowska 12a tomorrow', expected: /Marszałkowska 12a/i },
+        { memo: 'Visit Friedrichstraße 42 next week', expected: /Friedrichstraße 42/i },
+        { memo: 'Deliver package to 221 Baker Street', expected: /221 Baker Street/i },
+        { memo: 'Pick up docs at Oak Avenue 15b', expected: /Oak Avenue 15b/i },
+      ];
+
+      for (const { memo, expected } of cases) {
+        const extracted = DeterministicFallbackExtractor.extract(memo);
+        expect(extracted.location).toMatch(expected);
+      }
+    });
   });
 });
