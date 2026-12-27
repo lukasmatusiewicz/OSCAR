@@ -276,6 +276,8 @@ For all code PRs (modifying `server/`, `client/`, `shared/`, or `tests/`), the `
    - **Zero-PII Logging Invariant:** Log outputs must NEVER output cleartext user data or unmasked PII (personal names, contact details, raw notes content, or session keys). Logs must strictly output operational metadata: execution durations in milliseconds, HTTP methods and routes, status codes, entity IDs, and aggregated PII token types with counts (e.g., `Detected 2 PII tokens [PERSON, PHONE] in 4.2ms`).
    - **Mandatory QA Gate Enforcement:** The independent QA & Security Auditor must inspect telemetry coverage as part of the Pre-Commit Quality Gate. Absence of structured telemetry or presence of plaintext PII in log calls results in an immediate audit rejection.
    - **Pre-Push SAST / CodeQL Hygiene Check:** Prior to PR push/sign-off, the `QA & Security Auditor Agent` must verify SAST/CodeQL hygiene—including confirming that inbound rate limiting is mounted before authorization middleware on all protected routes, and that zero CodeQL-flagged anti-patterns are present—alongside dependency and rules/browser verification (`npm audit --audit-level=high`, `npm run test:rules`, `npm run test:e2e:browser` as applicable).
+     - Prefer linear `while` loops or bounded quantifiers (`{1,N}`) over backtracking regexes (such as `[\p{L}\s]+` or `[...\s]+$`) when parsing user-controlled text (`js/polynomial-redos`).
+     - Attach inbound rate-limiting middleware also to development/documentation routes that perform filesystem reads (`fs.readFile`) (`js/missing-rate-limiting`).
 
 ### 7.4 Incident Escalation & Circuit Breaker
 If an agent encounters any of the following conditions, it must halt execution immediately and escalate to the Master Orchestrator and the Supervisor:
