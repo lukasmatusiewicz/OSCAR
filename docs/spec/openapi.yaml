@@ -25,6 +25,8 @@ tags:
     description: Zero-knowledge wrapped vault key bundle persistence (wrapped DEK slots only; never plaintext keys or passphrases)
   - name: VaultDocuments
     description: Confidential Document Vault encrypted metadata CRUD and local/dev/E2E binary blob fallback
+  - name: RAG
+    description: Strict grounded document QA and single-page Vision analysis with PII masking, XML sandboxing, zero DB persistence, and zero-PII logging
   - name: System
     description: Operational health and diagnostic probes
   - name: Documentation
@@ -911,6 +913,130 @@ paths:
                 $ref: '#/components/schemas/ServerError'
         '500':
           description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/rag/ask:
+    post:
+      tags:
+        - RAG
+      summary: Ask a strictly grounded question over selected document chunks
+      description: Masks PII in both the question and every chunk before calling Gemini Flash, sandboxes inputs inside XML boundary tags, verifies every returned citation chunkId against the request chunks, and rehydrates PII tokens in memory. Enforces zero database persistence and zero-PII structured logging.
+      operationId: ragAsk
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: User question and up to 6 selected document chunks (max 100kb JSON payload)
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RagAskRequest'
+      responses:
+        '200':
+          description: Grounded answer with verified citations, or explicit refusal when excerpts are insufficient
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RagAskResponse'
+        '400':
+          description: Validation failure or malformed JSON payload
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '413':
+          description: Payload too large (exceeds 100kb JSON limit)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '503':
+          description: AI service unavailable (GEMINI_API_KEY is not configured)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+
+  /api/rag/vision-page:
+    post:
+      tags:
+        - RAG
+      summary: Analyze a single rendered document page image with Gemini Vision
+      description: Accepts a single PNG or JPEG page image (strict base64, <= 2 MB decoded bytes) with explicit consentConfirmed=true. Uses a route-scoped 4mb JSON body parser while all other routes remain at 100kb. Masks PII in the optional question before calling Gemini Vision and rehydrates tokens in memory. Enforces zero database persistence and zero-PII structured logging.
+      operationId: ragVisionPage
+      security:
+        - BearerAuth: []
+      requestBody:
+        required: true
+        description: Single rendered document page image with explicit user consent (max 4mb JSON payload, <= 2 MB decoded image bytes)
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VisionPageRequest'
+      responses:
+        '200':
+          description: Extracted text and optional answer for the submitted document page
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VisionPageResponse'
+        '400':
+          description: Validation failure (including missing consentConfirmed=true, invalid base64, or decoded image > 2 MB) or malformed JSON payload
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: '#/components/schemas/ValidationError'
+                  - $ref: '#/components/schemas/ServerError'
+        '401':
+          description: Unauthorized — missing, invalid, or expired Firebase ID token
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '403':
+          description: Forbidden — authenticated user UID does not match ALLOWED_USER_UID
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '413':
+          description: Payload too large (exceeds 4mb route-scoped JSON limit)
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '429':
+          description: Too many requests / rate limit exceeded
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServerError'
+        '503':
+          description: AI service unavailable (GEMINI_API_KEY is not configured)
           content:
             application/json:
               schema:
@@ -1995,3 +2121,186 @@ components:
         document:
           $ref: '#/components/schemas/EncryptedDocumentEntity'
       description: Response payload for POST and PATCH /api/vault/documents
+
+    RagChunkInput:
+      type: object
+      required:
+        - chunkId
+        - documentTitle
+        - paragraphIndex
+        - text
+      properties:
+        chunkId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        documentTitle:
+          type: string
+          minLength: 1
+          maxLength: 200
+        chapterTitle:
+          type: string
+          minLength: 1
+          maxLength: 300
+        pageNumber:
+          type: integer
+          minimum: 1
+        paragraphIndex:
+          type: integer
+          minimum: 0
+        text:
+          type: string
+          minLength: 1
+          maxLength: 2000
+      description: Single document excerpt submitted to POST /api/rag/ask (ephemeral, never persisted)
+
+    RagAskRequest:
+      type: object
+      required:
+        - question
+        - chunks
+      properties:
+        question:
+          type: string
+          minLength: 1
+          maxLength: 500
+        chunks:
+          type: array
+          minItems: 1
+          maxItems: 6
+          items:
+            $ref: '#/components/schemas/RagChunkInput'
+      description: Request payload for POST /api/rag/ask
+
+    RagCitation:
+      type: object
+      required:
+        - chunkId
+        - documentTitle
+        - paragraphIndex
+        - quote
+      properties:
+        chunkId:
+          type: string
+          minLength: 1
+          maxLength: 120
+        documentTitle:
+          type: string
+          minLength: 1
+          maxLength: 200
+        chapterTitle:
+          type: string
+          minLength: 1
+          maxLength: 300
+        pageNumber:
+          type: integer
+          minimum: 1
+        paragraphIndex:
+          type: integer
+          minimum: 0
+        quote:
+          type: string
+          minLength: 1
+          maxLength: 600
+      description: Verified citation referencing an existing request chunkId
+
+    RagAskResponse:
+      type: object
+      required:
+        - answer
+        - grounded
+        - refused
+        - citations
+        - modelId
+        - durationMs
+        - provenance
+      properties:
+        answer:
+          type: string
+          minLength: 1
+          maxLength: 4000
+        grounded:
+          type: boolean
+        refused:
+          type: boolean
+        citations:
+          type: array
+          items:
+            $ref: '#/components/schemas/RagCitation'
+        modelId:
+          type: string
+          minLength: 1
+        durationMs:
+          type: number
+          minimum: 0
+        provenance:
+          type: string
+          enum:
+            - GEMINI_FLASH
+      description: Response payload for POST /api/rag/ask
+
+    VisionPageRequest:
+      type: object
+      required:
+        - documentTitle
+        - pageNumber
+        - imageBase64
+        - consentConfirmed
+      properties:
+        documentTitle:
+          type: string
+          minLength: 1
+          maxLength: 200
+        pageNumber:
+          type: integer
+          minimum: 1
+        imageMimeType:
+          type: string
+          enum:
+            - image/png
+            - image/jpeg
+          default: image/png
+        imageBase64:
+          type: string
+          minLength: 1
+          description: Strict base64-encoded PNG or JPEG image (decoded byte length <= 2097152 bytes / 2 MB)
+        question:
+          type: string
+          minLength: 1
+          maxLength: 500
+        consentConfirmed:
+          type: boolean
+          enum:
+            - true
+          description: Explicit user consent acknowledging transmission of this single rendered page image to Gemini Vision
+      description: Request payload for POST /api/rag/vision-page (ephemeral, never persisted)
+
+    VisionPageResponse:
+      type: object
+      required:
+        - extractedText
+        - documentTitle
+        - pageNumber
+        - modelId
+        - durationMs
+      properties:
+        extractedText:
+          type: string
+          maxLength: 10000
+        answer:
+          type: string
+          maxLength: 4000
+        documentTitle:
+          type: string
+          minLength: 1
+          maxLength: 200
+        pageNumber:
+          type: integer
+          minimum: 1
+        modelId:
+          type: string
+          minLength: 1
+        durationMs:
+          type: number
+          minimum: 0
+      description: Response payload for POST /api/rag/vision-page
