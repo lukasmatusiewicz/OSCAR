@@ -1053,4 +1053,295 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       }
     });
   });
+
+  describe('Tier-1 Systemic Improvements (Labeled Fields, PERSON, DE/US ADDRESS)', () => {
+    it('detects labeled Date of Birth (PL/DE/EN) with :, =, and horizontal whitespace without crossing newlines', () => {
+      const cases = [
+        { input: 'Geburtsdatum: 14.05.1988', expected: '14.05.1988' },
+        { input: 'Geburtsdatum=1992-07-23', expected: '1992-07-23' },
+        { input: 'Data urodzenia: 03.11.1985', expected: '03.11.1985' },
+        { input: 'Data ur. 21/04/1990', expected: '21/04/1990' },
+        { input: 'Date of birth: 1979-12-01', expected: '1979-12-01' },
+        { input: 'DOB 05/09/2001', expected: '05/09/2001' },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === expected),
+          `Expected NATIONAL_ID DOB "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Cross-newline and invalid calendar dates (including non-leap Feb 29 and 31st of 30-day months) must NOT match
+      for (const negative of [
+        'DOB:\n1990-01-01',
+        'Geburtsdatum:\n14.05.1988',
+        'DOB: 99.99.9999',
+        'Date of birth: 2020-13-45',
+        'DOB: 2023-02-29',
+        'Geburtsdatum: 31.04.1990',
+        'Data ur.: 30.02.1995',
+      ]) {
+        const res = maskDeterministicPii(negative);
+        expect(
+          res.tokens.some((t) => t.type === 'NATIONAL_ID'),
+          `Unexpected NATIONAL_ID in "${negative}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+
+      // Leap-year Feb 29 must still match
+      const leapDob = maskDeterministicPii('DOB: 2024-02-29');
+      expect(
+        leapDob.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === '2024-02-29'),
+      ).toBe(true);
+    });
+
+    it('detects labeled VIN/FIN, HSN/TSN, License Plates, and Policy/Insurance numbers without PHONE misclassification', () => {
+      const vinCases = [
+        { input: 'VIN: WVWZZZ1JZXW000001', expected: 'WVWZZZ1JZXW000001' },
+        { input: 'FIN=1HGCM82633A004352', expected: '1HGCM82633A004352' },
+        {
+          input: 'Fahrzeug-Identifizierungs-Nr. WBA3A5C51DF356789',
+          expected: 'WBA3A5C51DF356789',
+        },
+      ];
+      for (const { input, expected } of vinCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === expected),
+          `Expected VIN CUSTOMER_ID "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Cross-newline VIN and invalid ISO 3779 chars (I/O/Q) must NOT match
+      expect(maskDeterministicPii('VIN:\nWVWZZZ1JZXW000001').tokens).toHaveLength(0);
+      expect(maskDeterministicPii('VIN: WVWZZZ1IZXW000001').tokens).toHaveLength(0);
+
+      const hsnCases = [
+        { input: 'HSN/TSN: 0005 / BXY', expected: '0005 / BXY' },
+        { input: 'HSN/TSN=0588/AYZ', expected: '0588/AYZ' },
+        { input: 'Hersteller-/Typschlüssel-Nr.: 0603 / BGH', expected: '0603 / BGH' },
+      ];
+      for (const { input, expected } of hsnCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === expected),
+          `Expected HSN/TSN CUSTOMER_ID "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      const plateCases = [
+        { input: 'Kennzeichen: B-AB 1234', expected: 'B-AB 1234' },
+        { input: 'KFZ-Kennzeichen=M AB 123E', expected: 'M AB 123E' },
+        { input: 'Nr rej. WA 12345', expected: 'WA 12345' },
+        { input: 'Nr rejestracyjny: KR 1234A', expected: 'KR 1234A' },
+        { input: 'License plate: ABC-1234 valid', expected: 'ABC-1234' },
+        { input: 'Kennzeichen: B-AB 1234 ist aktiv', expected: 'B-AB 1234' },
+      ];
+      for (const { input, expected } of plateCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === expected),
+          `Expected License Plate CUSTOMER_ID "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      const policyCases = [
+        { input: 'Versicherungsnummer: 4829103847', type: 'CUSTOMER_ID', expected: '4829103847' },
+        { input: 'Versicherungsnr.: VN-90441122', type: 'CUSTOMER_ID', expected: 'VN-90441122' },
+        { input: 'VNr. 601234567', type: 'CUSTOMER_ID', expected: '601234567' },
+        { input: 'Polisa: PL-99887766', type: 'HEALTH_DATA', expected: 'PL-99887766' },
+        { input: 'Policy number: POL-44556677', type: 'HEALTH_DATA', expected: 'POL-44556677' },
+        { input: 'Versichertennummer: A123456789', type: 'HEALTH_DATA', expected: 'A123456789' },
+      ] as const;
+      for (const { input, type, expected } of policyCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === type && t.originalValue === expected),
+          `Expected ${type} "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE in "${input}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+    });
+
+    it('detects labeled EN/DE/PL PERSON fields and guards institutional nouns and lowercase z-phrases', () => {
+      const labeledNames = [
+        { input: 'Representative: Tessa Brooks', expected: 'Tessa Brooks' },
+        { input: 'Lead: Vikram Patel', expected: 'Vikram Patel' },
+        { input: 'Contact: Nadia Novak', expected: 'Nadia Novak' },
+        { input: 'Patient: Oliver Grant', expected: 'Oliver Grant' },
+        { input: 'Client: Mei Chen', expected: 'Mei Chen' },
+        { input: 'Traveler: Lucas Vega', expected: 'Lucas Vega' },
+        { input: 'Reported By: Priya Nair', expected: 'Priya Nair' },
+        { input: 'Vertreter: Steffen Brandt', expected: 'Steffen Brandt' },
+        { input: 'Projektleiter: Katrin Seidel', expected: 'Katrin Seidel' },
+        { input: 'Przedstawiciel: Marek Zieliński', expected: 'Marek Zieliński' },
+        { input: 'Zgłaszający: Daria Nowak', expected: 'Daria Nowak' },
+      ];
+      for (const { input, expected } of labeledNames) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON' && t.originalValue === expected),
+          `Expected PERSON "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Institutional noun guard & lowercase Polish preposition false-positive guard
+      const nonPersons = [
+        'Finance Department',
+        'Legal Division',
+        'Health Ministry',
+        'Regional Office',
+        'Support Unit',
+        'Tax Agency',
+        'Audit Committee',
+        'Abteilung Finanzen',
+        'Dział Prawny',
+        'Wyślij z maila to test@example.com',
+        'Wiadomość z raportu to tylko szkic',
+        'Dane z pliku na serwerze',
+      ];
+      for (const text of nonPersons) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON'),
+          `Unexpected PERSON in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+
+      // Legitimate lowercase Polish declined name still caught
+      const lowerValid = 'spotkanie z janem kowalskim jutro';
+      const lowerRes = maskDeterministicPii(lowerValid);
+      expect(
+        lowerRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'janem kowalskim'),
+      ).toBe(true);
+      expect(rehydrateTokens(lowerRes.sanitizedText, lowerRes.tokens)).toBe(lowerValid);
+    });
+
+    it('rejects English lowercase non-name noun phrases after for/with and corporate legal-entity names as PERSON', () => {
+      const nonPersonPhrases = [
+        'Cache responds fast for encrypted payloads.',
+        'All assets ship with automated backup validation.',
+        'Queue retries run for pending invoices.',
+        'Latency stays low for cached requests.',
+        'Static assets ship with strict content security headers.',
+        'Review contract with Acme Corp before Friday.',
+        'Signed agreement with Northwind Corp yesterday.',
+        'Delivery from Bauer GmbH confirmed.',
+        'Invoice from Solstice LLC approved.',
+        'Meeting with Vektor Ltd postponed.',
+      ];
+
+      for (const text of nonPersonPhrases) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON'),
+          `Unexpected PERSON in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+
+      // Cross-newline Nr polisy / Numer polisy must not match
+      for (const newlinePolicy of ['Nr\npolisy: PL-123456', 'Numer\npolisy: PL-123456']) {
+        const res = maskDeterministicPii(newlinePolicy);
+        expect(res.tokens.some((t) => t.type === 'CUSTOMER_ID')).toBe(false);
+      }
+    });
+
+    it('detects initialed names (FirstName L.) with evidence or contact context without flagging abbreviations', () => {
+      const positiveInitials = [
+        { input: 'Anna K. sent the invoice.', expected: 'Anna K.' },
+        { input: 'John D. confirmed the schedule.', expected: 'John D.' },
+        { input: 'Contact: Zoran M. tomorrow', expected: 'Zoran M.' },
+        { input: 'Tarek S. (+49 30 12345678)', expected: 'Tarek S.' },
+        { input: 'Miroslav B. miroslav@example.org', expected: 'Miroslav B.' },
+      ];
+      for (const { input, expected } of positiveInitials) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON' && t.originalValue === expected),
+          `Expected initialed PERSON "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      const nonNameAbbreviations = [
+        'Take Vitamin D. daily.',
+        'See Section B. for details.',
+        'Refer to Part A. and Option C.',
+        'Check Model X. specification.',
+      ];
+      for (const text of nonNameAbbreviations) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON'),
+          `Unexpected PERSON in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('detects additional DE compound street suffixes and US/EN formatted addresses', () => {
+      const addressCases = [
+        {
+          input: 'Büro: Königsallee 88, 40212 Düsseldorf.',
+          expected: 'Königsallee 88, 40212 Düsseldorf',
+        },
+        {
+          input: 'Treffen am Schillerplatz 4, 70173 Stuttgart.',
+          expected: 'Schillerplatz 4, 70173 Stuttgart',
+        },
+        {
+          input: 'Adresse: Kurfürstendamm 21, 10719 Berlin.',
+          expected: 'Kurfürstendamm 21, 10719 Berlin',
+        },
+        {
+          input: 'Lager: Birkenweg 12a, 20095 Hamburg.',
+          expected: 'Birkenweg 12a, 20095 Hamburg',
+        },
+        {
+          input: 'Hotel am Rheinufer 12, 50668 Köln.',
+          expected: 'Rheinufer 12, 50668 Köln',
+        },
+        {
+          input: 'Klinik: Lindenchaussee 9, 04109 Leipzig.',
+          expected: 'Lindenchaussee 9, 04109 Leipzig',
+        },
+        {
+          input: 'Ship to 742 Evergreen Terrace, Apt 4B, San Francisco, CA 94107.',
+          expected: '742 Evergreen Terrace, Apt 4B, San Francisco, CA 94107',
+        },
+        {
+          input: 'Office: 1600 Amphitheatre Parkway, Mountain View, CA 94043.',
+          expected: '1600 Amphitheatre Parkway, Mountain View, CA 94043',
+        },
+        {
+          input: 'HQ: 100 Oak Ridge Drive, Suite 200, Austin, TX 78701-1234.',
+          expected: '100 Oak Ridge Drive, Suite 200, Austin, TX 78701-1234',
+        },
+      ];
+
+      for (const { input, expected } of addressCases) {
+        const res = maskDeterministicPii(input);
+        const addrTokens = res.tokens.filter((t) => t.type === 'ADDRESS');
+        expect(
+          addrTokens.some((t) => t.originalValue === expected),
+          `Expected ADDRESS "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+    });
+  });
 });

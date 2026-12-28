@@ -1,5 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { render, screen, fireEvent, waitFor, act } from '@testing-library/react';
 import { PrivacyLabView } from '../../src/views/PrivacyLabView';
 import * as oscarShared from '@oscar/shared';
 import { maskDeterministicPii, type NerWorkerResponse, type PIIType } from '@oscar/shared';
@@ -26,6 +26,7 @@ function getMetricValue(type: PIIType): number {
 
 describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
@@ -207,7 +208,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(panel).toHaveTextContent(/Mismatch detected/i);
   });
 
-  it('shows factual unconfigured note when VITE_NER_WORKER_URL is unset and makes zero fetch calls', () => {
+  it('shows factual unconfigured note when VITE_NER_WORKER_URL is unset, removes lower button, and makes zero fetch calls', () => {
     vi.stubEnv('VITE_NER_WORKER_URL', '');
     const fetchSpy = vi.spyOn(globalThis, 'fetch');
 
@@ -221,13 +222,13 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     );
     expect(screen.getByTestId('tier2-ner-unconfigured-note')).toHaveTextContent(/100% local/i);
 
-    const checkBtn = screen.getByTestId('tier2-ner-check-btn');
-    expect(checkBtn).toBeDisabled();
-    fireEvent.click(checkBtn);
+    expect(screen.queryByTestId('tier2-ner-check-btn')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /check with tier-2/i })).not.toBeInTheDocument();
+    expect(screen.getByTestId('tier2-toggle-switch')).toBeDisabled();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('runs optional Tier-2 NER on click, shows loading state, renders side-by-side reconciled entities, and clears stale results on input edit', async () => {
+  it('runs optional Tier-2 NER via toggle switch, shows loading indicator next to toggle, renders side-by-side reconciled entities, and clears stale results on input edit', async () => {
     vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
 
     let resolveWorker!: (value: NerWorkerResponse) => void;
@@ -244,15 +245,17 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: sample } });
 
-    // No automatic call before clicking the explicit button
+    // No automatic call while toggle is OFF
     expect(analyzeSpy).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('tier2-ner-check-btn')).not.toBeInTheDocument();
 
-    const checkBtn = screen.getByTestId('tier2-ner-check-btn');
-    expect(checkBtn).toBeEnabled();
-    fireEvent.click(checkBtn);
+    const toggle = screen.getByTestId('tier2-toggle-switch');
+    expect(toggle).toBeEnabled();
+    fireEvent.click(toggle);
 
     expect(analyzeSpy).toHaveBeenCalledTimes(1);
     expect(analyzeSpy.mock.calls[0][0]).toBe(sample);
+    expect(screen.getByTestId('tier2-toggle-loading')).toHaveTextContent(/analyzing/i);
     expect(screen.getByTestId('tier2-ner-loading')).toHaveTextContent(
       /Analyzing with Tier-2 ONNX NER/i,
     );
@@ -266,8 +269,6 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
       entities: [
         { type: 'PER', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.98 },
         { type: 'ORG', text: 'Acme Corp', start: acmeStart, end: acmeStart + 9, score: 0.89 },
-        // Use LOC overlapping a Tier-1 PERSON span? No, New York is now accurately ADDRESS in Tier-1,
-        // so also verify reclassified via an ORG entity overlapping Alice Newman's span if needed.
         { type: 'LOC', text: 'New York', start: nyStart, end: nyStart + 8, score: 0.94 },
         { type: 'MISC', text: 'GDPR', start: gdprStart, end: gdprStart + 4, score: 0.81 },
         { type: 'ORG', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.72 },
@@ -280,6 +281,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
       expect(screen.getByTestId('tier2-ner-results')).toBeInTheDocument();
     });
 
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tier2-ner-loading')).not.toBeInTheDocument();
     expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent(
       'Xenova/bert-base-multilingual-cased-ner-hrl',
@@ -311,7 +313,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(screen.queryByTestId('tier2-ner-results')).not.toBeInTheDocument();
   });
 
-  it('displays role=alert error banner on Tier-2 failure without clearing input and resets on Clear', async () => {
+  it('displays role=alert error banner on Tier-2 failure, clears toggle loading indicator, keeps input, and resets on Clear', async () => {
     vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
     vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockRejectedValue(
       new nerWorkerClient.NerWorkerError('Worker unavailable', 503),
@@ -322,12 +324,13 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     const sample = 'Call Alice Newman regarding invoice.';
     const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
     fireEvent.change(input, { target: { value: sample } });
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    fireEvent.click(screen.getByTestId('tier2-toggle-switch'));
 
     await waitFor(() => {
       expect(screen.getByTestId('tier2-ner-error')).toBeInTheDocument();
     });
 
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
     const alert = screen.getByRole('alert');
     expect(alert).toHaveTextContent('Worker unavailable');
     expect(input.value).toBe(sample);
@@ -358,10 +361,12 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     render(<PrivacyLabView />);
 
     const input = screen.getByTestId('privacy-lab-input');
+    const toggle = screen.getByTestId('tier2-toggle-switch');
     fireEvent.change(input, { target: { value: 'Call Alice Newman.' } });
 
     // Cancel in-flight request
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('tier2-toggle-loading')).toBeInTheDocument();
     const cancelBtn = screen.getByTestId('tier2-ner-cancel-btn');
     expect(cancelBtn).toBeInTheDocument();
     fireEvent.click(cancelBtn);
@@ -370,21 +375,26 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('tier2-ner-loading')).not.toBeInTheDocument();
     });
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
     expect(screen.queryByTestId('tier2-ner-error')).not.toBeInTheDocument();
 
-    // Generic Error instance
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    // Generic Error instance via toggle OFF -> ON
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
     await waitFor(() => {
       expect(screen.getByTestId('tier2-ner-error')).toHaveTextContent('Network down');
     });
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
 
     // Non-Error rejection falls back to generic message
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
     await waitFor(() => {
       expect(screen.getByTestId('tier2-ner-error')).toHaveTextContent(
         'Tier-2 NER analysis failed. Please try again.',
       );
     });
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
 
     expect(analyzeSpy).toHaveBeenCalledTimes(3);
   });
@@ -419,7 +429,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     fireEvent.change(screen.getByTestId('privacy-lab-input'), {
       target: { value: 'Sample input text.' },
     });
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    fireEvent.click(screen.getByTestId('tier2-toggle-switch'));
 
     await waitFor(() => {
       expect(screen.getByTestId('tier2-ner-metadata')).toBeInTheDocument();
@@ -474,7 +484,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     );
 
     fireEvent.change(screen.getByTestId('privacy-lab-input'), { target: { value: sample } });
-    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+    fireEvent.click(screen.getByTestId('tier2-toggle-switch'));
 
     await waitFor(() => {
       expect(screen.getByTestId('tier2-ner-results')).toBeInTheDocument();
@@ -693,5 +703,82 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(screen.queryByTestId('tier2-overlay-token')).not.toBeInTheDocument();
     expect(screen.queryByTestId('metric-tier2-added')).not.toBeInTheDocument();
     expect(screen.getByTestId('privacy-lab-masked-output')).toHaveTextContent('[PERSON_1]');
+  });
+
+  it('auto-re-runs Tier-2 with ~600 ms debounce on input edits while ON and aborts on rapid edits, clear, and unmount', async () => {
+    vi.useFakeTimers();
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+
+    const signals: AbortSignal[] = [];
+    const analyzeSpy = vi
+      .spyOn(nerWorkerClient, 'analyzeWithTier2Ner')
+      .mockImplementation(async (_text, options) => {
+        if (options?.signal) {
+          signals.push(options.signal);
+        }
+        return new Promise<NerWorkerResponse>((resolve, reject) => {
+          const timer = setTimeout(() => {
+            resolve({
+              entities: [],
+              modelId: 'onnx-community/gliner_multi-v2.1',
+              durationMs: 400,
+            });
+          }, 5000);
+          options?.signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      });
+
+    const { unmount } = render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input');
+    const toggle = screen.getByTestId('tier2-toggle-switch');
+
+    // Toggle ON with empty input -> no call
+    fireEvent.click(toggle);
+    expect(analyzeSpy).not.toHaveBeenCalled();
+
+    // Rapid typing triggers only one debounced call after 600 ms
+    fireEvent.change(input, { target: { value: 'Draft 1' } });
+    fireEvent.change(input, { target: { value: 'Draft 2' } });
+    fireEvent.change(input, { target: { value: 'Final draft' } });
+
+    await act(async () => {
+      vi.advanceTimersByTime(599);
+    });
+    expect(analyzeSpy).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+    expect(analyzeSpy.mock.calls[0][0]).toBe('Final draft');
+    expect(screen.getByTestId('tier2-toggle-loading')).toBeInTheDocument();
+
+    // Typing again while request is in-flight aborts it immediately
+    fireEvent.change(input, { target: { value: 'Next draft' } });
+    expect(signals[0]?.aborted).toBe(true);
+    expect(screen.queryByTestId('tier2-toggle-loading')).not.toBeInTheDocument();
+
+    // Clearing input cancels pending debounce timer
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    fireEvent.click(screen.getByTestId('privacy-lab-clear-btn'));
+    await act(async () => {
+      vi.advanceTimersByTime(500);
+    });
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+
+    // Trigger another request and unmount -> aborts in-flight request cleanly
+    fireEvent.change(input, { target: { value: 'Unmount check' } });
+    await act(async () => {
+      vi.advanceTimersByTime(600);
+    });
+    expect(analyzeSpy).toHaveBeenCalledTimes(2);
+    unmount();
+    expect(signals[1]?.aborted).toBe(true);
   });
 });

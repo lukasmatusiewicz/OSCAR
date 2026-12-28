@@ -183,6 +183,117 @@ const EXCLUDED_NAME_WORDS = new Set([
   'branch',
   'hotel',
   'building',
+  'department',
+  'dept',
+  'division',
+  'ministry',
+  'unit',
+  'agency',
+  'committee',
+  'board',
+  'bureau',
+  'council',
+  'commission',
+  'authority',
+  'administration',
+  'section',
+  'directorate',
+  'secretariat',
+  'faculty',
+  'institute',
+  'foundation',
+  'association',
+  'chamber',
+  'tribunal',
+  'court',
+  'parliament',
+  'senate',
+  'academy',
+  'university',
+  'college',
+  'school',
+  'center',
+  'centre',
+  'headquarters',
+  'hq',
+  'abteilung',
+  'bereich',
+  'ministerium',
+  'amt',
+  'behörde',
+  'stelle',
+  'referat',
+  'dezernat',
+  'ausschuss',
+  'vorstand',
+  'rat',
+  'kommission',
+  'verwaltung',
+  'direktion',
+  'institut',
+  'stiftung',
+  'verein',
+  'verband',
+  'kammer',
+  'gericht',
+  'fakultät',
+  'akademie',
+  'universität',
+  'schule',
+  'zentrum',
+  'zentrale',
+  'dział',
+  'departament',
+  'wydział',
+  'ministerstwo',
+  'urząd',
+  'biuro',
+  'jednostka',
+  'agencja',
+  'komisja',
+  'komitet',
+  'rada',
+  'zarząd',
+  'dyrekcja',
+  'sekcja',
+  'oddział',
+  'instytut',
+  'fundacja',
+  'stowarzyszenie',
+  'izba',
+  'sąd',
+  'akademia',
+  'uniwersytet',
+  'szkoła',
+  'centrum',
+  'centrala',
+  // Legal-entity / corporate designators
+  'corp',
+  'corporation',
+  'inc',
+  'incorporated',
+  'ltd',
+  'limited',
+  'llc',
+  'llp',
+  'lp',
+  'plc',
+  'gmbh',
+  'ag',
+  'kg',
+  'ohg',
+  'ug',
+  'mbh',
+  'sarl',
+  'sas',
+  'srl',
+  'bv',
+  'nv',
+  'oy',
+  'ab',
+  'aps',
+  'pty',
+  'kgaa',
   'deliver',
   'visit',
   'package',
@@ -342,6 +453,77 @@ const EXCLUDED_NAME_WORDS = new Set([
   'him',
   'us',
   'them',
+  'to',
+  'ze',
+  'na',
+  'po',
+  'do',
+  'od',
+  'za',
+  'pod',
+  'nad',
+  'przy',
+  'bez',
+  'oraz',
+  'lub',
+  'czy',
+  'ale',
+  'że',
+  'jak',
+  'nie',
+  'tak',
+  'ten',
+  'ta',
+  'te',
+  'tej',
+  'tym',
+  'mail',
+  'maila',
+  'mailem',
+  'mailu',
+  'email',
+  'emaila',
+  'emailem',
+  'wiadomość',
+  'wiadomości',
+  'link',
+  'linka',
+  'plik',
+  'pliku',
+  'raport',
+  'raportu',
+  'in',
+  'on',
+  'at',
+  'by',
+  'of',
+  'or',
+  'is',
+  'it',
+  'as',
+  'an',
+  'be',
+  'if',
+  'so',
+  'no',
+  'zu',
+  'um',
+  'ab',
+  'aus',
+  'bei',
+  'vor',
+  'mit',
+  'von',
+  'und',
+  'oder',
+  'aber',
+  'das',
+  'der',
+  'die',
+  'den',
+  'dem',
+  'ein',
+  'eine',
   'myself',
   'yourself',
   // Common food, drink, and object items
@@ -1358,6 +1540,28 @@ const NON_PHARMA_DOSAGE_WORDS = new Set([
   'menge',
 ]);
 
+function isValidCalendarDate(dateStr: string): boolean {
+  let year: number;
+  let month: number;
+  let day: number;
+  const isoMatch = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (isoMatch) {
+    year = parseInt(isoMatch[1], 10);
+    month = parseInt(isoMatch[2], 10);
+    day = parseInt(isoMatch[3], 10);
+  } else {
+    const dmyMatch = dateStr.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/);
+    if (!dmyMatch) return false;
+    day = parseInt(dmyMatch[1], 10);
+    month = parseInt(dmyMatch[2], 10);
+    year = parseInt(dmyMatch[3], 10);
+  }
+  if (year < 1900 || year > 2100 || month < 1 || month > 12 || day < 1) return false;
+  const isLeapYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const daysInMonth = [31, isLeapYear ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day <= daysInMonth[month - 1];
+}
+
 function isExcludedCustomerIdCandidate(
   candidate: string,
   normalizedText: string,
@@ -1525,6 +1729,16 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
+  // 3d. Labeled Date of Birth (PL/DE/EN, same-line delimiter, never crossing \n)
+  const dobRegex =
+    /(?<![\p{L}\p{N}])(?:Geburtsdatum|Data[ \t]+urodzenia|Data[ \t]+ur\.?|Date[ \t]+of[ \t]+birth|DOB)(?:[ \t]*[:=][ \t]*|[ \t]+)(\d{1,2}[./]\d{1,2}[./]\d{4}|\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(dobRegex)) {
+    if (m.index !== undefined && m[1] && isValidCalendarDate(m[1])) {
+      const valStart = m.index + m[0].lastIndexOf(m[1]);
+      pushMappedMatch('NATIONAL_ID', valStart, valStart + m[1].length);
+    }
+  }
+
   // 4. HEALTH_DATA (Priority 4)
   // 4a. German KVNR ([A-Z]\d{9})
   const kvnrRegex = /(?<![\p{L}\p{N}])[A-Z]\d{9}(?![\p{L}\p{N}])/gu;
@@ -1582,7 +1796,8 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
-  const STREET_COMPOUND_SUFFIX_REGEX = /(?:straße|strasse|platz|allee|weg|gasse|ring|chaussee)$/iu;
+  const STREET_COMPOUND_SUFFIX_REGEX =
+    /(?:straße|strasse|platz|allee|weg|gasse|ring|damm|ufer|chaussee)$/iu;
 
   // 4d. Prefix-free PL/DE/EN medical morphology (specialties, diagnostics/procedures, pathologies)
   const specialtyMorphRegex = new RegExp(`${U_LEFT}${MEDICAL_SPECIALTY_CORE}${U_RIGHT}`, 'giu');
@@ -2068,6 +2283,13 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'Policennummer',
     'Policen-Nr\\.?',
     'Versicherungsscheinnummer',
+    'Versicherungsnummer',
+    'Versicherungsnr\\.?',
+    'Versichertennummer',
+    'VNr\\.?',
+    'Polisa',
+    'Nr\\.?[ \\t]+polisy',
+    'Numer[ \\t]+polisy',
     'Aktenzeichen',
     'Vorgangsnummer',
     'Geschäftszeichen',
@@ -2153,6 +2375,49 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
+  // 5b. Labeled VIN / FIN (ISO 3779 17-char code, same-line delimiter)
+  const vinRegex =
+    /(?<![\p{L}\p{N}])(?:VIN|FIN|Fahrzeug-Identifizierungs-?Nr\.?|Fahrzeug-Ident\.?-?Nr\.?|Fahrzeugidentifizierungsnummer)(?:[ \t]*[:=][ \t]*|[ \t]+)([A-HJ-NPR-Z0-9]{17})(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(vinRegex)) {
+    if (m.index !== undefined && m[1] && /\d/.test(m[1])) {
+      const valStart = m.index + m[0].lastIndexOf(m[1]);
+      pushMappedMatch('CUSTOMER_ID', valStart, valStart + m[1].length);
+    }
+  }
+
+  // 5c. Labeled HSN/TSN (German vehicle type key, same-line delimiter)
+  const hsnTsnRegex =
+    /(?<![\p{L}\p{N}])(?:HSN[ \t]*\/[ \t]*TSN|Hersteller-\/?Typschlüssel-?Nr\.?)(?:[ \t]*[:=][ \t]*|[ \t]+)(\d{4}[ \t]*\/[ \t]*[A-Z0-9]{3})(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(hsnTsnRegex)) {
+    if (m.index !== undefined && m[1]) {
+      const valStart = m.index + m[0].lastIndexOf(m[1]);
+      pushMappedMatch('CUSTOMER_ID', valStart, valStart + m[1].length);
+    }
+  }
+
+  // 5d. Labeled License Plate (PL/DE/EN, same-line delimiter, never crossing \n)
+  const licensePlateRegex =
+    /(?<![\p{L}\p{N}])(?:KFZ-Kennzeichen|Kennzeichen|Nr\.?[ \t]+rej\.?|Nr\.?[ \t]+rejestracyjny|Numer[ \t]+rejestracyjny|License[ \t]+plate)(?:[ \t]*[:=][ \t]*|[ \t]+)([A-Z0-9]{1,4}(?:-[A-Z0-9]{1,5}){0,2}(?:[ \t]+[A-Z0-9]{1,5}){0,2})(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(licensePlateRegex)) {
+    if (m.index !== undefined && m[1]) {
+      let plateVal = m[1].trimEnd();
+      while (plateVal.includes(' ') || plateVal.includes('\t')) {
+        const tailMatch = plateVal.match(/([ \t]+)([A-Za-z0-9]+)$/);
+        if (!tailMatch) break;
+        const tailSeg = tailMatch[2];
+        if (!/\d/.test(tailSeg) && !/^[A-Z]{1,3}$/.test(tailSeg)) {
+          plateVal = plateVal.slice(0, plateVal.length - tailMatch[0].length);
+        } else {
+          break;
+        }
+      }
+      if (/[A-Za-z]/.test(plateVal) && /\d/.test(plateVal) && plateVal.length >= 4) {
+        const valStart = m.index + m[0].lastIndexOf(m[1]);
+        pushMappedMatch('CUSTOMER_ID', valStart, valStart + plateVal.length);
+      }
+    }
+  }
+
   // 5. EMAIL (Priority 5, Unicode-aware)
   const emailRegex =
     /(?<![\p{L}\p{N}])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/giu;
@@ -2184,8 +2449,12 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
     const hasExplicitPhoneCue = hasPhoneCueBefore(start) || /^\s*(?:\+|00)/.test(trimmed);
 
-    // Reject postal-code candidates (PL XX-XXX overlap or 4-5 digit EU/DE PLZ before a city name)
+    // Reject postal-code candidates (PL XX-XXX overlap, US ZIP+4 after state code, or 4-5 digit EU/DE PLZ/house number)
     if (!hasExplicitPhoneCue) {
+      if (/^\d{5}-\d{4}$/.test(trimmed)) {
+        const beforeZip = normalized.slice(Math.max(0, start - 6), start);
+        if (/(?:^|[\s,])[A-Z]{2}[ \t]+$/.test(beforeZip)) return true;
+      }
       const postalWinStart = Math.max(0, start - 6);
       const postalWinEnd = Math.min(normalized.length, end + 6);
       const postalWindow = normalized.slice(postalWinStart, postalWinEnd);
@@ -2204,6 +2473,16 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
           normalized.slice(end, Math.min(normalized.length, end + 32)),
         );
         if (hasLeadingAddressCommaOrNumber && hasTrailingCity) return true;
+
+        // Reject bare 4-5 digit house numbers preceding a capitalized street name + EN street suffix
+        const afterHouseNumber = normalized.slice(end, Math.min(normalized.length, end + 64));
+        if (
+          /^[ \t]+\p{Lu}[\p{L}'-]+(?:[ \t]+\p{Lu}[\p{L}'-]+){0,2}[ \t]+(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Drive|Dr|Terrace|Way|Lane|Ln|Court|Ct|Place|Pl|Parkway|Pkwy|Circle|Cir)\.?(?!\p{L})/u.test(
+            afterHouseNumber,
+          )
+        ) {
+          return true;
+        }
       }
     }
 
@@ -2439,7 +2718,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   );
 
   const personContextBeforeRegex =
-    /(?:^|[^\p{L}\p{N}])(?:(?:versicherungsnehmer(?:in)?|kunde|kundin|patient(?:in)?|pacjent(?:ka)?|klient(?:ka)?|name|im[ięe]\s+i\s+nazwisko|nazwisko|kontakt|contact|author|autor(?:in)?|empfänger(?:in)?|absender(?:in)?|odbiorca|nadawca|recipient|sender|owner|assignee|manager|doctor|arzt|ärztin|lekarz|berater(?:in)?|ansprechpartner(?:in)?|makler(?:in)?|betreuer(?:in)?|antragsteller(?:in)?|eigentümer(?:in)?|inhaber(?:in)?|partner(?:in)?|member|subscriber|client|customer|user|employee|mitarbeiter(?:in)?|pracownik)[ \t]*[:=#-]?|dear|hello|hi|hallo|guten[ \t]+tag|sehr[ \t]+geehrte[r]?|liebe[r]?|cześć|czesc|hej|szanown(?:y|a|i)|drogi|droga|bonjour|salut|cher|chère)[ \t]+$/iu;
+    /(?:^|[^\p{L}\p{N}])(?:(?:versicherungsnehmer(?:in)?|kunde|kundin|patient(?:in)?|pacjent(?:ka)?|klient(?:ka)?|name|im[ięe][ \t]+i[ \t]+nazwisko|nazwisko|kontakt|contact|author|autor(?:in|ka)?|empfänger(?:in)?|absender(?:in)?|odbiorca|nadawca|recipient|sender|owner|assignee|manager|doctor|arzt|ärztin|lekarz(?:[ \t]+prowadzący)?|berater(?:in)?|ansprechpartner(?:in)?|makler(?:in)?|betreuer(?:in)?|antragsteller(?:in)?|eigentümer(?:in)?|inhaber(?:in)?|partner(?:in)?|member|subscriber|client|customer|user|employee|mitarbeiter(?:in)?|pracownik|representative|lead|traveler|traveller|passenger|reported[ \t]+by|submitted[ \t]+by|prepared[ \t]+by|reviewed[ \t]+by|approved[ \t]+by|assigned[ \t]+to|created[ \t]+by|driver|applicant|insured|beneficiary|witness|guardian|advisor|agent|broker|specialist|engineer|attendee|host|speaker|guest|resident|tenant|landlord|buyer|seller|contractor|vendor|director|officer|coordinator|supervisor|vertreter(?:in)?|projektleiter(?:in)?|teamleiter(?:in)?|leitung|reisende[r]?|fahrgast|passagier(?:in)?|gemeldet[ \t]+von|eingereicht[ \t]+von|erstellt[ \t]+von|geprüft[ \t]+von|fahrer(?:in)?|begünstigte[r]?|zeuge|zeugin|vormund|mieter(?:in)?|vermieter(?:in)?|käufer(?:in)?|verkäufer(?:in)?|sachbearbeiter(?:in)?|verantwortliche[r]?|bevollmächtigte[r]?|gast|teilnehmer(?:in)?|geschädigte[r]?|unfallgegner(?:in)?|przedstawiciel(?:ka)?|pełnomocnik|kierownik|lider(?:ka)?|prowadząc(?:y|a)|podróżn(?:y|a)|pasażer(?:ka)?|zgłaszając(?:y|a)|zgłosił(?:a)?|sporządził(?:a)?|kierowca|wnioskodawca|ubezpieczon(?:y|a)|uposażon(?:y|a)|świadek|opiekun|najemca|wynajmujący|kupując(?:y|a)|sprzedając(?:y|a)|koordynator(?:ka)?|uczestnik|gość|właściciel(?:ka)?|osoba[ \t]+kontaktowa|poszkodowan(?:y|a))(?:[ \t]*[:=#-][ \t]*|[ \t]+)|(?:dear|hello|hi|hallo|guten[ \t]+tag|sehr[ \t]+geehrte[r]?|liebe[r]?|cześć|czesc|hej|szanown(?:y|a|i)|drogi|droga|bonjour|salut|cher|chère)[ \t]+)$/iu;
 
   const surnameMorphRegex =
     /(?:(?:sk|ck|zk|ńsk)(?:i|a|iego|iej|im|ą)|(?:ew|ow)icz|czak|czyk|niak|czuk|mann|berger|meier|meyer|müller|schmidt|schneider|fischer|weber|wagner|becker|hoffmann|richter|klein|wolf|neumann|braun|krüger|hartmann|lange|werner|schmitz|krause|schwarz|zimmermann)$/iu;
@@ -2579,11 +2858,47 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
+  const isLowercaseEnglishNonName = (words: string[]): boolean => {
+    if (words.length < 2) return false;
+    const firstLower = words[0];
+    const hasKnownGivenName =
+      KNOWN_SINGLE_NAMES.has(firstLower) ||
+      firstLower in MOBILE_E_NAMES ||
+      firstLower in MASCULINE_GENITIVE_FIRST_NAMES ||
+      firstLower in FEMININE_GENITIVE_FIRST_NAMES;
+    if (hasKnownGivenName) return false;
+
+    const abstractOrParticipialRegex =
+      /(?:tion|sion|ment|ness|ity|ive|ous|able|ible|ful|less|ical|ize|ise|ing)$/i;
+    if (words.some((w) => w.length >= 5 && abstractOrParticipialRegex.test(w))) {
+      return true;
+    }
+
+    // 3+ word all-lowercase English phrases after for/with/from without a known given name
+    if (words.length >= 3) {
+      return true;
+    }
+
+    // Participial modifier in position 0 (e.g., "cached requests", "encrypted payloads")
+    if (firstLower.length >= 6 && firstLower.endsWith('ed')) {
+      return true;
+    }
+
+    // Plural common noun in position 1 (e.g., "cached requests", "pending invoices")
+    const secondLower = words[1];
+    if (secondLower.length >= 5 && /(?:ts|ds|es|ks|ps|rs|ls|ns|gs|ms)$/i.test(secondLower)) {
+      return true;
+    }
+
+    return false;
+  };
+
   const tryAddPrepositionPersonMatch = (
     fullMatch: string,
     capturedGroup: string,
     matchIndex: number,
     filterParticles: boolean,
+    isLowercaseEnglish = false,
   ): void => {
     const candidateWords = capturedGroup.split(/[ \t]+/);
     while (candidateWords.length > 1) {
@@ -2618,6 +2933,10 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       return;
     }
 
+    if (isLowercaseEnglish && isLowercaseEnglishNonName(words)) {
+      return;
+    }
+
     const offset = fullMatch.lastIndexOf(capturedGroup);
     const nStart = matchIndex + offset;
     const nEnd = nStart + candidateVal.length;
@@ -2626,22 +2945,136 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   for (const m of normalized.matchAll(personPrepRegex)) {
     if (m.index !== undefined && m[1]) {
-      tryAddPrepositionPersonMatch(m[0], m[1], m.index, true);
+      tryAddPrepositionPersonMatch(m[0], m[1], m.index, true, false);
     }
   }
 
-  const lowercasePrepositionPatterns = [
-    /(?<![\p{L}\p{N}])(?:[sS]potkanie z|[rR]ozmowa z|[zZ]|[zZ]e|[dD]la|[oO]d)[ \t]+([a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*(?:[ \t]+[a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[tT]reffen mit|[mM]it|[bB]ei|[fF]ür|[vV]on)[ \t]+([a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*(?:[ \t]+[a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[rR]endez-vous avec|[aA]vec|[pP]our|[dD]e)[ \t]+([a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*(?:[ \t]+[a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[mM]eeting with|[wW]ith|[fF]or|[fF]rom)[ \t]+([a-z]{2,}(?:-[a-z]{2,})*(?:[ \t]+[a-z]{2,}(?:-[a-z]{2,})*){0,2})(?!\p{L})/gu,
+  const lowercasePrepositionPatterns: Array<{ regex: RegExp; isEnglish: boolean }> = [
+    {
+      regex:
+        /(?<![\p{L}\p{N}])(?:[sS]potkanie z|[rR]ozmowa z|[zZ]|[zZ]e|[dD]la|[oO]d)[ \t]+([a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*(?:[ \t]+[a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*){0,2})(?!\p{L})/gu,
+      isEnglish: false,
+    },
+    {
+      regex:
+        /(?<![\p{L}\p{N}])(?:[tT]reffen mit|[mM]it|[bB]ei|[fF]ür|[vV]on)[ \t]+([a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*(?:[ \t]+[a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*){0,2})(?!\p{L})/gu,
+      isEnglish: false,
+    },
+    {
+      regex:
+        /(?<![\p{L}\p{N}])(?:[rR]endez-vous avec|[aA]vec|[pP]our|[dD]e)[ \t]+([a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*(?:[ \t]+[a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*){0,2})(?!\p{L})/gu,
+      isEnglish: false,
+    },
+    {
+      regex:
+        /(?<![\p{L}\p{N}])(?:[mM]eeting with|[wW]ith|[fF]or|[fF]rom)[ \t]+([a-z]{2,}(?:-[a-z]{2,})*(?:[ \t]+[a-z]{2,}(?:-[a-z]{2,})*){0,2})(?!\p{L})/gu,
+      isEnglish: true,
+    },
   ];
 
-  for (const pattern of lowercasePrepositionPatterns) {
-    for (const m of normalized.matchAll(pattern)) {
+  for (const { regex, isEnglish } of lowercasePrepositionPatterns) {
+    for (const m of normalized.matchAll(regex)) {
       if (m.index !== undefined && m[1]) {
-        tryAddPrepositionPersonMatch(m[0], m[1], m.index, false);
+        tryAddPrepositionPersonMatch(m[0], m[1], m.index, false, isEnglish);
       }
+    }
+  }
+
+  // Initialed names: "FirstName L." backed by name evidence, person label, preposition, or adjacent contact/phone
+  const nonNameAbbrevPrefixes = new Set([
+    'vitamin',
+    'type',
+    'class',
+    'grade',
+    'section',
+    'part',
+    'phase',
+    'annex',
+    'option',
+    'plan',
+    'model',
+    'series',
+    'group',
+    'figure',
+    'table',
+    'item',
+    'point',
+    'step',
+    'team',
+    'level',
+    'tier',
+    'zone',
+    'block',
+    'track',
+    'line',
+    'route',
+    'version',
+    'stage',
+    'gate',
+    'floor',
+    'suite',
+    'apt',
+    'unit',
+    'form',
+    'appendix',
+    'chapter',
+    'article',
+    'clause',
+  ]);
+  const initialedNameRegex = new RegExp(
+    `${U_LEFT}(\\p{Lu}[\\p{Ll}]{1,24})[ \\t]+\\p{Lu}\\.(?!\\p{L})`,
+    'gu',
+  );
+  const contactSpansNorm = matches
+    .filter((m) => m.type === 'PHONE' || m.type === 'EMAIL')
+    .map((m) => ({ start: m.startIndex, end: m.endIndex }));
+
+  for (const m of normalized.matchAll(initialedNameRegex)) {
+    if (m.index === undefined || !m[1]) continue;
+    const firstLower = m[1].toLowerCase();
+    if (
+      EXCLUDED_NAME_WORDS.has(firstLower) ||
+      TEMPORAL_STOP_WORDS.has(firstLower) ||
+      MEDICAL_SPECIALTY_REGEX.test(firstLower) ||
+      nonNameAbbrevPrefixes.has(firstLower) ||
+      INTERNATIONAL_CITIES.some((c) => c.toLowerCase() === firstLower)
+    ) {
+      continue;
+    }
+
+    const nStart = m.index;
+    const nEnd = m.index + m[0].length;
+    const origSpan = toOrigSpan(nStart, nEnd);
+    if (!origSpan) continue;
+
+    const isKnownFirst =
+      KNOWN_SINGLE_NAMES.has(firstLower) ||
+      firstLower in MOBILE_E_NAMES ||
+      firstLower in MASCULINE_GENITIVE_FIRST_NAMES ||
+      firstLower in FEMININE_GENITIVE_FIRST_NAMES;
+    const beforeSlice = normalized.slice(Math.max(0, nStart - 40), nStart);
+    const hasLabelOrPrep =
+      personContextBeforeRegex.test(beforeSlice) ||
+      new RegExp(`${U_LEFT}(?:${prepPattern})[ \\t]+$`, 'iu').test(beforeSlice);
+
+    // Adjacent PHONE or EMAIL on the same line within +-40 characters
+    const hasAdjacentContact = contactSpansNorm.some((cs) => {
+      const dist =
+        cs.start >= origSpan.endIndex
+          ? cs.start - origSpan.endIndex
+          : origSpan.startIndex >= cs.end
+            ? origSpan.startIndex - cs.end
+            : 0;
+      if (dist > 40) return false;
+      const between =
+        cs.start >= origSpan.endIndex
+          ? text.slice(origSpan.endIndex, cs.start)
+          : text.slice(cs.end, origSpan.startIndex);
+      return !/[\r\n]/.test(between);
+    });
+
+    if (isKnownFirst || hasLabelOrPrep || hasAdjacentContact) {
+      recordPersonMatch(nStart, nEnd);
     }
   }
 
@@ -2731,35 +3164,57 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   const streetPostfixWords = [
     'Street',
-    'St\\.',
+    'St\\.?',
     'Avenue',
-    'Ave\\.',
+    'Ave\\.?',
     'Road',
-    'Rd\\.',
+    'Rd\\.?',
     'Boulevard',
-    'Blvd\\.',
+    'Blvd\\.?',
     'Drive',
-    'Dr\\.',
+    'Dr\\.?',
+    'Terrace',
+    'Way',
+    'Lane',
+    'Ln\\.?',
+    'Court',
+    'Ct\\.?',
+    'Place',
+    'Pl\\.?',
+    'Parkway',
+    'Pkwy\\.?',
+    'Circle',
+    'Cir\\.?',
     'Straße',
     'Strasse',
     'Str\\.',
+    'Allee',
     'Weg',
     'Platz',
+    'Ring',
     'Gasse',
+    'Damm',
+    'Ufer',
+    'Chaussee',
   ];
   const streetPostfixes = streetPostfixWords.join('|');
 
   const postalCitySuffix =
     "(?:[ \\t]*,[ \\t]*(?:\\d{2}-\\d{3}|\\d{4,5})[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2})?";
+  const usUnitSuffix =
+    '(?:[ \\t]*,[ \\t]*(?:Apt|Apartment|Suite|Ste|Unit|#)\\.?[ \\t]+[A-Za-z0-9-]+)?';
+  const usCityStateZip =
+    "(?:[ \\t]*,[ \\t]*\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2}[ \\t]*,[ \\t]*[A-Z]{2}[ \\t]+\\d{5}(?:-\\d{4})?)";
 
-  const germanCompoundStreetPattern = `${U_LEFT}[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?${postalCitySuffix}${U_RIGHT}`;
+  const germanCompoundStreetPattern = `${U_LEFT}(?:[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)|\\p{Lu}[\\p{L}äöüÄÖÜß-]+(?:allee|weg|platz|ring|gasse|damm|ufer|chaussee))[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?${postalCitySuffix}${U_RIGHT}`;
+  const usAddressPattern = `${U_LEFT}\\d+[a-zA-Z]?[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2}[ \\t]+(?:${streetPostfixes})${usUnitSuffix}${usCityStateZip}${U_RIGHT}`;
   const streetPattern1 = `${U_LEFT}(?:\\d+[a-zA-Z]?[ \\t,]+)?(?:${streetPrefixes})[ \\t]+(?:(?:de|d'|du|des|von|van|der|am)[ \\t]+)?\\p{Lu}[\\p{L}'-]+(?:[ \\t]+(?:(?:de|d'|du|des|von|van|der|am)[ \\t]+)?\\p{Lu}[\\p{L}'-]+){0,2}(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
   const streetPattern2 = `${U_LEFT}\\p{Lu}[\\p{L}'-]*(?:straße|strasse)${U_RIGHT}(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
   const streetPattern3 = `${U_LEFT}\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+)?[ \\t]+(?:${streetPostfixes})(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
-  const streetPattern4 = `${U_LEFT}\\d+[ \\t]+\\p{Lu}[\\p{L}'-]+[ \\t]+(?:${streetPostfixes})${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern4 = `${U_LEFT}\\d+[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2}[ \\t]+(?:${streetPostfixes})${postalCitySuffix}${U_RIGHT}`;
 
   const addressRegex = new RegExp(
-    `(?:${germanCompoundStreetPattern}|${streetPattern1}|${streetPattern2}|${streetPattern4}|${streetPattern3}|${cityPattern})`,
+    `(?:${usAddressPattern}|${germanCompoundStreetPattern}|${streetPattern1}|${streetPattern2}|${streetPattern4}|${streetPattern3}|${cityPattern})`,
     'gu',
   );
 
