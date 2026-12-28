@@ -854,10 +854,7 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
           res.tokens.some((t) => t.type === 'PHONE'),
           `Unexpected PHONE in "${addr}": ${JSON.stringify(res.tokens)}`,
         ).toBe(false);
-        // rehydrateTokens applies normalizeAddressCasing to [ADDRESS_*] tokens (e.g., 12A/4 -> 12a/4)
-        expect(rehydrateTokens(res.sanitizedText, res.tokens).toLowerCase()).toBe(
-          input.toLowerCase(),
-        );
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
       }
     });
 
@@ -903,9 +900,7 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
         expect(addrTokens[0].originalValue).toBe(expected);
         expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
         expect(res.tokens.some((t) => t.type === 'AMOUNT_MONEY')).toBe(false);
-        expect(rehydrateTokens(res.sanitizedText, res.tokens).toLowerCase()).toBe(
-          input.toLowerCase(),
-        );
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
       }
 
       // Ensure AMOUNT_MONEY multiplier word boundary still matches legitimate shorthand amounts
@@ -923,6 +918,138 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
           res.tokens.some((t) => t.type === 'AMOUNT_MONEY'),
           `Unexpected AMOUNT_MONEY in "${nonMoney}": ${JSON.stringify(res.tokens)}`,
         ).toBe(false);
+      }
+    });
+  });
+
+  describe('Tier-1 Root-Cause Regression Tests', () => {
+    it('preserves exact character-for-character round-trip identity on mixed casing, inflected cities, and multiline text', () => {
+      const cases = [
+        'Dostawa na ul. Polna 15a w Wrocławiu.',
+        'Adres: ul. Testowa 12A/4, 00-950 Warszawa',
+        'Spotkanie z janem kowalskim\nW Krakowie\nKod: 12345',
+        'Versicherungsnehmer: Max Mustermann\nSchadenfreiheitsklasse: SF 10\nDr. med. Hans Weber',
+        'Wyślij maila to test@example.com z ul. Lipowej 3b',
+      ];
+
+      for (const input of cases) {
+        const res = maskDeterministicPii(input);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+        const tokenMap = new Map(res.tokens.map((t) => [t.token, t.originalValue]));
+        expect(rehydrateTokens(res.sanitizedText, tokenMap)).toBe(input);
+      }
+    });
+
+    it('never slices words mid-word or crosses newlines in single-line spans', () => {
+      const multiline =
+        'Versicherungsnehmer: Max Mustermann\nSchadenfreiheitsklasse: SF 10\nStatus: Offen\nKundenbereich: Aktiv';
+      const res = maskDeterministicPii(multiline);
+
+      for (const token of res.tokens) {
+        expect(token.originalValue).not.toMatch(/[\r\n]/);
+      }
+      expect(res.tokens.filter((t) => t.type === 'PERSON').map((t) => t.originalValue)).toEqual([
+        'Max Mustermann',
+      ]);
+      expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(multiline);
+    });
+
+    it('handles chained/double-labeled SECRET_KEY assignments without capturing the inner label', () => {
+      const cases = [
+        { input: 'DB Password: pwd: NotARealPass!42', expected: 'NotARealPass!42' },
+        { input: 'Hasło: pass: SomeSecret#99', expected: 'SomeSecret#99' },
+        { input: 'Password: token: tok_syn_abc123', expected: 'tok_syn_abc123' },
+        { input: 'Admin Password: secret: MyVal!2026', expected: 'MyVal!2026' },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        const secretTokens = res.tokens.filter((t) => t.type === 'SECRET_KEY');
+        expect(
+          secretTokens.some((t) => t.originalValue === expected),
+          `Expected SECRET_KEY "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.sanitizedText).not.toContain(expected);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Double bare label with no actual secret value must not capture "pwd:" as a secret
+      const bareDouble = maskDeterministicPii('Password: pwd:');
+      expect(bareDouble.tokens.some((t) => t.type === 'SECRET_KEY')).toBe(false);
+    });
+
+    it('distinguishes non-PII capitalized headers/label pairs from real PL/DE/EN names including Dr. med.', () => {
+      const nonPersonHeaders = [
+        'Quarterly Review',
+        'Privacy Policy',
+        'Action Items',
+        'Neue Police',
+        'Kunden Bereich: Aktiv',
+        'Annual Summary\nNext Steps',
+        'Status Report: Final Version',
+      ];
+      for (const text of nonPersonHeaders) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON'),
+          `Unexpected PERSON in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+
+      const realNames = [
+        { input: 'Dr. med. Hans Weber', expected: 'Dr. med. Hans Weber' },
+        { input: 'Prof. Dr. med. Anna Müller', expected: 'Prof. Dr. med. Anna Müller' },
+        { input: 'Versicherungsnehmer: Ewelina Szczerbińska', expected: 'Ewelina Szczerbińska' },
+        { input: 'Name: Kazimierz Kowalski', expected: 'Kazimierz Kowalski' },
+        { input: 'Meeting with Patrick O’Brien', expected: 'Patrick O’Brien' },
+      ];
+      for (const { input, expected } of realNames) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON' && t.originalValue === expected),
+          `Expected PERSON "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+    });
+
+    it('classifies explicitly labeled synthetic PESEL: as NATIONAL_ID over PHONE', () => {
+      const cases = [
+        { input: 'PESEL: 90010112345', expected: '90010112345' },
+        { input: 'PESEL=90010112345', expected: '90010112345' },
+        { input: 'nr PESEL: 85050512341', expected: '85050512341' },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        expect(res.tokens).toHaveLength(1);
+        expect(res.tokens[0].type).toBe('NATIONAL_ID');
+        expect(res.tokens[0].originalValue).toBe(expected);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Unpunctuated invalid-checksum PESEL remains rejected per checksum contract
+      const invalidUnpunctuated = maskDeterministicPii('PESEL 90010112345 check failed');
+      expect(invalidUnpunctuated.tokens.some((t) => t.type === 'NATIONAL_ID')).toBe(false);
+    });
+
+    it('classifies labeled PIN phrases with bounded modifiers as SECRET_KEY', () => {
+      const cases = [
+        { input: 'Kod PIN karty: 4829', expected: '4829' },
+        { input: 'PIN do aplikacji: 1234', expected: '1234' },
+        { input: 'PIN-Code der Karte: 9876', expected: '9876' },
+        { input: 'Kod PIN: 5510', expected: '5510' },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'SECRET_KEY' && t.originalValue === expected),
+          `Expected SECRET_KEY "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.sanitizedText).not.toContain(expected);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
       }
     });
   });

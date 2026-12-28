@@ -266,8 +266,11 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
       entities: [
         { type: 'PER', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.98 },
         { type: 'ORG', text: 'Acme Corp', start: acmeStart, end: acmeStart + 9, score: 0.89 },
+        // Use LOC overlapping a Tier-1 PERSON span? No, New York is now accurately ADDRESS in Tier-1,
+        // so also verify reclassified via an ORG entity overlapping Alice Newman's span if needed.
         { type: 'LOC', text: 'New York', start: nyStart, end: nyStart + 8, score: 0.94 },
         { type: 'MISC', text: 'GDPR', start: gdprStart, end: gdprStart + 4, score: 0.81 },
+        { type: 'ORG', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.72 },
       ],
       modelId: 'Xenova/bert-base-multilingual-cased-ner-hrl',
       durationMs: 215.4,
@@ -493,5 +496,202 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(tier2Col).toHaveTextContent('CONTACT');
     expect(tier2Col).toHaveTextContent('contact');
     expect(tier2Col).toHaveTextContent('96%');
+  });
+
+  it('keeps Tier-2 toggle switch disabled with factual note when VITE_NER_WORKER_URL is unset', () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', '');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    render(<PrivacyLabView />);
+
+    const toggle = screen.getByTestId('tier2-toggle-switch');
+    expect(toggle).toHaveAttribute('role', 'switch');
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(toggle).toBeDisabled();
+    expect(screen.getByTestId('tier2-toggle-disabled-note')).toHaveTextContent(
+      /VITE_NER_WORKER_URL/i,
+    );
+
+    fireEvent.click(toggle);
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('Tier-2 toggle OFF (default) makes zero fetch calls; toggling ON overlays non-overlapping ML tokens, updates Tier-1/Tier-2 counts, and passes exact round-trip rehydration', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+
+    const sample =
+      'Call Alice Newman at Acme Corp (literal [ML_ORG_1]) about GDPR in Warsaw on 2026-06-01.';
+    const aliceStart = sample.indexOf('Alice Newman');
+    const acmeStart = sample.indexOf('Acme Corp');
+    const gdprStart = sample.indexOf('GDPR');
+    const dateStart = sample.indexOf('2026-06-01');
+
+    const analyzeSpy = vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockResolvedValue({
+      entities: [
+        // Overlaps Tier-1 [PERSON_1] -> must NOT be overlaid
+        { type: 'PER', text: 'Alice Newman', start: aliceStart, end: aliceStart + 12, score: 0.99 },
+        // Literal [ML_ORG_1] exists in sample -> must pick [ML_ORG_2]
+        { type: 'ORG', text: 'Acme Corp', start: acmeStart, end: acmeStart + 9, score: 0.91 },
+        // Duplicate overlapping span with lower score -> must be skipped
+        { type: 'MISC', text: 'Acme', start: acmeStart, end: acmeStart + 4, score: 0.55 },
+        // Non-overlapping MISC & DATE
+        { type: 'MISC', text: 'GDPR', start: gdprStart, end: gdprStart + 4, score: 0.85 },
+        { type: 'DATE', text: '2026-06-01', start: dateStart, end: dateStart + 10, score: 0.88 },
+        // Invalid out-of-bounds span -> safely ignored
+        { type: 'LOC', text: 'Bad', start: -1, end: 5, score: 0.5 },
+      ],
+      modelId: 'onnx-community/gliner_multi-v2.1',
+      durationMs: 1700,
+    });
+
+    render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
+    const toggle = screen.getByTestId('tier2-toggle-switch');
+    const maskedOutput = screen.getByTestId('privacy-lab-masked-output');
+
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+
+    // Toggling ON with empty input triggers zero network requests
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(analyzeSpy).not.toHaveBeenCalled();
+
+    // Toggle back OFF, enter text, verify zero fetch while OFF
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.change(input, { target: { value: sample } });
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(analyzeSpy).not.toHaveBeenCalled();
+
+    // Toggle ON triggers analyzeWithTier2Ner and overlays non-overlapping spans
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'true');
+    expect(analyzeSpy).toHaveBeenCalledTimes(1);
+
+    await waitFor(() => {
+      expect(screen.getByTestId('metric-tier2-added')).toBeInTheDocument();
+    });
+
+    // Pure Tier-1 token remains; overlapping PER span not duplicated
+    expect(maskedOutput).toHaveTextContent('[PERSON_1]');
+    expect(maskedOutput).not.toHaveTextContent('[ML_PER_1]');
+
+    // Non-overlapping Tier-2 ML tokens overlaid without colliding with literal [ML_ORG_1]
+    expect(maskedOutput).toHaveTextContent('[ML_ORG_1]');
+    expect(maskedOutput).toHaveTextContent('[ML_ORG_2]');
+    expect(maskedOutput).toHaveTextContent('[ML_MISC_1]');
+    expect(maskedOutput).toHaveTextContent('[ML_DATE_1]');
+    expect(maskedOutput).not.toHaveTextContent('Acme Corp');
+    expect(maskedOutput).not.toHaveTextContent('GDPR');
+    expect(maskedOutput).not.toHaveTextContent('2026-06-01');
+    expect(screen.getAllByTestId('tier2-overlay-token')).toHaveLength(3);
+
+    // Counter bar reflects Tier-1 and Tier-2 additions
+    const expectedTier1 = maskDeterministicPii(sample).tokenCount;
+    expect(screen.getByTestId('metric-tier1-count')).toHaveTextContent(`Tier-1: ${expectedTier1}`);
+    expect(screen.getByTestId('metric-tier2-added')).toHaveTextContent('Tier-2: +3');
+
+    // Exact round-trip rehydration holds with Tier-2 overlay enabled
+    fireEvent.click(screen.getByTestId('verify-rehydration-toggle'));
+    const rehydrationPanel = screen.getByTestId('rehydration-verification-panel');
+    expect(rehydrationPanel).toHaveTextContent(/PASS/i);
+    expect(rehydrationPanel).toHaveTextContent(/exact match/i);
+    expect(rehydrationPanel).toHaveTextContent(sample);
+
+    // Comparison panel shows rounded duration and modelId
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent('1.7 s');
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent(
+      'onnx-community/gliner_multi-v2.1',
+    );
+
+    // Toggling OFF immediately reverts Live Masked Output to pure Tier-1 without losing inputText
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    expect(input.value).toBe(sample);
+    expect(screen.queryByTestId('metric-tier2-added')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tier2-overlay-token')).not.toBeInTheDocument();
+    expect(maskedOutput).toHaveTextContent('[PERSON_1]');
+    expect(maskedOutput).toHaveTextContent('Acme Corp');
+    expect(maskedOutput).toHaveTextContent('GDPR');
+    expect(maskedOutput).toHaveTextContent('2026-06-01');
+  });
+
+  it('clears stale Tier-2 overlay immediately when editing input and aborts in-flight request when toggled OFF', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+
+    let capturedSignal: AbortSignal | undefined;
+    const staleSample = 'Review the GDPR audit today.';
+    const gdprStart = staleSample.indexOf('GDPR audit');
+    vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner')
+      .mockResolvedValueOnce({
+        entities: [
+          { type: 'MISC', text: 'GDPR audit', start: gdprStart, end: gdprStart + 10, score: 0.9 },
+        ],
+        modelId: 'onnx-community/gliner_multi-v2.1',
+        durationMs: 900,
+      })
+      .mockImplementationOnce(async (_text, options) => {
+        capturedSignal = options?.signal;
+        return new Promise<NerWorkerResponse>((_resolve, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            reject(new DOMException('Aborted', 'AbortError'));
+          });
+        });
+      });
+
+    render(<PrivacyLabView />);
+
+    const input = screen.getByTestId('privacy-lab-input') as HTMLTextAreaElement;
+    const toggle = screen.getByTestId('tier2-toggle-switch');
+    const maskedOutput = screen.getByTestId('privacy-lab-masked-output');
+
+    fireEvent.change(input, { target: { value: staleSample } });
+    fireEvent.click(toggle);
+
+    await waitFor(() => {
+      expect(screen.getAllByTestId('tier2-overlay-token')).toHaveLength(1);
+    });
+    expect(maskedOutput).toHaveTextContent('[ML_MISC_1]');
+
+    // Editing input immediately clears stale Tier-2 overlay
+    fireEvent.change(input, { target: { value: 'Review the GDPR audit tomorrow.' } });
+    expect(screen.queryByTestId('tier2-overlay-token')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('metric-tier2-added')).not.toBeInTheDocument();
+    expect(maskedOutput).toHaveTextContent('Review the GDPR audit tomorrow.');
+
+    // Toggle OFF then ON starts an in-flight request; toggling OFF aborts it
+    fireEvent.click(toggle);
+    fireEvent.click(toggle);
+    expect(screen.getByTestId('tier2-ner-loading')).toBeInTheDocument();
+    fireEvent.click(toggle);
+    expect(capturedSignal?.aborted).toBe(true);
+    expect(screen.queryByTestId('tier2-ner-loading')).not.toBeInTheDocument();
+    expect(input.value).toBe('Review the GDPR audit tomorrow.');
+  });
+
+  it('handles Tier-2 response with zero non-overlapping entities cleanly without showing Tier-2 added pill', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+    const sample = 'Call Alice Newman now.';
+    const start = sample.indexOf('Alice Newman');
+    vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockResolvedValueOnce({
+      entities: [{ type: 'PER', text: 'Alice Newman', start, end: start + 12, score: 0.99 }],
+      modelId: 'onnx-community/gliner_multi-v2.1',
+      durationMs: 500,
+    });
+
+    render(<PrivacyLabView />);
+
+    fireEvent.change(screen.getByTestId('privacy-lab-input'), { target: { value: sample } });
+    fireEvent.click(screen.getByTestId('tier2-toggle-switch'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-results')).toBeInTheDocument();
+    });
+
+    expect(screen.queryByTestId('tier2-overlay-token')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('metric-tier2-added')).not.toBeInTheDocument();
+    expect(screen.getByTestId('privacy-lab-masked-output')).toHaveTextContent('[PERSON_1]');
   });
 });

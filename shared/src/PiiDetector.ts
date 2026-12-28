@@ -940,15 +940,7 @@ function titleCasePersonToken(value: string): string {
  * @param target Data structure returned from AI inference or string
  * @param tokenMapOrTokens Map linking token string (e.g. "[PERSON_1]") to cleartext original value OR array of PIITokenMap records
  */
-export function rehydrateTokens<T>(
-  target: T,
-  tokenMapOrTokens: Map<string, string> | PIITokenMap[],
-): T {
-  const rawEntries: Array<[string, string]> = Array.isArray(tokenMapOrTokens)
-    ? tokenMapOrTokens.map((t) => [t.token.normalize('NFKC'), t.originalValue])
-    : Array.from(tokenMapOrTokens.entries()).map(([k, v]) => [k.normalize('NFKC'), v]);
-  const tokenMap = new Map<string, string>(rawEntries);
-
+function rehydrateValue<T>(target: T, tokenMap: Map<string, string>, preserveExact: boolean): T {
   // Base case 1: String primitive — atomic single-pass substitution
   if (typeof target === 'string') {
     const pattern = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
@@ -956,6 +948,9 @@ export function rehydrateTokens<T>(
       const cleartext = tokenMap.get(match.normalize('NFKC'));
       if (cleartext === undefined) {
         return match;
+      }
+      if (preserveExact) {
+        return cleartext;
       }
       if (match.startsWith('[PERSON_')) {
         return titleCasePersonToken(cleartext);
@@ -969,7 +964,7 @@ export function rehydrateTokens<T>(
 
   // Base case 2: Array elements — recursive mapping
   if (Array.isArray(target)) {
-    return target.map((item) => rehydrateTokens(item, tokenMap)) as unknown as T;
+    return target.map((item) => rehydrateValue(item, tokenMap, preserveExact)) as unknown as T;
   }
 
   // Base case 3: Nested object structures — recursive property walk
@@ -979,7 +974,7 @@ export function rehydrateTokens<T>(
     }
     const clone: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(target)) {
-      const rehydratedValue = rehydrateTokens(value, tokenMap);
+      const rehydratedValue = rehydrateValue(value, tokenMap, preserveExact);
       if (key === 'contactPerson' && typeof rehydratedValue === 'string') {
         clone[key] = normalizePersonToNominative(rehydratedValue);
       } else {
@@ -991,6 +986,18 @@ export function rehydrateTokens<T>(
 
   // Base case 4: Non-string primitives (numbers, booleans, null, undefined)
   return target;
+}
+
+export function rehydrateTokens<T>(
+  target: T,
+  tokenMapOrTokens: Map<string, string> | PIITokenMap[],
+): T {
+  const rawEntries: Array<[string, string]> = Array.isArray(tokenMapOrTokens)
+    ? tokenMapOrTokens.map((t) => [t.token.normalize('NFKC'), t.originalValue])
+    : Array.from(tokenMapOrTokens.entries()).map(([k, v]) => [k.normalize('NFKC'), v]);
+  const tokenMap = new Map<string, string>(rawEntries);
+  const preserveExact = typeof target === 'string';
+  return rehydrateValue(target, tokenMap, preserveExact);
 }
 
 /**
@@ -1412,7 +1419,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   // 1. SECRET_KEY (Priority 1)
   const secretKeyRegex =
-    /(?<![\p{L}\p{N}])(?:bearer\s+[a-z0-9_.-]{20,}|ghp_[a-z0-9]{20,}|ai[a-z0-9_-]{30,}|sk-[a-z0-9_-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[a-z0-9_-]+\.eyJ[a-z0-9_-]+\.[a-z0-9_-]+)(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}])(?:bearer[ \t]+[a-z0-9_.-]{20,}|ghp_[a-z0-9]{20,}|ai[a-z0-9_-]{30,}|sk-[a-z0-9_-]{12,}|(?:AKIA|ASIA)[A-Z0-9]{16,}|xox[baprs]-[a-z0-9-]{10,}|eyJ[a-z0-9_-]+\.eyJ[a-z0-9_-]+\.[a-z0-9_-]+)(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(secretKeyRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('SECRET_KEY', m.index, m.index + m[0].length);
@@ -1420,14 +1427,24 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const secretModifiers =
-    '(?:(?:super|tajne|prywatne|geheimes|geheim|moje|nowe|my|new|secret|private)[ \\t]+){0,2}';
+    '(?:(?:super|tajne|prywatne|geheimes|geheim|moje|nowe|my|new|secret|private|db|api|admin|user|root|app|smtp|ssh|wifi|bank)[ \\t]+){0,2}';
   const secretLabels =
     '(?:hasło|haslo|passwort|kennwort|password|passwd|pass|pwd|secret|pin|token|klucz|api[_-]?key)';
+  const bareLabelTailRegex = new RegExp(`^${secretLabels}[:=]$`, 'iu');
   const secretAssignmentRegex = new RegExp(
-    `(?<![\\p{L}\\p{N}])${secretModifiers}${secretLabels}[ \\t]*[:=][ \\t]*("[^"\\r\\n]+"|'[^'\\r\\n]+'|[^\\s,;]+(?<!\\.))`,
+    `(?<![\\p{L}\\p{N}])(?:${secretModifiers}${secretLabels}[ \\t]*[:=][ \\t]*){1,4}("[^"\\r\\n]+"|'[^'\\r\\n]+'|[^\\s,;]+(?<!\\.))`,
     'giu',
   );
   for (const m of normalized.matchAll(secretAssignmentRegex)) {
+    if (m.index !== undefined && m[1] && !bareLabelTailRegex.test(m[1])) {
+      const valStart = m.index + m[0].length - m[1].length;
+      pushMappedMatch('SECRET_KEY', valStart, valStart + m[1].length);
+    }
+  }
+
+  const pinAssignmentRegex =
+    /(?<![\p{L}\p{N}])(?:(?:kod|code|der|die|das|mein|my|new|nowy)[ \t]+)?pin(?:[- ]?code)?(?:[ \t]+[^\r\n:;=,]{1,40})?[ \t]*[:=][ \t]*(\d{4,8})(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(pinAssignmentRegex)) {
     if (m.index !== undefined && m[1]) {
       const valStart = m.index + m[0].length - m[1].length;
       pushMappedMatch('SECRET_KEY', valStart, valStart + m[1].length);
@@ -1462,17 +1479,24 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   // 3. NATIONAL_ID (Priority 3)
-  // 3a. Polish PESEL (11 digits or space-separated "44 05 14 01 359" with statutory checksum)
+  // 3a. Polish PESEL (11 digits or space-separated "44 05 14 01 359" with statutory checksum, or explicit "PESEL:" / "PESEL=" field label)
+  const hasPeselLabelBefore = (idx: number): boolean => {
+    const before = normalized.slice(Math.max(0, idx - 24), idx);
+    return /(?<![\p{L}\p{N}])pesel(?:[ \t]*(?:nr\.?|no\.?|number|numer))?[ \t]*[:=][ \t]*$/iu.test(
+      before,
+    );
+  };
   const peselRegex =
-    /(?<![+\d(\p{L}])(?:\d{11}|\d{2}\s\d{2}\s\d{2}\s\d{2}\s\d{3})(?![\p{L}\p{N}])/gu;
+    /(?<![+\d(\p{L}])(?:\d{11}|\d{2}[ \t]\d{2}[ \t]\d{2}[ \t]\d{2}[ \t]\d{3})(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(peselRegex)) {
-    if (m.index !== undefined && isValidPesel(m[0])) {
+    if (m.index !== undefined && (isValidPesel(m[0]) || hasPeselLabelBefore(m.index))) {
       pushMappedMatch('NATIONAL_ID', m.index, m.index + m[0].length);
     }
   }
 
   // 3b. German Steuer-ID (formatted 03 245 678 912 or unformatted near tax context)
-  const steuerFormattedRegex = /(?<![+\d(\p{L}])\d{2}\s\d{3}\s\d{3}\s\d{3}(?![\p{L}\p{N}])/gu;
+  const steuerFormattedRegex =
+    /(?<![+\d(\p{L}])\d{2}[ \t]\d{3}[ \t]\d{3}[ \t]\d{3}(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(steuerFormattedRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('NATIONAL_ID', m.index, m.index + m[0].length);
@@ -1512,7 +1536,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   // 4b. Medical terms, diagnoses, referrals, and prescriptions in context across PL, DE, EN, FR
   const medicalRegex =
-    /(?<![\p{L}\p{N}])(?:diagnoza|rozpoznanie|recepta|skierowanie|leki|Diagnose|Rezept|Befund|Überweisung|Medikament|ordonnance|diagnosis|prescription|referral|medication)(?![\p{L}\p{N}])(?:\s*[:-]\s*|\s+(?:na|dla|für|pour|for)\s+)[a-zA-Z0-9\p{L}\-+]+(?:\s+[a-zA-Z0-9\p{L}\-+]+){0,4}/giu;
+    /(?<![\p{L}\p{N}])(?:diagnoza|rozpoznanie|recepta|skierowanie|leki|Diagnose|Rezept|Befund|Überweisung|Medikament|ordonnance|diagnosis|prescription|referral|medication)(?![\p{L}\p{N}])(?:[ \t]*[:-][ \t]*|[ \t]+(?:na|dla|für|pour|for)[ \t]+)[a-zA-Z0-9\p{L}\-+]+(?:[ \t]+[a-zA-Z0-9\p{L}\-+]+){0,4}/giu;
   const nonMedicalReferralTail =
     /^(?:referral)\s*(?:[:-]|for)\s*(?:bonus|fee|program|link|code|reward|partner|commission|job|position|candidate|interview|client|customer|account)\b/iu;
   const culinaryRecipeContext =
@@ -1965,7 +1989,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   // 4e. Quantitative lab biomarkers & vital signs
   const hba1cEgfrRegex =
-    /(?<![\p{L}\p{N}])(?:HbA1c|eGFR)(?:\s*[:=]?\s*(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|ml\/min(?:\/1\.73\s*m2)?))?)?(?![\p{L}\p{N}])/gu;
+    /(?<![\p{L}\p{N}])(?:HbA1c|eGFR)(?:[ \t]*[:=]?[ \t]*(?:[<>≤≥][ \t]*)?\d+(?:[.,]\d+)?(?:[ \t]*(?:%|ml\/min(?:\/1\.73[ \t]*m2)?))?)?(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(hba1cEgfrRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -1973,7 +1997,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const labAbbrevValueRegex =
-    /(?<![\p{L}\p{N}])(?:TSH|CRP|PSA|INR|ALT|AST|GGT|LDH|LDL|HDL|VLDL|D-dimer|NT-proBNP|BNP)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L))?(?![\p{L}\p{N}])/gu;
+    /(?<![\p{L}\p{N}])(?:TSH|CRP|PSA|INR|ALT|AST|GGT|LDH|LDL|HDL|VLDL|D-dimer|NT-proBNP|BNP)[ \t]*(?:[:=][ \t]*|[ \t]+)(?:[<>≤≥][ \t]*)?\d+(?:[.,]\d+)?(?:[ \t]*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L))?(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(labAbbrevValueRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -1981,21 +2005,21 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const namedBiomarkerRegex =
-    /(?<![\p{L}\p{N}])(?:ferritin|ferrytyn\p{L}*|hemoglobin\p{L}*|hämoglobin\p{L}*|creatinin\p{L}*|kreatynin\p{L}*|troponin\p{L}*|bilirubin\p{L}*|cholesterol\p{L}*|cholesterin\p{L}*|glucose|glukoz\p{L}*|glukos\p{L}*|trigliceryd\p{L}*|triglycerid\p{L}*|leukocyt\p{L}*|erytrocyt\p{L}*|thrombozyt\p{L}*)\s*(?:[:=]\s*|\s+)(?:[<>≤≥]\s*)?\d+(?:[.,]\d+)?(?:\s*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L|G\/L|T\/L|K\/µL))?(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}])(?:ferritin|ferrytyn\p{L}*|hemoglobin\p{L}*|hämoglobin\p{L}*|creatinin\p{L}*|kreatynin\p{L}*|troponin\p{L}*|bilirubin\p{L}*|cholesterol\p{L}*|cholesterin\p{L}*|glucose|glukoz\p{L}*|glukos\p{L}*|trigliceryd\p{L}*|triglycerid\p{L}*|leukocyt\p{L}*|erytrocyt\p{L}*|thrombozyt\p{L}*)[ \t]*(?:[:=][ \t]*|[ \t]+)(?:[<>≤≥][ \t]*)?\d+(?:[.,]\d+)?(?:[ \t]*(?:%|mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|uIU\/mL|U\/L|U\/l|ng\/mL|ng\/ml|pg\/mL|µg\/L|ug\/L|g\/dL|g\/L|mg\/L|G\/L|T\/L|K\/µL))?(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(namedBiomarkerRegex)) {
     if (m.index !== undefined) {
       const mEnd = m.index + m[0].length;
       const valLower = m[0].toLowerCase();
       if (/^(?:glucos|glukos|glukoz)/.test(valLower)) {
         const afterBio = normalized.slice(mEnd, Math.min(normalized.length, mEnd + 8));
-        if (/^\s*(?:ml|l|g|kg|oz|cups?|tbsp|tsp)(?!\p{L})/iu.test(afterBio)) continue;
+        if (/^[ \t]*(?:ml|l|g|kg|oz|cups?|tbsp|tsp)(?!\p{L})/iu.test(afterBio)) continue;
       }
       pushMappedMatch('HEALTH_DATA', m.index, mEnd);
     }
   }
 
   const qualitativeBiomarkerRegex =
-    /(?<![\p{L}\p{N}])(?:(?:high|low|elevated|raised|reduced|normal|abnormal|total|ldl|hdl|fasting|blood|serum)\s+(?:cholesterol|glucose)(?:\s+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))?|(?:cholesterol|glucose)\s+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}])(?:(?:high|low|elevated|raised|reduced|normal|abnormal|total|ldl|hdl|fasting|blood|serum)[ \t]+(?:cholesterol|glucose)(?:[ \t]+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))?|(?:cholesterol|glucose)[ \t]+(?:levels?|values?|readings?|tests?|panels?|checks?|screening|monitoring|intolerance|tolerance))(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(qualitativeBiomarkerRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -2003,7 +2027,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const clinicalUnitRegex =
-    /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?\s*(?:mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|U\/L)(?![\p{L}\p{N}])/gu;
+    /(?<![\p{L}\p{N}])\d+(?:[.,]\d+)?[ \t]*(?:mg\/dL|mg\/dl|mmol\/L|mmol\/l|mIU\/L|mIU\/l|µIU\/mL|U\/L)(?![\p{L}\p{N}])/gu;
   for (const m of normalized.matchAll(clinicalUnitRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -2011,7 +2035,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const bloodPressureRegex =
-    /(?<![\p{L}\p{N}])(?:(?:BP|RR|ciśnienie(?:\s+krwi|\s+tętnicze)?|blood\s+pressure|Blutdruck)\s*[:=]?\s*\d{2,3}\s*\/\s*\d{2,3}(?:\s*mm\s*Hg)?|\d{2,3}\s*\/\s*\d{2,3}\s*mm\s*Hg)(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}])(?:(?:BP|RR|ciśnienie(?:[ \t]+krwi|[ \t]+tętnicze)?|blood[ \t]+pressure|Blutdruck)[ \t]*[:=]?[ \t]*\d{2,3}[ \t]*\/[ \t]*\d{2,3}(?:[ \t]*mm[ \t]*Hg)?|\d{2,3}[ \t]*\/[ \t]*\d{2,3}[ \t]*mm[ \t]*Hg)(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(bloodPressureRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('HEALTH_DATA', m.index, m.index + m[0].length);
@@ -2020,7 +2044,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   // 4f. Guarded clinical pharmacology dosage patterns
   const pharmaDosageRegex =
-    /(?<![\p{L}\p{N}])((?:vitamin|witamina)\s+[a-z0-9]{1,3}|[\p{L}][\p{L}\d-]{2,30})\s+(\d+(?:[.,]\d+)?)\s*(mg|mcg|µg|ug|IU|ml)(?![\p{L}\p{N}/])/giu;
+    /(?<![\p{L}\p{N}])((?:vitamin|witamina)[ \t]+[a-z0-9]{1,3}|[\p{L}][\p{L}\d-]{2,30})[ \t]+(\d+(?:[.,]\d+)?)[ \t]*(mg|mcg|µg|ug|IU|ml)(?![\p{L}\p{N}/])/giu;
   for (const m of normalized.matchAll(pharmaDosageRegex)) {
     if (m.index !== undefined && m[1]) {
       const drugWord = m[1].trim().toLowerCase();
@@ -2102,7 +2126,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   ];
 
   const customerLabelRegex = new RegExp(
-    `(?<![\\p{L}\\p{N}])(?:${customerIdLabels.join('|')})(?:\\s*(?:is|ist|to|lautet)\\s+|\\s*(?:nr\\.?|no\\.?)\\s*[:=#-]?\\s*|\\s*[:=#]\\s*|\\s+-\\s+|\\s+)((?:(?:[IVX]{1,4}|\\d{1,3})\\s+[A-Za-z]{1,4}\\s+\\d+\\/\\d{2,4}|[A-Za-z0-9][A-Za-z0-9/_-]{1,29}))(?![\\p{L}\\p{N}])`,
+    `(?<![\\p{L}\\p{N}])(?:${customerIdLabels.join('|')})(?:[ \\t]*(?:is|ist|to|lautet)[ \\t]+|[ \\t]*(?:nr\\.?|no\\.?)[ \\t]*[:=#-]?[ \\t]*|[ \\t]*[:=#][ \\t]*|[ \\t]+-[ \\t]+|[ \\t]+)((?:(?:[IVX]{1,4}|\\d{1,3})[ \\t]+[A-Za-z]{1,4}[ \\t]+\\d+\\/\\d{2,4}|[A-Za-z0-9][A-Za-z0-9/_-]{1,29}))(?![\\p{L}\\p{N}])`,
     'giu',
   );
   for (const m of normalized.matchAll(customerLabelRegex)) {
@@ -2150,6 +2174,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     /(?:^|[^\p{L}\p{N}])(?:ord|ref|inv|tkt|sku|req|bug|ticket|order|reference|case|invoice|id|po|tracking|build|version|ver|release|room|sala|pok[oó]j|zimmer|floor|pi[eę]tro|etage|ext)(?:\s*(?:no|nr|number|num|id)\.?)?(?:-\d+)*\.?\s*[:#-]?\s*$/iu;
 
   const isExcludedPhoneCandidate = (candidate: string, start: number, end: number): boolean => {
+    if (/[\r\n]/.test(candidate)) return true;
     const trimmed = candidate.trim();
     if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return true;
     if (/^\d{1,2}\.\d{1,2}\.\d{2,4}$/.test(trimmed)) return true;
@@ -2253,21 +2278,21 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
   const phoneRegex = new RegExp(
     '(?:' +
-      '(?:\\+|00)\\d{1,3}[\\s.-]?(?:' +
-      '\\d[\\s.-]?(?:\\d{2}[\\s.-]?){3}\\d{2}' +
+      '(?:\\+|00)\\d{1,3}[ \\t.-]?(?:' +
+      '\\d[ \\t.-]?(?:\\d{2}[ \\t.-]?){3}\\d{2}' +
       '|' +
-      '(?:\\(?\\d{1,4}\\)?[\\s.-]?)?\\d{3,4}[\\s.-]?\\d{3,4}' +
+      '(?:\\(?\\d{1,4}\\)?[ \\t.-]?)?\\d{3,4}[ \\t.-]?\\d{3,4}' +
       '|' +
-      '\\d{1,4}[\\s.-]?\\d{5,8}' +
+      '\\d{1,4}[ \\t.-]?\\d{5,8}' +
       ')' +
       '|' +
-      '\\(\\d{2,4}\\)[\\s.-]?\\d{3,4}[\\s.-]?\\d{3,4}' +
+      '\\(\\d{2,4}\\)[ \\t.-]?\\d{3,4}[ \\t.-]?\\d{3,4}' +
       '|' +
       U_LEFT +
       '\\d{3}[.-]\\d{3}[.-]\\d{4}' +
       '|' +
       U_LEFT +
-      '\\d{3}[\\s.-]?\\d{3}[\\s.-]?\\d{3}' +
+      '\\d{3}[ \\t.-]?\\d{3}[ \\t.-]?\\d{3}' +
       ')' +
       U_RIGHT,
     'gu',
@@ -2291,28 +2316,28 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   // 7. AMOUNT_MONEY (Priority 7)
   const currencies = '(?:[\\$€£¥]|(?:PLN|EUR|USD|GBP|CHF|złotych|zł|euro)(?!\\p{L}))';
   const multipliers = '(?:k€|(?:k\\s*PLN|k|tys\\.?|tysięcy|mln|milionów|mld)(?!\\p{L}))';
-  const number = '\\d+(?:[.,\\s]\\d+)*';
+  const number = '\\d+(?:[., \\t]\\d+)*';
 
   const moneyRegex = new RegExp(
     '(?:' +
       currencies +
-      '\\s*' +
+      '[ \\t]*' +
       number +
-      '(?:\\s*' +
+      '(?:[ \\t]*' +
       multipliers +
       ')?' +
       '|' +
       '(?<!\\p{L})' +
       number +
-      '\\s*' +
+      '[ \\t]*' +
       multipliers +
-      '(?:\\s*' +
+      '(?:[ \\t]*' +
       currencies +
       ')?' +
       '|' +
       '(?<!\\p{L})' +
       number +
-      '\\s*' +
+      '[ \\t]*' +
       currencies +
       ')',
     'giu',
@@ -2387,45 +2412,132 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       phrase
         .split(' ')
         .map((w) => `[${w[0].toLowerCase()}${w[0].toUpperCase()}]${w.slice(1)}`)
-        .join('\\s+'),
+        .join('[ \\t]+'),
     )
     .join('|');
 
   const honPattern = honorificsList.join('|');
+  const academicQualifier = '(?:(?:med|rer|nat|jur|phil|ing|habil|h\\.c)\\.[ \\t]+){0,2}';
   const namePart = "(?:\\p{Lu}['’]\\p{Lu}[\\p{Ll}]+|\\p{Lu}[\\p{Ll}]+)";
   const hyphenPart = "(?:\\p{Lu}['’]\\p{Lu}[\\p{Ll}]+|\\p{Lu}[\\p{Ll}]+|[\\p{Ll}]{2,})";
   const nameWord = `${namePart}(?:-${hyphenPart})*`;
   const nameParticle =
     '(?:de|la|le|du|des|da|das|do|dos|di|del|della|los|las|van|von|der|den|ten|ter|zu|zum|zur|St\\.|Ste\\.)';
-  const multiName = `${nameWord}(?:\\s+(?:${nameParticle}\\s+){0,2}${nameWord}){0,2}`;
-  const pairName = `${nameWord}(?:\\s+(?:${nameParticle}\\s+){0,2}${nameWord}){1,2}`;
+  const multiName = `${nameWord}(?:[ \\t]+(?:${nameParticle}[ \\t]+){0,2}${nameWord}){0,2}`;
+  const pairName = `${nameWord}(?:[ \\t]+(?:${nameParticle}[ \\t]+){0,2}${nameWord}){1,2}`;
 
   const personHonRegex = new RegExp(
-    `${U_LEFT}(?:(?:${honPattern})\\s+)+${multiName}${U_RIGHT}`,
+    `${U_LEFT}(?:(?:${honPattern})[ \\t]+)+${academicQualifier}${multiName}${U_RIGHT}`,
     'gu',
   );
 
   const pairRegex = new RegExp(`${U_LEFT}(${pairName})${U_RIGHT}`, 'gu');
 
   const personPrepRegex = new RegExp(
-    `${U_LEFT}(?:${prepPattern})\\s+(${multiName})${U_RIGHT}`,
+    `${U_LEFT}(?:${prepPattern})[ \\t]+(${multiName})${U_RIGHT}`,
     'gu',
   );
 
+  const personContextBeforeRegex =
+    /(?:^|[^\p{L}\p{N}])(?:(?:versicherungsnehmer(?:in)?|kunde|kundin|patient(?:in)?|pacjent(?:ka)?|klient(?:ka)?|name|im[ięe]\s+i\s+nazwisko|nazwisko|kontakt|contact|author|autor(?:in)?|empfänger(?:in)?|absender(?:in)?|odbiorca|nadawca|recipient|sender|owner|assignee|manager|doctor|arzt|ärztin|lekarz|berater(?:in)?|ansprechpartner(?:in)?|makler(?:in)?|betreuer(?:in)?|antragsteller(?:in)?|eigentümer(?:in)?|inhaber(?:in)?|partner(?:in)?|member|subscriber|client|customer|user|employee|mitarbeiter(?:in)?|pracownik)[ \t]*[:=#-]?|dear|hello|hi|hallo|guten[ \t]+tag|sehr[ \t]+geehrte[r]?|liebe[r]?|cześć|czesc|hej|szanown(?:y|a|i)|drogi|droga|bonjour|salut|cher|chère)[ \t]+$/iu;
+
+  const surnameMorphRegex =
+    /(?:(?:sk|ck|zk|ńsk)(?:i|a|iego|iej|im|ą)|(?:ew|ow)icz|czak|czyk|niak|czuk|mann|berger|meier|meyer|müller|schmidt|schneider|fischer|weber|wagner|becker|hoffmann|richter|klein|wolf|neumann|braun|krüger|hartmann|lange|werner|schmitz|krause|schwarz|zimmermann)$/iu;
+
   const initialPersonMatches: RawMatch[] = [];
+  const initialPersonNormSpans: Array<{ start: number; end: number }> = [];
+
+  const recordPersonMatch = (start: number, end: number): boolean => {
+    const span = toOrigSpan(start, end);
+    if (!span) return false;
+    const alreadyMatched = initialPersonMatches.some(
+      (existing) => span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
+    );
+    if (alreadyMatched) return false;
+    initialPersonMatches.push({ type: 'PERSON', ...span });
+    initialPersonNormSpans.push({ start, end });
+    return true;
+  };
+
+  const isCoordinatedPersonPair = (matchStart: number): boolean => {
+    const beforeSlice = normalized.slice(Math.max(0, matchStart - 24), matchStart);
+    const coordMatch = beforeSlice.match(
+      /(?:,[ \t]+|(?<![\p{L}\p{N}])(?:and|oraz|i|und|et)[ \t]+)$/iu,
+    );
+    if (!coordMatch) return false;
+    const coordStart = matchStart - coordMatch[0].length;
+    if (/\[PERSON_\d+\](?:,[ \t]+|[ \t]+(?:and|oraz|i|und|et)[ \t]+)$/iu.test(beforeSlice)) {
+      return true;
+    }
+    return initialPersonNormSpans.some(
+      (existing) => existing.end >= coordStart - 2 && existing.end <= coordStart + 2,
+    );
+  };
+
+  const hasSlavicObliquePairMorphology = (words: string[]): boolean => {
+    if (words.length < 2) return false;
+    const w0 = words[0].toLowerCase();
+    const w1 = words[words.length - 1].toLowerCase();
+    const sameInstrumental =
+      /(?:em|iem|ą)$/.test(w0) && /(?:em|iem|ą|skim|ckim|zkim|ńskim|ską|cką|zką|ńską)$/.test(w1);
+    const sameDative = /owi$/.test(w0) && /(?:owi|skiemu|ckiemu|zkiem|ńskiemu)$/.test(w1);
+    return sameInstrumental || sameDative;
+  };
+
+  const hasStructuralPersonEvidence = (
+    words: string[],
+    matchStart: number,
+    matchEnd: number,
+  ): boolean => {
+    // Reject label keys immediately followed by a colon (e.g. "Kunden Bereich: Aktiv")
+    if (normalized[matchEnd] === ':') return false;
+
+    const firstLower = words[0].toLowerCase().replace(/[.,]/g, '');
+    if (
+      KNOWN_SINGLE_NAMES.has(firstLower) ||
+      firstLower in MOBILE_E_NAMES ||
+      firstLower in MASCULINE_GENITIVE_FIRST_NAMES ||
+      firstLower in FEMININE_GENITIVE_FIRST_NAMES
+    ) {
+      return true;
+    }
+
+    // Contains noble/surname particle or apostrophe/Mc/Mac prefix
+    if (
+      words.some(
+        (w, idx) =>
+          (idx > 0 && NAME_PARTICLES.has(w.toLowerCase())) ||
+          /^(?:O['’]\p{Lu}|Mc\p{Lu}|Mac\p{Lu})/u.test(w),
+      )
+    ) {
+      return true;
+    }
+
+    // Strong surname morphology on final word or coordinated Slavic oblique case endings
+    const lastWord = words[words.length - 1];
+    if (surnameMorphRegex.test(lastWord) || hasSlavicObliquePairMorphology(words)) {
+      return true;
+    }
+
+    // Preceded by explicit person-role label, greeting, or coordinated conjunction after a PERSON
+    const beforeSlice = normalized.slice(Math.max(0, matchStart - 40), matchStart);
+    if (personContextBeforeRegex.test(beforeSlice) || isCoordinatedPersonPair(matchStart)) {
+      return true;
+    }
+
+    return false;
+  };
 
   for (const m of normalized.matchAll(personHonRegex)) {
     if (m.index !== undefined) {
-      const span = toOrigSpan(m.index, m.index + m[0].length);
-      if (span) {
-        initialPersonMatches.push({ type: 'PERSON', ...span });
-      }
+      recordPersonMatch(m.index, m.index + m[0].length);
     }
   }
 
+  const pendingPairCandidates: Array<{ words: string[]; startPos: number; endPos: number }> = [];
   for (const m of normalized.matchAll(pairRegex)) {
     if (m.index !== undefined) {
-      const candidateWords = m[0].split(/\s+/);
+      const candidateWords = m[0].split(/[ \t]+/);
       let trimStartCount = 0;
       while (candidateWords.length - trimStartCount >= 2) {
         const firstLower = candidateWords[trimStartCount].toLowerCase().replace(/[.,]/g, '');
@@ -2445,6 +2557,8 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
 
       const trimmedText = trimmedWords.join(' ');
       const trimOffset = trimStartCount > 0 ? m[0].indexOf(trimmedText) : 0;
+      const startPos = m.index + trimOffset;
+      const endPos = startPos + trimmedText.length;
       const lowerVal = trimmedText.toLowerCase();
       const nonParticleWords = filterNonParticleWords(trimmedWords);
       const isExcluded =
@@ -2455,17 +2569,12 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
             TEMPORAL_STOP_WORDS.has(w) ||
             MEDICAL_SPECIALTY_REGEX.test(w),
         );
-      if (!isExcluded) {
-        const span = toOrigSpan(m.index + trimOffset, m.index + trimOffset + trimmedText.length);
-        if (span) {
-          const alreadyMatched = initialPersonMatches.some(
-            (existing) =>
-              span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
-          );
-          if (!alreadyMatched) {
-            initialPersonMatches.push({ type: 'PERSON', ...span });
-          }
-        }
+      if (isExcluded) continue;
+
+      if (hasStructuralPersonEvidence(trimmedWords, startPos, endPos)) {
+        recordPersonMatch(startPos, endPos);
+      } else if (normalized[endPos] !== ':') {
+        pendingPairCandidates.push({ words: trimmedWords, startPos, endPos });
       }
     }
   }
@@ -2476,7 +2585,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     matchIndex: number,
     filterParticles: boolean,
   ): void => {
-    const candidateWords = capturedGroup.split(/\s+/);
+    const candidateWords = capturedGroup.split(/[ \t]+/);
     while (candidateWords.length > 1) {
       const lastWord = candidateWords[candidateWords.length - 1].toLowerCase().replace(/[.,]/g, '');
       if (TEMPORAL_STOP_WORDS.has(lastWord) || EXCLUDED_NAME_WORDS.has(lastWord)) {
@@ -2512,14 +2621,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     const offset = fullMatch.lastIndexOf(capturedGroup);
     const nStart = matchIndex + offset;
     const nEnd = nStart + candidateVal.length;
-    const span = toOrigSpan(nStart, nEnd);
-    if (!span) return;
-    const alreadyMatched = initialPersonMatches.some(
-      (existing) => span.startIndex < existing.endIndex && span.endIndex > existing.startIndex,
-    );
-    if (!alreadyMatched) {
-      initialPersonMatches.push({ type: 'PERSON', ...span });
-    }
+    recordPersonMatch(nStart, nEnd);
   };
 
   for (const m of normalized.matchAll(personPrepRegex)) {
@@ -2529,16 +2631,33 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   const lowercasePrepositionPatterns = [
-    /(?<![\p{L}\p{N}])(?:[sS]potkanie z|[rR]ozmowa z|[zZ]|[zZ]e|[dD]la|[oO]d)\s+([a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*(?:\s+[a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[tT]reffen mit|[mM]it|[bB]ei|[fF]ür|[vV]on)\s+([a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*(?:\s+[a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[rR]endez-vous avec|[aA]vec|[pP]our|[dD]e)\s+([a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*(?:\s+[a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*){0,2})(?!\p{L})/gu,
-    /(?<![\p{L}\p{N}])(?:[mM]eeting with|[wW]ith|[fF]or|[fF]rom)\s+([a-z]{2,}(?:-[a-z]{2,})*(?:\s+[a-z]{2,}(?:-[a-z]{2,})*){0,2})(?!\p{L})/gu,
+    /(?<![\p{L}\p{N}])(?:[sS]potkanie z|[rR]ozmowa z|[zZ]|[zZ]e|[dD]la|[oO]d)[ \t]+([a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*(?:[ \t]+[a-ząćęłńóśźż]{2,}(?:-[a-ząćęłńóśźż]{2,})*){0,2})(?!\p{L})/gu,
+    /(?<![\p{L}\p{N}])(?:[tT]reffen mit|[mM]it|[bB]ei|[fF]ür|[vV]on)[ \t]+([a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*(?:[ \t]+[a-zäöüß]{2,}(?:-[a-zäöüß]{2,})*){0,2})(?!\p{L})/gu,
+    /(?<![\p{L}\p{N}])(?:[rR]endez-vous avec|[aA]vec|[pP]our|[dD]e)[ \t]+([a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*(?:[ \t]+[a-zàâçéèêëîïôûùüÿñæœ]{2,}(?:-[a-zàâçéèêëîïôûùüÿñæœ]{2,})*){0,2})(?!\p{L})/gu,
+    /(?<![\p{L}\p{N}])(?:[mM]eeting with|[wW]ith|[fF]or|[fF]rom)[ \t]+([a-z]{2,}(?:-[a-z]{2,})*(?:[ \t]+[a-z]{2,}(?:-[a-z]{2,})*){0,2})(?!\p{L})/gu,
   ];
 
   for (const pattern of lowercasePrepositionPatterns) {
     for (const m of normalized.matchAll(pattern)) {
       if (m.index !== undefined && m[1]) {
         tryAddPrepositionPersonMatch(m[0], m[1], m.index, false);
+      }
+    }
+  }
+
+  // Propagate coordinated-list PERSON evidence (e.g. "Call X, Y, Z and Z") to a fixed point
+  if (pendingPairCandidates.length > 0) {
+    let added = true;
+    while (added) {
+      added = false;
+      for (let i = pendingPairCandidates.length - 1; i >= 0; i--) {
+        const cand = pendingPairCandidates[i];
+        if (isCoordinatedPersonPair(cand.startPos)) {
+          if (recordPersonMatch(cand.startPos, cand.endPos)) {
+            added = true;
+          }
+          pendingPairCandidates.splice(i, 1);
+        }
       }
     }
   }
@@ -2578,7 +2697,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   // 9. ADDRESS (Priority 9)
-  const cityPattern = `(?:${INTERNATIONAL_CITIES.join('|')})(?!\\p{L})`;
+  const cityPattern = `${U_LEFT}(?:${INTERNATIONAL_CITIES.join('|')})(?!\\p{L})`;
 
   const streetPrefixWords = [
     'ul\\.',
@@ -2631,13 +2750,13 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   const streetPostfixes = streetPostfixWords.join('|');
 
   const postalCitySuffix =
-    "(?:\\s*,\\s*(?:\\d{2}-\\d{3}|\\d{4,5})\\s+\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+){0,2})?";
+    "(?:[ \\t]*,[ \\t]*(?:\\d{2}-\\d{3}|\\d{4,5})[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2})?";
 
-  const germanCompoundStreetPattern = `${U_LEFT}[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?${postalCitySuffix}${U_RIGHT}`;
-  const streetPattern1 = `${U_LEFT}(?:\\d+[a-zA-Z]?[\\s,]+)?(?:${streetPrefixes})\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+(?:\\s+(?:(?:de|d'|du|des|von|van|der|am)\\s+)?\\p{Lu}[\\p{L}'-]+){0,2}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}`;
-  const streetPattern2 = `${U_LEFT}\\p{Lu}[\\p{L}'-]*(?:straße|strasse)${U_RIGHT}(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}`;
-  const streetPattern3 = `${U_LEFT}\\p{Lu}[\\p{L}'-]+(?:\\s+\\p{Lu}[\\p{L}'-]+)?\\s+(?:${streetPostfixes})(?:\\s+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
-  const streetPattern4 = `${U_LEFT}\\d+\\s+\\p{Lu}[\\p{L}'-]+\\s+(?:${streetPostfixes})${postalCitySuffix}${U_RIGHT}`;
+  const germanCompoundStreetPattern = `${U_LEFT}[a-zA-ZäöüÄÖÜß]+(?:straße|strasse|str\\.)[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern1 = `${U_LEFT}(?:\\d+[a-zA-Z]?[ \\t,]+)?(?:${streetPrefixes})[ \\t]+(?:(?:de|d'|du|des|von|van|der|am)[ \\t]+)?\\p{Lu}[\\p{L}'-]+(?:[ \\t]+(?:(?:de|d'|du|des|von|van|der|am)[ \\t]+)?\\p{Lu}[\\p{L}'-]+){0,2}(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern2 = `${U_LEFT}\\p{Lu}[\\p{L}'-]*(?:straße|strasse)${U_RIGHT}(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern3 = `${U_LEFT}\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+)?[ \\t]+(?:${streetPostfixes})(?:[ \\t]+\\d+[a-zA-Z]?(?:[/-]\\d+[a-zA-Z]?)?)?${postalCitySuffix}${U_RIGHT}`;
+  const streetPattern4 = `${U_LEFT}\\d+[ \\t]+\\p{Lu}[\\p{L}'-]+[ \\t]+(?:${streetPostfixes})${postalCitySuffix}${U_RIGHT}`;
 
   const addressRegex = new RegExp(
     `(?:${germanCompoundStreetPattern}|${streetPattern1}|${streetPattern2}|${streetPattern4}|${streetPattern3}|${cityPattern})`,
