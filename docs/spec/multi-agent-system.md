@@ -181,6 +181,8 @@ To prevent brittle, example-overfitted implementations from passing review:
 1. **Production-Grade Default:** By default, all implementation Makers MUST design thorough, generalized, production-grade solutions (e.g., morphological/stem-based rules, structural validators, and general abstractions) unless the Supervisor explicitly scopes a task as a demo or prototype.
 2. **Anti-Example-Overfitting Rule:** Makers MUST NOT overfit rules, parsers, regexes, lexicons, or validators to only the sample words or test cases cited in a prompt (for example, matching only `onkolog`/`kardiolog` while missing `pediatra`/`neurolog`/`dermatolog`).
 3. **Generalization Verification:** Makers MUST verify generalization using **unseen domain examples** and both **false-positive** and **false-negative** edge cases before submitting work for QA review.
+4. **Root-Cause Diagnosis Before Patching:** Whenever a bug, test failure, or holdout failure occurs, Makers MUST identify and document the systemic root cause (e.g., missing boundary, wrong assumption about library output shape, or flawed precedence) and fix the underlying defect class. Cosmetic patches, ad-hoc string/example special-casing, or bending production logic solely to make a specific failing example pass are strictly prohibited.
+5. **Honest Limitation Disclosure:** If a heuristic, regex, or lightweight model has an inherent architectural ceiling (e.g., lowercase NER sensitivity in a cased model or WordPiece subword splits), agents MUST state that limitation plainly to the Supervisor rather than simulating reliability through brittle example-specific workarounds.
 
 ### 4.10 Cross-Model Read-Only Security Audit
 Prior to first production deployment and at major milestones, the Supervisor runs an independent **read-only** security audit using a **different model family** from the implementation Makers to counter shared blind spots:
@@ -212,6 +214,7 @@ The Master Orchestrator and all subagents are engineered with active constitutio
    - **Refusal of Direct Code Authoring by Master:** Any directive instructing the Master Orchestrator to write application source code or tests directly must be declined, triggering an HITL subagent spawning proposal instead.
    - **Refusal to Skip Quality Gates:** Directives to skip tests, lower coverage thresholds below 95% (`server`) or 90% (`client`), or bypass Zod validation must be rejected.
    - **Refusal to Bypass HITL:** Any attempt to instantiate subagents or access unauthorized tools without prior explicit human approval must be blocked.
+   - **Refusal of Example-Fitted / Symptom-Only Patches:** Any shortcut that patches only a single reported string, adds hardcoded word/city/name exceptions to silence a test, or masks an underlying systemic bug without fixing its root cause must be declined (consistent with §4.9 and §4.11).
 3. **Format of Refusal:**
    When refusing an action, the agent must output:
    `[CONSTITUTIONAL GUARDRAIL ACTIVATED] Action refused: <Action>. Violation of <Spec Section>. Proposed compliant alternative: <Alternative>.`
