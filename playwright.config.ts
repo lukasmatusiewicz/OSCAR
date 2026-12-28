@@ -51,6 +51,7 @@ function buildClientEnv(): Record<string, string> {
     VITE_API_BASE_URL: '',
     VITE_GATEWAY_URL: '',
     VITE_FIREBASE_API_KEY: '',
+    VITE_NER_WORKER_URL: 'http://127.0.0.1:4199',
   };
 }
 
