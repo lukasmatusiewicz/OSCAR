@@ -9,27 +9,30 @@ import {
   DEFAULT_NER_MODEL_ID,
   normalizeNerLabel,
   normalizeNerOutputs,
+  resolveConfidenceThreshold,
 } from '../../src/worker/nerPipeline.js';
 import { logger } from '../../src/utils/logger.js';
 
-const mockTransformersEnv: { cacheDir?: string; allowRemoteModels?: boolean } = {};
-const mockPipelineRunner = vi.fn(
-  async (_text: string, _opts?: { aggregation_strategy?: string }) => [
-    { entity_group: 'LOC', start: 0, end: 4, score: 0.96 },
+const mockGlinerRun = vi.fn(
+  async (_text: string, _opts?: { threshold?: number; labels?: readonly string[] }) => [
+    { spanText: 'Bonn', label: 'city', start: 0, end: 4, score: 0.96 },
   ],
 );
-const mockPipelineFactory = vi.fn(async (_task: string, _modelId: string) => mockPipelineRunner);
+const mockCreateGlinerRunner = vi.fn((_opts?: Record<string, unknown>) => ({
+  modelId: 'onnx-community/gliner_multi-v2.1',
+  run: mockGlinerRun,
+}));
 
-vi.mock('@huggingface/transformers', () => ({
-  env: mockTransformersEnv,
-  pipeline: (...args: [string, string]) => mockPipelineFactory(...args),
+vi.mock('../../src/worker/glinerRunner.js', () => ({
+  DEFAULT_GLINER_MODEL_ID: 'onnx-community/gliner_multi-v2.1',
+  createGlinerRunner: (opts?: Record<string, unknown>) => mockCreateGlinerRunner(opts),
 }));
 
 const TEST_ALLOWED_UID = 'owner-uid-123';
 const TEST_ORIGIN = 'https://oscar.example.com';
 
 describe('nerPipeline normalization helpers', () => {
-  it('normalizes BIO/BIOES and verbose NER labels', () => {
+  it('normalizes BIO/BIOES, classic, and all 13 GLiNER zero-shot labels', () => {
     expect(normalizeNerLabel('B-PER')).toBe('PER');
     expect(normalizeNerLabel('I-PER')).toBe('PER');
     expect(normalizeNerLabel('person')).toBe('PER');
@@ -39,23 +42,64 @@ describe('nerPipeline normalization helpers', () => {
     expect(normalizeNerLabel('I-ORG')).toBe('ORG');
     expect(normalizeNerLabel('ORGANIZATION')).toBe('ORG');
     expect(normalizeNerLabel('S-MISC')).toBe('MISC');
+    // All 13 GLiNER zero-shot labels
+    expect(normalizeNerLabel('person')).toBe('PER');
+    expect(normalizeNerLabel('street address')).toBe('ADDR');
+    expect(normalizeNerLabel('city')).toBe('LOC');
+    expect(normalizeNerLabel('postal code')).toBe('ADDR');
+    expect(normalizeNerLabel('organization')).toBe('ORG');
+    expect(normalizeNerLabel('date of birth')).toBe('DATE');
+    expect(normalizeNerLabel('date')).toBe('DATE');
+    expect(normalizeNerLabel('license plate')).toBe('ID');
+    expect(normalizeNerLabel('vehicle identification number')).toBe('ID');
+    expect(normalizeNerLabel('insurance number')).toBe('ID');
+    expect(normalizeNerLabel('iban')).toBe('ID');
+    expect(normalizeNerLabel('phone number')).toBe('CONTACT');
+    expect(normalizeNerLabel('email address')).toBe('CONTACT');
+    // Unsupported / empty
     expect(normalizeNerLabel('O')).toBeNull();
     expect(normalizeNerLabel('UNKNOWN')).toBeNull();
     expect(normalizeNerLabel('   ')).toBeNull();
   });
 
-  it('filters invalid raw outputs and derives text safely from sourceText', () => {
+  it('resolves confidence threshold from override, env, or default fallback', () => {
+    const prev = process.env.NER_CONFIDENCE_THRESHOLD;
+    try {
+      delete process.env.NER_CONFIDENCE_THRESHOLD;
+      expect(resolveConfidenceThreshold()).toBe(0.4);
+      expect(resolveConfidenceThreshold(0.75)).toBe(0.75);
+      expect(resolveConfidenceThreshold(1.5)).toBe(0.4);
+      expect(resolveConfidenceThreshold(-0.1)).toBe(0.4);
+      expect(resolveConfidenceThreshold(Number.NaN)).toBe(0.4);
+
+      process.env.NER_CONFIDENCE_THRESHOLD = '0.65';
+      expect(resolveConfidenceThreshold()).toBe(0.65);
+
+      process.env.NER_CONFIDENCE_THRESHOLD = 'invalid';
+      expect(resolveConfidenceThreshold()).toBe(0.4);
+
+      process.env.NER_CONFIDENCE_THRESHOLD = '2.0';
+      expect(resolveConfidenceThreshold()).toBe(0.4);
+    } finally {
+      if (prev === undefined) delete process.env.NER_CONFIDENCE_THRESHOLD;
+      else process.env.NER_CONFIDENCE_THRESHOLD = prev;
+    }
+  });
+
+  it('filters invalid raw outputs, applies threshold, and derives text safely from sourceText', () => {
     const source = 'Meet Clara in Bad Homburg at CloudWorks.';
     const raw = [
       null,
       'invalid',
       { entity_group: 'PER', start: 5, end: 10, score: 1.4, word: 'ignored' },
-      { entity: 'B-LOC', start: 14, end: 25, score: 0.91 },
+      { label: 'city', start: 14, end: 25, score: 0.91, spanText: 'Bad Homburg' },
       { entity_group: 'ORG', start: 29, end: 39, score: -0.2 },
-      // Non-string entity/entity_group (skipped)
+      // GLiNER `text` fallback
+      { label: 'organization', start: 4, end: 5, score: 0.5, text: 'fallbackText' },
+      // Non-string entity/entity_group/label (skipped)
       { start: 0, end: 4, score: 0.9 },
       // Unsupported label
-      { entity_group: 'DATE', start: 0, end: 4, score: 0.99 },
+      { entity_group: 'UNSUPPORTED_TAG', start: 0, end: 4, score: 0.99 },
       // Non-integer / invalid spans
       { entity_group: 'PER', start: 1.5, end: 5, score: 0.9 },
       { entity_group: 'PER', start: -1, end: 5, score: 0.9 },
@@ -75,7 +119,14 @@ describe('nerPipeline normalization helpers', () => {
       { type: 'PER', text: 'Clara', start: 5, end: 10, score: 1 },
       { type: 'LOC', text: 'Bad Homburg', start: 14, end: 25, score: 0.91 },
       { type: 'ORG', text: 'CloudWorks', start: 29, end: 39, score: 0 },
+      { type: 'ORG', text: 'fallbackText', start: 4, end: 5, score: 0.5 },
       { type: 'MISC', text: 'token', start: 4, end: 5, score: 0.5 },
+    ]);
+
+    // With threshold filtering
+    expect(normalizeNerOutputs(raw, source, 0.8)).toEqual([
+      { type: 'PER', text: 'Clara', start: 5, end: 10, score: 1 },
+      { type: 'LOC', text: 'Bad Homburg', start: 14, end: 25, score: 0.91 },
     ]);
   });
 
@@ -401,15 +452,15 @@ describe('createDefaultNerPipeline & createNerAnalyzer', () => {
   const originalModelId = process.env.NER_MODEL_ID;
   const originalCacheDir = process.env.NER_CACHE_DIR;
   const originalAllowRemote = process.env.NER_ALLOW_REMOTE_MODELS;
+  const originalThreshold = process.env.NER_CONFIDENCE_THRESHOLD;
 
   beforeEach(() => {
     delete process.env.NER_MODEL_ID;
     delete process.env.NER_CACHE_DIR;
     delete process.env.NER_ALLOW_REMOTE_MODELS;
-    delete mockTransformersEnv.cacheDir;
-    delete mockTransformersEnv.allowRemoteModels;
-    mockPipelineFactory.mockClear();
-    mockPipelineRunner.mockClear();
+    delete process.env.NER_CONFIDENCE_THRESHOLD;
+    mockCreateGlinerRunner.mockClear();
+    mockGlinerRun.mockClear();
   });
 
   afterEach(() => {
@@ -419,48 +470,64 @@ describe('createDefaultNerPipeline & createNerAnalyzer', () => {
     else process.env.NER_CACHE_DIR = originalCacheDir;
     if (originalAllowRemote === undefined) delete process.env.NER_ALLOW_REMOTE_MODELS;
     else process.env.NER_ALLOW_REMOTE_MODELS = originalAllowRemote;
+    if (originalThreshold === undefined) delete process.env.NER_CONFIDENCE_THRESHOLD;
+    else process.env.NER_CONFIDENCE_THRESHOLD = originalThreshold;
   });
 
-  it('lazy-loads @huggingface/transformers, configures cacheDir/allowRemoteModels, and caches promise', async () => {
+  it('lazy-loads glinerRunner, configures cacheDir/allowRemoteModels/threshold, and caches promise', async () => {
     const runner = createDefaultNerPipeline({
-      modelId: 'custom/ner-model',
+      modelId: 'custom/gliner-model',
       cacheDir: '/tmp/ner-cache',
       allowRemoteModels: true,
+      confidenceThreshold: 0.55,
     });
 
     const first = await runner('Bonn is nice');
     const second = await runner('Bonn again');
 
-    expect(first).toEqual([{ entity_group: 'LOC', start: 0, end: 4, score: 0.96 }]);
-    expect(second).toEqual([{ entity_group: 'LOC', start: 0, end: 4, score: 0.96 }]);
-    expect(mockPipelineFactory).toHaveBeenCalledTimes(1);
-    expect(mockPipelineFactory).toHaveBeenCalledWith('token-classification', 'custom/ner-model');
-    expect(mockTransformersEnv.cacheDir).toBe('/tmp/ner-cache');
-    expect(mockTransformersEnv.allowRemoteModels).toBe(true);
-    expect(mockPipelineRunner).toHaveBeenCalledWith('Bonn is nice', {
-      aggregation_strategy: 'simple',
-    });
+    expect(first).toEqual([{ spanText: 'Bonn', label: 'city', start: 0, end: 4, score: 0.96 }]);
+    expect(second).toEqual([{ spanText: 'Bonn', label: 'city', start: 0, end: 4, score: 0.96 }]);
+    expect(mockCreateGlinerRunner).toHaveBeenCalledTimes(1);
+    expect(mockCreateGlinerRunner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: 'custom/gliner-model',
+        cacheDir: '/tmp/ner-cache',
+        allowRemoteModels: true,
+        threshold: 0.55,
+      }),
+    );
+    expect(mockGlinerRun).toHaveBeenCalledWith(
+      'Bonn is nice',
+      expect.objectContaining({ threshold: 0.55 }),
+    );
   });
 
   it('resolves env defaults when options are omitted', async () => {
     process.env.NER_ALLOW_REMOTE_MODELS = 'true';
+    process.env.NER_CONFIDENCE_THRESHOLD = '0.6';
     const runner = createDefaultNerPipeline({});
 
     await runner('Bonn');
-    expect(mockPipelineFactory).toHaveBeenCalledWith('token-classification', DEFAULT_NER_MODEL_ID);
-    expect(mockTransformersEnv.cacheDir).toBeUndefined();
-    expect(mockTransformersEnv.allowRemoteModels).toBe(true);
+    expect(mockCreateGlinerRunner).toHaveBeenCalledWith(
+      expect.objectContaining({
+        modelId: DEFAULT_NER_MODEL_ID,
+        cacheDir: undefined,
+        allowRemoteModels: true,
+        threshold: 0.6,
+      }),
+    );
   });
 
   it('supports injectable pipelineFactory and default analyzer creation', async () => {
     const factory = vi.fn(() => async () => [
-      { entity_group: 'LOC', start: 0, end: 4, score: 0.9 },
+      { spanText: 'Bonn', label: 'city', start: 0, end: 4, score: 0.9 },
     ]);
     const analyzer = createNerAnalyzer({ pipelineFactory: factory });
     expect(factory).toHaveBeenCalledWith({
       modelId: DEFAULT_NER_MODEL_ID,
       cacheDir: undefined,
       allowRemoteModels: false,
+      confidenceThreshold: 0.4,
     });
     const res = await analyzer.analyze('Bonn');
     expect(res.entities).toEqual([{ type: 'LOC', text: 'Bonn', start: 0, end: 4, score: 0.9 }]);

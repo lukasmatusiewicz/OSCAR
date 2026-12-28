@@ -649,8 +649,34 @@ export type DocumentResponse = z.infer<typeof DocumentResponseSchema>;
 // ==========================================
 
 export const NER_WORKER_MAX_TEXT_LENGTH = 10_000;
+export const DEFAULT_NER_CONFIDENCE_THRESHOLD = 0.4;
 
-export const NerEntityTypeSchema = z.enum(['PER', 'LOC', 'ORG', 'MISC']);
+export const NER_ENTITY_LABELS = [
+  'person',
+  'street address',
+  'city',
+  'postal code',
+  'organization',
+  'date of birth',
+  'date',
+  'license plate',
+  'vehicle identification number',
+  'insurance number',
+  'iban',
+  'phone number',
+  'email address',
+] as const;
+
+export const NerEntityTypeSchema = z.enum([
+  'PER',
+  'LOC',
+  'ORG',
+  'ADDR',
+  'DATE',
+  'ID',
+  'CONTACT',
+  'MISC',
+]);
 export type NerEntityType = z.infer<typeof NerEntityTypeSchema>;
 
 export const NerWorkerRequestSchema = z.object({

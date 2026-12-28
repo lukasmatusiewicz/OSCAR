@@ -22,6 +22,7 @@ export const DEFAULT_WORKER_PORT = 8080;
 export interface NerWorkerAppOptions {
   corsOrigin?: string | string[];
   analyzer?: NerAnalyzer;
+  confidenceThreshold?: number;
   authMiddleware?: RequestHandler;
   verifyIdToken?: VerifyIdTokenFn;
   allowedUid?: string;
@@ -98,7 +99,8 @@ export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
 
   app.use(express.json({ limit: '64kb' }));
 
-  const analyzer = options.analyzer ?? createNerAnalyzer();
+  const analyzer =
+    options.analyzer ?? createNerAnalyzer({ confidenceThreshold: options.confidenceThreshold });
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
   const uidRateLimiter = createUidRateLimiter(options.rateLimit);
   const authMiddleware =
