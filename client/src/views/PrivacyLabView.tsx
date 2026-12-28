@@ -4,6 +4,7 @@ import {
   reconcileTier1AndTier2,
   rehydrateTokens,
   TOKEN_PATTERN,
+  type NerEntityType,
   type NerWorkerResponse,
   type PIIType,
   type NerReconciliationStatus,
@@ -35,10 +36,137 @@ const CATEGORY_LABELS: Record<PIIType, string> = PII_CATEGORIES.reduce(
   {} as Record<PIIType, string>,
 );
 
+const ML_TOKEN_PATTERN = /\[ML_(?:PER|LOC|ORG|ADDR|DATE|ID|CONTACT|MISC)_\d+\]/g;
+const COMBINED_TOKEN_PATTERN = new RegExp(
+  `${TOKEN_PATTERN.source}|${ML_TOKEN_PATTERN.source}`,
+  'g',
+);
+
+interface Tier2OverlayToken {
+  token: string;
+  nerType: NerEntityType;
+  originalValue: string;
+  startIndex: number;
+  endIndex: number;
+  score: number;
+}
+
+interface Tier2OverlayResult {
+  maskedText: string;
+  overlayTokens: Tier2OverlayToken[];
+  combinedTokenMap: Map<string, string>;
+  mlTypeByToken: Map<string, NerEntityType>;
+}
+
 interface MaskedSegment {
-  kind: 'text' | 'token';
+  kind: 'text' | 'token' | 'ml-token';
   value: string;
   tokenType?: PIIType;
+  nerType?: NerEntityType;
+}
+
+function spansOverlap(startA: number, endA: number, startB: number, endB: number): boolean {
+  return startA < endB && startB < endA;
+}
+
+function buildTier2Overlay(
+  inputText: string,
+  tier1SanitizedText: string,
+  tier1Tokens: ReturnType<typeof maskDeterministicPii>['tokens'],
+  tier1TokenMap: Map<string, string>,
+  tier2Enabled: boolean,
+  tier2Result: NerWorkerResponse | null,
+): Tier2OverlayResult {
+  const emptyMlMap = new Map<string, NerEntityType>();
+  if (!tier2Enabled || !tier2Result || !inputText) {
+    return {
+      maskedText: tier1SanitizedText,
+      overlayTokens: [],
+      combinedTokenMap: tier1TokenMap,
+      mlTypeByToken: emptyMlMap,
+    };
+  }
+
+  const reservedTokens = new Set<string>();
+  for (const match of inputText.matchAll(new RegExp(ML_TOKEN_PATTERN.source, 'g'))) {
+    reservedTokens.add(match[0]);
+  }
+
+  const occupiedSpans = tier1Tokens.map((t) => ({ start: t.startIndex, end: t.endIndex }));
+  const sortedEntities = [...tier2Result.entities].sort((a, b) =>
+    a.start !== b.start ? a.start - b.start : b.score - a.score,
+  );
+
+  const counters: Partial<Record<NerEntityType, number>> = {};
+  const overlayTokens: Tier2OverlayToken[] = [];
+
+  for (const entity of sortedEntities) {
+    if (entity.start < 0 || entity.end <= entity.start || entity.end > inputText.length) {
+      continue;
+    }
+    const overlaps = occupiedSpans.some((span) =>
+      spansOverlap(entity.start, entity.end, span.start, span.end),
+    );
+    if (overlaps) {
+      continue;
+    }
+
+    let nextIndex = (counters[entity.type] ?? 0) + 1;
+    let candidate = `[ML_${entity.type}_${nextIndex}]`;
+    while (reservedTokens.has(candidate)) {
+      nextIndex += 1;
+      candidate = `[ML_${entity.type}_${nextIndex}]`;
+    }
+    counters[entity.type] = nextIndex;
+    reservedTokens.add(candidate);
+    occupiedSpans.push({ start: entity.start, end: entity.end });
+
+    overlayTokens.push({
+      token: candidate,
+      nerType: entity.type,
+      originalValue: inputText.slice(entity.start, entity.end),
+      startIndex: entity.start,
+      endIndex: entity.end,
+      score: entity.score,
+    });
+  }
+
+  if (overlayTokens.length === 0) {
+    return {
+      maskedText: tier1SanitizedText,
+      overlayTokens: [],
+      combinedTokenMap: tier1TokenMap,
+      mlTypeByToken: emptyMlMap,
+    };
+  }
+
+  const allReplacements = [
+    ...tier1Tokens.map((t) => ({
+      startIndex: t.startIndex,
+      endIndex: t.endIndex,
+      token: t.token,
+    })),
+    ...overlayTokens.map((t) => ({
+      startIndex: t.startIndex,
+      endIndex: t.endIndex,
+      token: t.token,
+    })),
+  ].sort((a, b) => b.startIndex - a.startIndex);
+
+  let maskedText = inputText;
+  for (const item of allReplacements) {
+    maskedText =
+      maskedText.slice(0, item.startIndex) + item.token + maskedText.slice(item.endIndex);
+  }
+
+  const combinedTokenMap = new Map<string, string>(tier1TokenMap);
+  const mlTypeByToken = new Map<string, NerEntityType>();
+  for (const item of overlayTokens) {
+    combinedTokenMap.set(item.token, item.originalValue);
+    mlTypeByToken.set(item.token, item.nerType);
+  }
+
+  return { maskedText, overlayTokens, combinedTokenMap, mlTypeByToken };
 }
 
 function getTokenChipStyle(type: PIIType | undefined): React.CSSProperties {
@@ -66,13 +194,14 @@ function getTokenChipStyle(type: PIIType | undefined): React.CSSProperties {
 function splitSanitizedText(
   sanitizedText: string,
   tokenTypeByToken: Map<string, PIIType>,
+  mlTypeByToken: Map<string, NerEntityType>,
 ): MaskedSegment[] {
   if (!sanitizedText) {
     return [];
   }
 
   const segments: MaskedSegment[] = [];
-  const regex = new RegExp(TOKEN_PATTERN.source, TOKEN_PATTERN.flags);
+  const regex = new RegExp(COMBINED_TOKEN_PATTERN.source, 'g');
   let lastIndex = 0;
 
   for (const match of sanitizedText.matchAll(regex)) {
@@ -82,7 +211,8 @@ function splitSanitizedText(
     }
     const tokenText = match[0];
     const tokenType = tokenTypeByToken.get(tokenText);
-    if (!tokenType) {
+    const nerType = mlTypeByToken.get(tokenText);
+    if (!tokenType && !nerType) {
       continue;
     }
 
@@ -93,11 +223,19 @@ function splitSanitizedText(
       });
     }
 
-    segments.push({
-      kind: 'token',
-      value: tokenText,
-      tokenType,
-    });
+    if (tokenType) {
+      segments.push({
+        kind: 'token',
+        value: tokenText,
+        tokenType,
+      });
+    } else {
+      segments.push({
+        kind: 'ml-token',
+        value: tokenText,
+        nerType,
+      });
+    }
     lastIndex = matchIndex + tokenText.length;
   }
 
@@ -150,6 +288,7 @@ function getReconciliationBadgeStyle(status: NerReconciliationStatus): React.CSS
 export const PrivacyLabView: React.FC = () => {
   const [inputText, setInputText] = useState<string>('');
   const [showRehydration, setShowRehydration] = useState<boolean>(false);
+  const [tier2Enabled, setTier2Enabled] = useState<boolean>(false);
   const [tier2Loading, setTier2Loading] = useState<boolean>(false);
   const [tier2Result, setTier2Result] = useState<NerWorkerResponse | null>(null);
   const [tier2Error, setTier2Error] = useState<string | null>(null);
@@ -206,15 +345,50 @@ export const PrivacyLabView: React.FC = () => {
     return { tokenMap: map, tokenTypeByToken: typeMap, countsByType: counts };
   }, [result.tokens]);
 
-  const maskedSegments = useMemo(
-    () => splitSanitizedText(result.sanitizedText, tokenTypeByToken),
-    [result.sanitizedText, tokenTypeByToken],
+  const tier2Overlay = useMemo(
+    () =>
+      buildTier2Overlay(
+        inputText,
+        result.sanitizedText,
+        result.tokens,
+        tokenMap,
+        tier2Enabled,
+        tier2Result,
+      ),
+    [inputText, result.sanitizedText, result.tokens, tokenMap, tier2Enabled, tier2Result],
   );
 
-  const rehydratedText = useMemo(
-    () => (showRehydration ? rehydrateTokens(result.sanitizedText, tokenMap) : ''),
-    [showRehydration, result.sanitizedText, tokenMap],
+  const tier2AddedCount = tier2Overlay.overlayTokens.length;
+  const totalMaskedCount = result.tokenCount + tier2AddedCount;
+
+  const maskedSegments = useMemo(
+    () => splitSanitizedText(tier2Overlay.maskedText, tokenTypeByToken, tier2Overlay.mlTypeByToken),
+    [tier2Overlay.maskedText, tokenTypeByToken, tier2Overlay.mlTypeByToken],
   );
+
+  const rehydratedText = useMemo(() => {
+    if (!showRehydration) {
+      return '';
+    }
+    if (tier2AddedCount === 0) {
+      return rehydrateTokens(result.sanitizedText, tokenMap);
+    }
+    const normalizedMap = new Map<string, string>(
+      Array.from(tier2Overlay.combinedTokenMap.entries()).map(([k, v]) => [k.normalize('NFKC'), v]),
+    );
+    const pattern = new RegExp(COMBINED_TOKEN_PATTERN.source, 'g');
+    return tier2Overlay.maskedText.replace(pattern, (match) => {
+      const cleartext = normalizedMap.get(match.normalize('NFKC'));
+      return cleartext === undefined ? match : cleartext;
+    });
+  }, [
+    showRehydration,
+    tier2AddedCount,
+    result.sanitizedText,
+    tokenMap,
+    tier2Overlay.combinedTokenMap,
+    tier2Overlay.maskedText,
+  ]);
 
   const isExactRoundTrip = rehydratedText === inputText;
 
@@ -272,6 +446,24 @@ export const PrivacyLabView: React.FC = () => {
     }
   };
 
+  const handleToggleTier2 = () => {
+    if (!nerWorkerConfigured) {
+      return;
+    }
+    if (tier2Enabled) {
+      setTier2Enabled(false);
+      abortInFlightTier2();
+      setTier2Loading(false);
+      setTier2Result(null);
+      setTier2Error(null);
+      return;
+    }
+    setTier2Enabled(true);
+    if (inputText.trim().length > 0) {
+      void handleCheckTier2();
+    }
+  };
+
   return (
     <div data-testid="privacy-lab-view" className="oscar-privacy-lab">
       <header
@@ -306,12 +498,104 @@ export const PrivacyLabView: React.FC = () => {
               fontWeight: 600,
               padding: '0.25rem 0.65rem',
               borderRadius: '9999px',
-              backgroundColor: 'var(--oscar-info-bg)',
-              border: '1px solid var(--oscar-info-border)',
-              color: 'var(--oscar-info-text)',
+              backgroundColor: tier2Enabled ? 'var(--oscar-success-bg)' : 'var(--oscar-info-bg)',
+              border: `1px solid ${
+                tier2Enabled ? 'var(--oscar-success-border)' : 'var(--oscar-info-border)'
+              }`,
+              color: tier2Enabled ? 'var(--oscar-success-text)' : 'var(--oscar-info-text)',
             }}
           >
-            In-Browser Only • Zero Network Requests
+            {tier2Enabled
+              ? 'Tier-1 Local + Tier-2 ONNX NER'
+              : 'In-Browser Only • Zero Network Requests'}
+          </span>
+        </div>
+
+        {/* Tier-2 Overlay Toggle Bar */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: '0.75rem',
+            padding: '0.65rem 0.9rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-surface)',
+            border: '1px solid var(--oscar-border-strong)',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem', flexWrap: 'wrap' }}>
+            <button
+              type="button"
+              role="switch"
+              id="tier2-toggle-switch"
+              data-testid="tier2-toggle-switch"
+              aria-checked={tier2Enabled}
+              aria-label="Apply Tier-2 (GLiNER ONNX)"
+              disabled={!nerWorkerConfigured}
+              onClick={handleToggleTier2}
+              style={{
+                position: 'relative',
+                display: 'inline-flex',
+                alignItems: 'center',
+                width: '2.5rem',
+                height: '1.375rem',
+                padding: '0.125rem',
+                borderRadius: '9999px',
+                border: `1px solid ${
+                  tier2Enabled ? 'var(--oscar-primary)' : 'var(--oscar-border-strong)'
+                }`,
+                backgroundColor: tier2Enabled
+                  ? 'var(--oscar-primary)'
+                  : 'var(--oscar-surface-elevated)',
+                cursor: nerWorkerConfigured ? 'pointer' : 'not-allowed',
+                opacity: nerWorkerConfigured ? 1 : 0.6,
+                transition: 'background-color 0.15s ease, border-color 0.15s ease',
+                flexShrink: 0,
+              }}
+            >
+              <span
+                aria-hidden="true"
+                style={{
+                  width: '1rem',
+                  height: '1rem',
+                  borderRadius: '9999px',
+                  backgroundColor: tier2Enabled
+                    ? 'var(--oscar-primary-text)'
+                    : 'var(--oscar-text-muted)',
+                  transform: tier2Enabled ? 'translateX(1.125rem)' : 'translateX(0)',
+                  transition: 'transform 0.15s ease',
+                }}
+              />
+            </button>
+            <label
+              htmlFor="tier2-toggle-switch"
+              style={{
+                fontSize: '0.875rem',
+                fontWeight: 600,
+                color: nerWorkerConfigured ? 'var(--oscar-text)' : 'var(--oscar-text-muted)',
+                cursor: nerWorkerConfigured ? 'pointer' : 'not-allowed',
+              }}
+            >
+              Apply Tier-2 (GLiNER ONNX)
+            </label>
+            {!nerWorkerConfigured && (
+              <span
+                data-testid="tier2-toggle-disabled-note"
+                style={{
+                  fontSize: '0.75rem',
+                  color: 'var(--oscar-text-muted)',
+                }}
+              >
+                (Unavailable: <code>VITE_NER_WORKER_URL</code> not set)
+              </span>
+            )}
+          </div>
+          <span style={{ fontSize: '0.75rem', color: 'var(--oscar-text-muted)' }}>
+            {tier2Enabled
+              ? 'Overlays non-overlapping Tier-2 ML spans onto Live Masked Output.'
+              : 'OFF (default): pure local Tier-1 masking with zero network requests.'}
           </span>
         </div>
 
@@ -336,7 +620,7 @@ export const PrivacyLabView: React.FC = () => {
         </div>
       </header>
 
-      {/* Tier-1 (Rule-Based) 10-Category PII Counter Breakdown */}
+      {/* Compact Tier-1 (Rule-Based) 10-Category PII Counter Bar */}
       <section
         aria-labelledby="privacy-lab-breakdown-heading"
         data-testid="tier1-breakdown-section"
@@ -344,10 +628,10 @@ export const PrivacyLabView: React.FC = () => {
           backgroundColor: 'var(--oscar-surface)',
           border: '1px solid var(--oscar-border-strong)',
           borderRadius: '10px',
-          padding: '1rem',
+          padding: '0.6rem 0.85rem',
           display: 'flex',
           flexDirection: 'column',
-          gap: '0.85rem',
+          gap: '0.5rem',
         }}
       >
         <div
@@ -363,26 +647,71 @@ export const PrivacyLabView: React.FC = () => {
             id="privacy-lab-breakdown-heading"
             style={{
               margin: 0,
-              fontSize: '0.9375rem',
+              fontSize: '0.8125rem',
               fontWeight: 600,
-              color: 'var(--oscar-text)',
+              color: 'var(--oscar-text-muted)',
             }}
           >
             Tier-1 (Rule-Based) — 10-Category PII Counter Breakdown
           </h3>
-          <span
-            data-testid="metric-total"
-            style={{
-              fontSize: '0.875rem',
-              fontWeight: 700,
-              color: 'var(--oscar-text)',
-            }}
-          >
-            Total: {result.tokenCount}
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+            <span
+              data-testid="metric-total"
+              style={{
+                fontSize: '0.8125rem',
+                fontWeight: 700,
+                padding: '0.15rem 0.55rem',
+                borderRadius: '9999px',
+                backgroundColor: 'var(--oscar-surface-muted)',
+                border: '1px solid var(--oscar-border-strong)',
+                color: 'var(--oscar-text)',
+              }}
+            >
+              Total: {result.tokenCount}
+            </span>
+            {tier2AddedCount > 0 && (
+              <>
+                <span
+                  data-testid="metric-tier1-count"
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    padding: '0.15rem 0.5rem',
+                    borderRadius: '9999px',
+                    backgroundColor: 'var(--oscar-info-bg)',
+                    border: '1px solid var(--oscar-info-border)',
+                    color: 'var(--oscar-info-text)',
+                  }}
+                >
+                  Tier-1: {result.tokenCount}
+                </span>
+                <span
+                  data-testid="metric-tier2-added"
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    padding: '0.15rem 0.5rem',
+                    borderRadius: '9999px',
+                    backgroundColor: 'var(--oscar-success-bg)',
+                    border: '1px dashed var(--oscar-success-border)',
+                    color: 'var(--oscar-success-text)',
+                  }}
+                >
+                  Tier-2: +{tier2AddedCount}
+                </span>
+              </>
+            )}
+          </div>
         </div>
 
-        <div className="oscar-privacy-lab-metrics-grid">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            gap: '0.4rem',
+            alignItems: 'center',
+          }}
+        >
           {PII_CATEGORIES.map(({ type, label }) => {
             const count = countsByType[type];
             const isActive = count > 0;
@@ -391,21 +720,23 @@ export const PrivacyLabView: React.FC = () => {
                 key={type}
                 data-testid={`metric-${type.toLowerCase()}`}
                 style={{
-                  padding: '0.7rem 0.85rem',
-                  borderRadius: '8px',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  padding: '0.2rem 0.55rem',
+                  borderRadius: '9999px',
                   border: `1px solid ${
                     isActive ? 'var(--oscar-info-border)' : 'var(--oscar-border)'
                   }`,
                   backgroundColor: isActive ? 'var(--oscar-info-bg)' : 'var(--oscar-surface-muted)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.2rem',
+                  fontSize: '0.75rem',
+                  lineHeight: 1.2,
+                  opacity: isActive ? 1 : 0.72,
                 }}
               >
                 <span
                   style={{
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
+                    fontWeight: isActive ? 600 : 500,
                     color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text-muted)',
                   }}
                 >
@@ -413,9 +744,9 @@ export const PrivacyLabView: React.FC = () => {
                 </span>
                 <span
                   style={{
-                    fontSize: '1.25rem',
                     fontWeight: 700,
-                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text)',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text-subtle)',
                   }}
                 >
                   {count}
@@ -552,17 +883,19 @@ export const PrivacyLabView: React.FC = () => {
                 padding: '0.2rem 0.55rem',
                 borderRadius: '9999px',
                 backgroundColor:
-                  result.tokenCount > 0 ? 'var(--oscar-warning-bg)' : 'var(--oscar-success-bg)',
+                  totalMaskedCount > 0 ? 'var(--oscar-warning-bg)' : 'var(--oscar-success-bg)',
                 border: `1px solid ${
-                  result.tokenCount > 0
+                  totalMaskedCount > 0
                     ? 'var(--oscar-warning-border)'
                     : 'var(--oscar-success-border)'
                 }`,
                 color:
-                  result.tokenCount > 0 ? 'var(--oscar-warning-text)' : 'var(--oscar-success-text)',
+                  totalMaskedCount > 0 ? 'var(--oscar-warning-text)' : 'var(--oscar-success-text)',
               }}
             >
-              {result.tokenCount} {result.tokenCount === 1 ? 'token' : 'tokens'} masked
+              {tier2AddedCount > 0
+                ? `${totalMaskedCount} tokens masked (${result.tokenCount} Tier-1, +${tier2AddedCount} Tier-2)`
+                : `${result.tokenCount} ${result.tokenCount === 1 ? 'token' : 'tokens'} masked`}
             </span>
           </div>
 
@@ -602,6 +935,31 @@ export const PrivacyLabView: React.FC = () => {
                       aria-label={`${segment.value} (${typeLabel})`}
                       style={{
                         ...getTokenChipStyle(segment.tokenType),
+                        display: 'inline',
+                        padding: '0.1rem 0.4rem',
+                        borderRadius: '4px',
+                        fontFamily:
+                          'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
+                        fontSize: '0.85em',
+                        fontWeight: 600,
+                      }}
+                    >
+                      {segment.value}
+                    </mark>
+                  );
+                }
+                if (segment.kind === 'ml-token') {
+                  const nerLabel = segment.nerType ?? 'ML';
+                  return (
+                    <mark
+                      key={`${segment.value}-${index}`}
+                      role="note"
+                      data-testid="tier2-overlay-token"
+                      aria-label={`${segment.value} (Tier-2 ${nerLabel})`}
+                      style={{
+                        backgroundColor: 'var(--oscar-success-bg)',
+                        border: '1px dashed var(--oscar-success-border)',
+                        color: 'var(--oscar-success-text)',
                         display: 'inline',
                         padding: '0.1rem 0.4rem',
                         borderRadius: '4px',

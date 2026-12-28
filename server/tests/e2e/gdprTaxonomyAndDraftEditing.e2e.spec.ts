@@ -201,8 +201,8 @@ describe('OSCAR E2E Suite: 9-Category GDPR Taxonomy, Smart Metadata & Interactiv
       expect(isValidPesel(POLISH_PESEL_MALFORMED)).toBe(false);
     });
 
-    it('masks valid PESEL as [NATIONAL_ID_n] and rejects invalid checksum', () => {
-      const memo = `PESEL valid: ${POLISH_PESEL_VALID_1}. Invalid checksum PESEL: ${POLISH_PESEL_INVALID_CHECKSUM}.`;
+    it('masks valid or explicitly labeled PESEL: as [NATIONAL_ID_n] and rejects unlabeled invalid checksum', () => {
+      const memo = `PESEL valid: ${POLISH_PESEL_VALID_1}. Unlabeled invalid checksum ${POLISH_PESEL_INVALID_CHECKSUM}.`;
       const result = PrivacyGuard.mask(memo);
 
       // Valid PESEL must be masked as NATIONAL_ID
@@ -213,9 +213,19 @@ describe('OSCAR E2E Suite: 9-Category GDPR Taxonomy, Smart Metadata & Interactiv
       expect(nationalTokens.length).toBe(1);
       expect(nationalTokens[0].originalValue).toBe(POLISH_PESEL_VALID_1);
 
-      // Invalid checksum must NOT be categorized as NATIONAL_ID
+      // Unlabeled invalid checksum must NOT be categorized as NATIONAL_ID
       expect(nationalTokens.some((t) => t.originalValue === POLISH_PESEL_INVALID_CHECKSUM)).toBe(
         false,
+      );
+
+      // Explicitly labeled PESEL: <11 digits> matches NATIONAL_ID even for synthetic values
+      const labeledMemo = `PESEL: ${POLISH_PESEL_INVALID_CHECKSUM}.`;
+      const labeledResult = PrivacyGuard.mask(labeledMemo);
+      const labeledNationalTokens = labeledResult.tokens.filter((t) => t.type === 'NATIONAL_ID');
+      expect(labeledNationalTokens.length).toBe(1);
+      expect(labeledNationalTokens[0].originalValue).toBe(POLISH_PESEL_INVALID_CHECKSUM);
+      expect(PrivacyGuard.rehydrate(labeledResult.sanitizedText, labeledResult.tokens)).toBe(
+        labeledMemo,
       );
 
       // Re-hydration restores valid PESEL exactly
