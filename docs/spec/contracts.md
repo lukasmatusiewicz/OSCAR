@@ -671,3 +671,80 @@ export function validateContract<Output, Input = unknown>(
   return { success: false, errors: result.error };
 }
 ```
+
+---
+
+## 9. Strict Grounded RAG & Single-Page Vision Contracts (`v2.0 Step A2`)
+
+Ephemeral contracts for `POST /api/rag/ask` and `POST /api/rag/vision-page`:
+
+- **Zero DB Persistence:** Neither endpoint persists questions, chunks, images, citations, or answers.
+- **Zero-PII Logging:** Logs contain structural telemetry only (`statusCode`, `durationMs`, `chunkCount`, `citationCount`, `grounded`, `refused`, `pageNumber`, `hasQuestion`, `modelId`).
+- **PII Masking & XML Sandboxing:** Both `question` and every `chunk.text` are masked via `PrivacyGuard.mask` with collision-free global token remapping before calling Gemini Flash, wrapped in `<context_chunks>` and `<user_question>` with `<` and `>` escaped, and rehydrated in memory before returning.
+- **Anti-Hallucination Citation Verification:** Every returned `citation.chunkId` must exist in the request chunks; `grounded: true` with zero valid citations is downgraded to `grounded: false`, `refused: true`, `citations: []`.
+- **Single-Page Vision Consent & Size Bounds:** `POST /api/rag/vision-page` requires `consentConfirmed: true` and strict base64 image payloads decoding to `<= 2 MB` (`VISION_MAX_IMAGE_BYTES = 2 * 1024 * 1024`). A route-scoped `express.json({ limit: '4mb' })` parser applies strictly to `POST /api/rag/vision-page`; all other routes remain at the default `100kb` limit.
+- **Unconfigured AI Fail-Closed:** When `GEMINI_API_KEY` is unset, both endpoints return HTTP `503` with `{ error: 'AI_UNAVAILABLE', message: ... }`.
+
+```typescript
+export const RAG_MAX_CHUNK_TEXT_LENGTH = 2_000;
+export const RAG_MAX_QUESTION_LENGTH = 500;
+export const RAG_MAX_CHUNKS = 6;
+export const VISION_MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+
+export const RagChunkInputSchema = z.object({
+  chunkId: z.string().min(1).max(120),
+  documentTitle: z.string().trim().min(1).max(200),
+  chapterTitle: z.string().trim().min(1).max(300).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  paragraphIndex: z.number().int().nonnegative(),
+  text: z.string().min(1).max(RAG_MAX_CHUNK_TEXT_LENGTH),
+});
+export type RagChunkInput = z.infer<typeof RagChunkInputSchema>;
+
+export const RagAskRequestSchema = z.object({
+  question: z.string().trim().min(1).max(RAG_MAX_QUESTION_LENGTH),
+  chunks: z.array(RagChunkInputSchema).min(1).max(RAG_MAX_CHUNKS),
+});
+export type RagAskRequest = z.infer<typeof RagAskRequestSchema>;
+
+export const RagCitationSchema = z.object({
+  chunkId: z.string().min(1).max(120),
+  documentTitle: z.string().trim().min(1).max(200),
+  chapterTitle: z.string().trim().min(1).max(300).optional(),
+  pageNumber: z.number().int().positive().optional(),
+  paragraphIndex: z.number().int().nonnegative(),
+  quote: z.string().min(1).max(600),
+});
+export type RagCitation = z.infer<typeof RagCitationSchema>;
+
+export const RagAskResponseSchema = z.object({
+  answer: z.string().min(1).max(4000),
+  grounded: z.boolean(),
+  refused: z.boolean(),
+  citations: z.array(RagCitationSchema),
+  modelId: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+  provenance: z.literal('GEMINI_FLASH'),
+});
+export type RagAskResponse = z.infer<typeof RagAskResponseSchema>;
+
+export const VisionPageRequestSchema = z.object({
+  documentTitle: z.string().trim().min(1).max(200),
+  pageNumber: z.number().int().positive(),
+  imageMimeType: z.enum(['image/png', 'image/jpeg']).default('image/png'),
+  imageBase64: z.string().min(1), // strict base64 & decoded bytes <= 2 MB
+  question: z.string().trim().min(1).max(RAG_MAX_QUESTION_LENGTH).optional(),
+  consentConfirmed: z.literal(true),
+});
+export type VisionPageRequest = z.infer<typeof VisionPageRequestSchema>;
+
+export const VisionPageResponseSchema = z.object({
+  extractedText: z.string().max(10_000),
+  answer: z.string().max(4000).optional(),
+  documentTitle: z.string().trim().min(1).max(200),
+  pageNumber: z.number().int().positive(),
+  modelId: z.string().min(1),
+  durationMs: z.number().nonnegative(),
+});
+export type VisionPageResponse = z.infer<typeof VisionPageResponseSchema>;
+```

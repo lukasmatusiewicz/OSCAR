@@ -111,6 +111,14 @@ function splitSanitizedText(
   return segments;
 }
 
+function formatDurationSeconds(durationMs: number): string {
+  if (durationMs < 50) {
+    return '< 0.1 s';
+  }
+  const roundedTenths = Math.round(durationMs / 100) / 10;
+  return `${roundedTenths.toFixed(1)} s`;
+}
+
 function getReconciliationBadgeStyle(status: NerReconciliationStatus): React.CSSProperties {
   if (status === 'confirmed') {
     return {
@@ -323,10 +331,100 @@ export const PrivacyLabView: React.FC = () => {
           <strong style={{ color: 'var(--oscar-text)' }}>Tier-1 Rule-Based Detector Scope:</strong>{' '}
           Automatic inspection runs locally in browser memory using the Tier-1 rule-based detector
           only (zero automatic network requests, zero persistence). Lowercase names and standalone
-          first names without context may not be caught; optional Tier-2 multilingual ML NER (ONNX
-          Transformers, v2.0) runs only when explicitly requested below and configured.
+          first names without context may not be caught; optional Tier-2 GLiNER multilingual
+          zero-shot ONNX NER (v2.0) runs only when explicitly requested below and configured.
         </div>
       </header>
+
+      {/* Tier-1 (Rule-Based) 10-Category PII Counter Breakdown */}
+      <section
+        aria-labelledby="privacy-lab-breakdown-heading"
+        data-testid="tier1-breakdown-section"
+        style={{
+          backgroundColor: 'var(--oscar-surface)',
+          border: '1px solid var(--oscar-border-strong)',
+          borderRadius: '10px',
+          padding: '1rem',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: '0.85rem',
+        }}
+      >
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.5rem',
+          }}
+        >
+          <h3
+            id="privacy-lab-breakdown-heading"
+            style={{
+              margin: 0,
+              fontSize: '0.9375rem',
+              fontWeight: 600,
+              color: 'var(--oscar-text)',
+            }}
+          >
+            Tier-1 (Rule-Based) — 10-Category PII Counter Breakdown
+          </h3>
+          <span
+            data-testid="metric-total"
+            style={{
+              fontSize: '0.875rem',
+              fontWeight: 700,
+              color: 'var(--oscar-text)',
+            }}
+          >
+            Total: {result.tokenCount}
+          </span>
+        </div>
+
+        <div className="oscar-privacy-lab-metrics-grid">
+          {PII_CATEGORIES.map(({ type, label }) => {
+            const count = countsByType[type];
+            const isActive = count > 0;
+            return (
+              <div
+                key={type}
+                data-testid={`metric-${type.toLowerCase()}`}
+                style={{
+                  padding: '0.7rem 0.85rem',
+                  borderRadius: '8px',
+                  border: `1px solid ${
+                    isActive ? 'var(--oscar-info-border)' : 'var(--oscar-border)'
+                  }`,
+                  backgroundColor: isActive ? 'var(--oscar-info-bg)' : 'var(--oscar-surface-muted)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '0.2rem',
+                }}
+              >
+                <span
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text-muted)',
+                  }}
+                >
+                  {label}
+                </span>
+                <span
+                  style={{
+                    fontSize: '1.25rem',
+                    fontWeight: 700,
+                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text)',
+                  }}
+                >
+                  {count}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      </section>
 
       <div className="oscar-privacy-lab-grid">
         {/* Left Pane: Editable Input */}
@@ -667,7 +765,7 @@ export const PrivacyLabView: React.FC = () => {
                 color: 'var(--oscar-text)',
               }}
             >
-              Tier-2 ONNX NER Comparison (Optional)
+              Tier-2 GLiNER Multilingual Zero-Shot ONNX NER (Optional)
             </h3>
             <p
               style={{
@@ -676,8 +774,9 @@ export const PrivacyLabView: React.FC = () => {
                 color: 'var(--oscar-text-muted)',
               }}
             >
-              Compares local Tier-1 rule-based tokens against optional server-side ML NER (PER, LOC,
-              ORG, MISC). No encryption key is attached to worker requests.
+              Compares local Tier-1 rule-based tokens against optional server-side GLiNER
+              multilingual zero-shot ONNX NER (PER, LOC, ORG, ADDR, DATE, ID, CONTACT, MISC). No
+              encryption key is attached to worker requests.
             </p>
           </div>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -772,7 +871,7 @@ export const PrivacyLabView: React.FC = () => {
               fontWeight: 500,
             }}
           >
-            Analyzing with Tier-2 ONNX NER (may take a moment on cold start)...
+            Analyzing with Tier-2 ONNX NER (GLiNER zero-shot, may take a moment on cold start)...
           </div>
         )}
 
@@ -819,7 +918,7 @@ export const PrivacyLabView: React.FC = () => {
               <span>
                 Duration:{' '}
                 <strong style={{ color: 'var(--oscar-text)' }}>
-                  {Math.round(tier2Result.durationMs)} ms
+                  {formatDurationSeconds(tier2Result.durationMs)}
                 </strong>
               </span>
               <span>
@@ -916,7 +1015,7 @@ export const PrivacyLabView: React.FC = () => {
                     color: 'var(--oscar-text)',
                   }}
                 >
-                  Tier-2 (ML NER: PER/LOC/ORG/MISC)
+                  Tier-2 (GLiNER Zero-Shot NER: PER, LOC, ORG, ADDR, DATE, ID, CONTACT, MISC)
                 </h4>
                 {reconciledEntities.length === 0 ? (
                   <p style={{ margin: 0, fontSize: '0.8125rem', color: 'var(--oscar-text-muted)' }}>
@@ -1007,95 +1106,6 @@ export const PrivacyLabView: React.FC = () => {
             </div>
           </div>
         )}
-      </section>
-
-      {/* Complete 10-Category PII Counter Breakdown */}
-      <section
-        aria-labelledby="privacy-lab-breakdown-heading"
-        style={{
-          backgroundColor: 'var(--oscar-surface)',
-          border: '1px solid var(--oscar-border-strong)',
-          borderRadius: '10px',
-          padding: '1rem',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: '0.85rem',
-        }}
-      >
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.5rem',
-          }}
-        >
-          <h3
-            id="privacy-lab-breakdown-heading"
-            style={{
-              margin: 0,
-              fontSize: '0.9375rem',
-              fontWeight: 600,
-              color: 'var(--oscar-text)',
-            }}
-          >
-            10-Category PII Counter Breakdown
-          </h3>
-          <span
-            data-testid="metric-total"
-            style={{
-              fontSize: '0.875rem',
-              fontWeight: 700,
-              color: 'var(--oscar-text)',
-            }}
-          >
-            Total: {result.tokenCount}
-          </span>
-        </div>
-
-        <div className="oscar-privacy-lab-metrics-grid">
-          {PII_CATEGORIES.map(({ type, label }) => {
-            const count = countsByType[type];
-            const isActive = count > 0;
-            return (
-              <div
-                key={type}
-                data-testid={`metric-${type.toLowerCase()}`}
-                style={{
-                  padding: '0.7rem 0.85rem',
-                  borderRadius: '8px',
-                  border: `1px solid ${
-                    isActive ? 'var(--oscar-info-border)' : 'var(--oscar-border)'
-                  }`,
-                  backgroundColor: isActive ? 'var(--oscar-info-bg)' : 'var(--oscar-surface-muted)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.2rem',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '0.75rem',
-                    fontWeight: 600,
-                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text-muted)',
-                  }}
-                >
-                  {label}
-                </span>
-                <span
-                  style={{
-                    fontSize: '1.25rem',
-                    fontWeight: 700,
-                    color: isActive ? 'var(--oscar-info-text)' : 'var(--oscar-text)',
-                  }}
-                >
-                  {count}
-                </span>
-              </div>
-            );
-          })}
-        </div>
       </section>
     </div>
   );

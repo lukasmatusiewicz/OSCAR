@@ -1,8 +1,21 @@
-import type { DocumentChunk } from '@oscar/shared';
+import { VISION_MAX_IMAGE_BYTES, type DocumentChunk } from '@oscar/shared';
 
 const MAX_CHUNK_TEXT_LENGTH = 20_000;
 const MAX_CHUNK_ID_LENGTH = 120;
 const MAX_DOC_TITLE_LENGTH = 200;
+const DEFAULT_RENDER_INITIAL_SCALE = 1.5;
+const JPEG_FALLBACK_QUALITY = 0.82;
+const PNG_SCALES = [1, 0.75, 0.5];
+const JPEG_SCALES = [1, 0.75, 0.5, 0.35];
+
+export interface PdfViewportLike {
+  width: number;
+  height: number;
+}
+
+export interface PdfRenderTaskLike {
+  promise: Promise<void>;
+}
 
 export interface PdfTextItemLike {
   str?: string;
@@ -17,6 +30,11 @@ export interface PdfOperatorListLike {
 export interface PdfPageProxyLike {
   getTextContent: () => Promise<{ items: PdfTextItemLike[] }>;
   getOperatorList?: () => Promise<PdfOperatorListLike>;
+  getViewport?: (params: { scale: number }) => PdfViewportLike;
+  render?: (params: {
+    canvasContext: CanvasRenderingContext2D;
+    viewport: PdfViewportLike;
+  }) => PdfRenderTaskLike;
 }
 
 export interface PdfDocumentProxyLike {
@@ -48,6 +66,31 @@ export interface PdfParseOptions {
   documentTitle: string;
   /** Optional injectable pdfjs-dist loader for deterministic unit testing. */
   loader?: PdfJsLoader;
+}
+
+export interface PdfRenderPageOptions {
+  /** Optional injectable pdfjs-dist loader for deterministic unit testing. */
+  loader?: PdfJsLoader;
+  /** Maximum allowed decoded image bytes (defaults to VISION_MAX_IMAGE_BYTES = 2 MB). */
+  maxDecodedBytes?: number;
+  /** Initial viewport scale factor (defaults to 1.5). */
+  initialScale?: number;
+  /** Optional canvas factory for deterministic unit testing. */
+  createCanvas?: (w: number, h: number) => HTMLCanvasElement;
+}
+
+function getDecodedBase64Bytes(base64: string): number {
+  const padding = base64.endsWith('==') ? 2 : base64.endsWith('=') ? 1 : 0;
+  return Math.floor((base64.length * 3) / 4) - padding;
+}
+
+function stripDataUrlPrefix(dataUrl: string, mimeType: 'image/png' | 'image/jpeg'): string {
+  const prefix = `data:${mimeType};base64,`;
+  if (dataUrl.startsWith(prefix)) {
+    return dataUrl.slice(prefix.length);
+  }
+  const commaIdx = dataUrl.indexOf(',');
+  return commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
 }
 
 function splitLongText(text: string, maxLen: number): string[] {
@@ -188,6 +231,117 @@ export class PdfParserService {
       }
 
       return chunks;
+    } finally {
+      if (pdfDoc) {
+        if (typeof pdfDoc.cleanup === 'function') {
+          await Promise.resolve(pdfDoc.cleanup()).catch(() => undefined);
+        }
+        if (typeof pdfDoc.destroy === 'function') {
+          await Promise.resolve(pdfDoc.destroy()).catch(() => undefined);
+        }
+      } else if (typeof loadingTask.destroy === 'function') {
+        await Promise.resolve(loadingTask.destroy()).catch(() => undefined);
+      }
+    }
+  }
+
+  /**
+   * Renders strictly a single requested PDF page to an in-RAM canvas and exports
+   * base64-encoded PNG (with scale-down and JPEG 0.82 fallback if decoded bytes
+   * exceed `maxDecodedBytes`). Destroys/cleans up the PDF document in `finally`.
+   */
+  public static async renderPageToPngBase64(
+    bytes: Uint8Array,
+    pageNumber: number,
+    options: PdfRenderPageOptions = {},
+  ): Promise<{ imageBase64: string; imageMimeType: 'image/png' | 'image/jpeg' }> {
+    if (!Number.isInteger(pageNumber) || pageNumber < 1) {
+      throw new Error(`Invalid page number: ${pageNumber}. Must be a positive integer.`);
+    }
+
+    const maxDecodedBytes = options.maxDecodedBytes ?? VISION_MAX_IMAGE_BYTES;
+    const initialScale = options.initialScale ?? DEFAULT_RENDER_INITIAL_SCALE;
+    const createCanvas =
+      options.createCanvas ??
+      ((w: number, h: number): HTMLCanvasElement => {
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        return canvas;
+      });
+
+    const loader = options.loader ?? (() => this.defaultLoader());
+    const pdfjs = await loader();
+    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+    let pdfDoc: PdfDocumentProxyLike | null = null;
+
+    try {
+      pdfDoc = await loadingTask.promise;
+      if (pageNumber > pdfDoc.numPages) {
+        throw new Error(
+          `Page ${pageNumber} is out of bounds (document has ${pdfDoc.numPages} pages).`,
+        );
+      }
+
+      const page = await pdfDoc.getPage(pageNumber);
+      if (typeof page.getViewport !== 'function' || typeof page.render !== 'function') {
+        throw new Error('PDF page rendering API is unavailable.');
+      }
+
+      const renderVariant = async (
+        scale: number,
+        mimeType: 'image/png' | 'image/jpeg',
+      ): Promise<{
+        imageBase64: string;
+        imageMimeType: 'image/png' | 'image/jpeg';
+        decodedBytes: number;
+      }> => {
+        const viewport = page.getViewport!({ scale });
+        const width = Math.max(1, Math.round(viewport.width));
+        const height = Math.max(1, Math.round(viewport.height));
+        const canvas = createCanvas(width, height);
+        canvas.width = width;
+        canvas.height = height;
+
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          throw new Error('Canvas 2D context is unavailable for PDF rendering.');
+        }
+
+        await page.render!({ canvasContext: ctx, viewport }).promise;
+        const dataUrl =
+          mimeType === 'image/jpeg'
+            ? canvas.toDataURL('image/jpeg', JPEG_FALLBACK_QUALITY)
+            : canvas.toDataURL('image/png');
+        const imageBase64 = stripDataUrlPrefix(dataUrl, mimeType);
+        const decodedBytes = getDecodedBase64Bytes(imageBase64);
+
+        return { imageBase64, imageMimeType: mimeType, decodedBytes };
+      };
+
+      for (const factor of PNG_SCALES) {
+        const candidate = await renderVariant(initialScale * factor, 'image/png');
+        if (candidate.decodedBytes <= maxDecodedBytes) {
+          return {
+            imageBase64: candidate.imageBase64,
+            imageMimeType: candidate.imageMimeType,
+          };
+        }
+      }
+
+      for (const factor of JPEG_SCALES) {
+        const candidate = await renderVariant(initialScale * factor, 'image/jpeg');
+        if (candidate.decodedBytes <= maxDecodedBytes) {
+          return {
+            imageBase64: candidate.imageBase64,
+            imageMimeType: candidate.imageMimeType,
+          };
+        }
+      }
+
+      throw new Error(
+        `Rendered page ${pageNumber} exceeds maximum allowed image size (${maxDecodedBytes} bytes).`,
+      );
     } finally {
       if (pdfDoc) {
         if (typeof pdfDoc.cleanup === 'function') {

@@ -5,6 +5,7 @@ import { createMemoRouter } from './routes/memos.js';
 import { createTaskRouter } from './routes/tasks.js';
 import { createVaultKeysRouter } from './routes/vaultKeys.js';
 import { createVaultDocumentsRouter } from './routes/vaultDocuments.js';
+import { createRagRouter } from './routes/rag.js';
 import { createDocsRouter } from './routes/docs.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import {
@@ -18,6 +19,7 @@ import {
   type ApiRateLimitOptions,
 } from './middleware/rateLimit.js';
 import { GeminiOrchestrator } from './agent/GeminiOrchestrator.js';
+import { RagOrchestrator } from './agent/RagOrchestrator.js';
 import { taskStore as defaultTaskStore } from './store/TaskStore.js';
 import type { ITaskRepository } from './store/ITaskRepository.js';
 import { FirestoreTaskStore } from './store/FirestoreTaskStore.js';
@@ -35,6 +37,7 @@ export const DEFAULT_PORT = 3000;
 export interface AppOptions {
   corsOrigin?: string | string[];
   orchestrator?: GeminiOrchestrator;
+  ragOrchestrator?: RagOrchestrator;
   taskStore?: ITaskRepository;
   vaultKeyStore?: IVaultKeyRepository;
   vaultDocumentStore?: IVaultDocumentRepository;
@@ -108,7 +111,13 @@ export function createApp(options: AppOptions = {}): Express {
     }),
   );
 
-  app.use(express.json());
+  const defaultJsonParser = express.json();
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && req.path === '/api/rag/vision-page') {
+      return next();
+    }
+    return defaultJsonParser(req, res, next);
+  });
 
   // Live request logging middleware
   app.use((req, res, next) => {
@@ -121,6 +130,7 @@ export function createApp(options: AppOptions = {}): Express {
   });
 
   const orchestrator = options.orchestrator ?? new GeminiOrchestrator();
+  const ragOrchestrator = options.ragOrchestrator ?? new RagOrchestrator();
   const store =
     options.taskStore ??
     (projectId.length > 0 ? new FirestoreTaskStore({ projectId }) : defaultTaskStore);
@@ -159,6 +169,7 @@ export function createApp(options: AppOptions = {}): Express {
   app.use('/api', createTaskRouter({ taskStore: store }));
   app.use('/api', createVaultKeysRouter({ vaultKeyStore }));
   app.use('/api', createVaultDocumentsRouter({ vaultDocumentStore, disableBlobRoutes: isProd }));
+  app.use('/api', createRagRouter({ ragOrchestrator }));
 
   // Centralized structured error handling middleware (must be registered after routes)
   app.use(errorHandler);

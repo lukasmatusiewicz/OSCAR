@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_NER_CONFIDENCE_THRESHOLD,
+  NER_ENTITY_LABELS,
   NER_WORKER_MAX_TEXT_LENGTH,
   NerEntitySchema,
   NerEntityTypeSchema,
@@ -11,12 +13,31 @@ import {
 } from '@oscar/shared';
 
 describe('Tier-2 NER shared contracts', () => {
+  it('exposes default GLiNER confidence threshold and zero-shot labels', () => {
+    expect(DEFAULT_NER_CONFIDENCE_THRESHOLD).toBe(0.4);
+    expect(NER_ENTITY_LABELS).toEqual([
+      'person',
+      'street address',
+      'city',
+      'postal code',
+      'organization',
+      'date of birth',
+      'date',
+      'license plate',
+      'vehicle identification number',
+      'insurance number',
+      'iban',
+      'phone number',
+      'email address',
+    ]);
+  });
+
   it('accepts valid NER entity types and rejects unsupported types', () => {
-    for (const type of ['PER', 'LOC', 'ORG', 'MISC'] as const) {
+    for (const type of ['PER', 'LOC', 'ORG', 'ADDR', 'DATE', 'ID', 'CONTACT', 'MISC'] as const) {
       expect(NerEntityTypeSchema.safeParse(type).success).toBe(true);
     }
     expect(NerEntityTypeSchema.safeParse('PERSON').success).toBe(false);
-    expect(NerEntityTypeSchema.safeParse('DATE').success).toBe(false);
+    expect(NerEntityTypeSchema.safeParse('UNKNOWN').success).toBe(false);
   });
 
   it('enforces NerWorkerRequestSchema text bounds (1..10_000)', () => {
@@ -213,5 +234,148 @@ describe('reconcileTier1AndTier2', () => {
     expect(result[0]?.status).toBe('tier2-only');
     expect(result[1]?.status).toBe('reclassified');
     expect(result[1]?.overlappingTier1Types).toEqual(['EMAIL']);
+  });
+
+  it('marks ADDR overlapping ADDRESS as confirmed', () => {
+    const tier1Tokens: PIITokenMap[] = [
+      {
+        token: '[ADDRESS_1]',
+        type: 'ADDRESS',
+        originalValue: 'Bahnhofstrasse 12, 8001 Zurich',
+        startIndex: 0,
+        endIndex: 30,
+      },
+    ];
+    const nerEntities: NerEntity[] = [
+      { type: 'ADDR', text: 'Bahnhofstrasse 12, 8001 Zurich', start: 0, end: 30, score: 0.94 },
+    ];
+
+    const result = reconcileTier1AndTier2(tier1Tokens, nerEntities);
+    expect(result[0]).toEqual({
+      entity: nerEntities[0],
+      semanticCategory: 'address',
+      status: 'confirmed',
+      overlappingTier1Types: ['ADDRESS'],
+      tier1Tokens: ['[ADDRESS_1]'],
+    });
+  });
+
+  it('marks ID overlapping NATIONAL_ID, IBAN, CUSTOMER_ID, or SECRET_KEY as confirmed', () => {
+    const tier1Tokens: PIITokenMap[] = [
+      {
+        token: '[NATIONAL_ID_1]',
+        type: 'NATIONAL_ID',
+        originalValue: '123456789',
+        startIndex: 0,
+        endIndex: 9,
+      },
+      {
+        token: '[IBAN_1]',
+        type: 'IBAN',
+        originalValue: 'DE89370400440532013000',
+        startIndex: 12,
+        endIndex: 34,
+      },
+      {
+        token: '[CUSTOMER_ID_1]',
+        type: 'CUSTOMER_ID',
+        originalValue: 'CUST-9942',
+        startIndex: 37,
+        endIndex: 46,
+      },
+      {
+        token: '[SECRET_KEY_1]',
+        type: 'SECRET_KEY',
+        originalValue: 'sk-test-12345',
+        startIndex: 49,
+        endIndex: 62,
+      },
+    ];
+    const nerEntities: NerEntity[] = [
+      { type: 'ID', text: '123456789', start: 0, end: 9, score: 0.88 },
+      { type: 'ID', text: 'DE89370400440532013000', start: 12, end: 34, score: 0.97 },
+      { type: 'ID', text: 'CUST-9942', start: 37, end: 46, score: 0.81 },
+      { type: 'ID', text: 'sk-test-12345', start: 49, end: 62, score: 0.79 },
+    ];
+
+    const result = reconcileTier1AndTier2(tier1Tokens, nerEntities);
+    for (const item of result) {
+      expect(item.semanticCategory).toBe('identifier');
+      expect(item.status).toBe('confirmed');
+    }
+    expect(result.map((item) => item.overlappingTier1Types)).toEqual([
+      ['NATIONAL_ID'],
+      ['IBAN'],
+      ['CUSTOMER_ID'],
+      ['SECRET_KEY'],
+    ]);
+  });
+
+  it('marks CONTACT overlapping EMAIL or PHONE as confirmed', () => {
+    const tier1Tokens: PIITokenMap[] = [
+      {
+        token: '[EMAIL_1]',
+        type: 'EMAIL',
+        originalValue: 'user@example.org',
+        startIndex: 0,
+        endIndex: 16,
+      },
+      {
+        token: '[PHONE_1]',
+        type: 'PHONE',
+        originalValue: '+49 30 123456',
+        startIndex: 20,
+        endIndex: 33,
+      },
+    ];
+    const nerEntities: NerEntity[] = [
+      { type: 'CONTACT', text: 'user@example.org', start: 0, end: 16, score: 0.95 },
+      { type: 'CONTACT', text: '+49 30 123456', start: 20, end: 33, score: 0.9 },
+    ];
+
+    const result = reconcileTier1AndTier2(tier1Tokens, nerEntities);
+    expect(result[0]).toMatchObject({
+      semanticCategory: 'contact',
+      status: 'confirmed',
+      overlappingTier1Types: ['EMAIL'],
+      tier1Tokens: ['[EMAIL_1]'],
+    });
+    expect(result[1]).toMatchObject({
+      semanticCategory: 'contact',
+      status: 'confirmed',
+      overlappingTier1Types: ['PHONE'],
+      tier1Tokens: ['[PHONE_1]'],
+    });
+  });
+
+  it('marks DATE, ADDR, ID, and CONTACT without Tier-1 overlap as tier2-only and non-matching overlaps as reclassified', () => {
+    const tier1Tokens: PIITokenMap[] = [
+      {
+        token: '[PERSON_1]',
+        type: 'PERSON',
+        originalValue: '1990-05-14',
+        startIndex: 0,
+        endIndex: 10,
+      },
+    ];
+    const nerEntities: NerEntity[] = [
+      { type: 'DATE', text: '2026-12-28', start: 15, end: 25, score: 0.86 },
+      { type: 'ADDR', text: 'Unter den Linden 1', start: 30, end: 48, score: 0.84 },
+      { type: 'ID', text: 'WVWZZZ1JZXW000001', start: 52, end: 69, score: 0.91 },
+      { type: 'CONTACT', text: '030 5551234', start: 72, end: 83, score: 0.77 },
+      { type: 'DATE', text: '1990-05-14', start: 0, end: 10, score: 0.92 },
+    ];
+
+    const result = reconcileTier1AndTier2(tier1Tokens, nerEntities);
+    expect(result[0]).toMatchObject({ semanticCategory: 'date', status: 'tier2-only' });
+    expect(result[1]).toMatchObject({ semanticCategory: 'address', status: 'tier2-only' });
+    expect(result[2]).toMatchObject({ semanticCategory: 'identifier', status: 'tier2-only' });
+    expect(result[3]).toMatchObject({ semanticCategory: 'contact', status: 'tier2-only' });
+    expect(result[4]).toMatchObject({
+      semanticCategory: 'date',
+      status: 'reclassified',
+      overlappingTier1Types: ['PERSON'],
+      tier1Tokens: ['[PERSON_1]'],
+    });
   });
 });
