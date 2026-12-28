@@ -1344,4 +1344,207 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       }
     });
   });
+
+  describe('Tier-1 Final Polish (Flight Numbers, DE Multi-Word Cities, Booking Refs, IPv4, General Dates, Lowercase Pronoun Guard)', () => {
+    it('excludes 1-4 digit flight numbers preceded by 2-letter uppercase IATA codes from PHONE', () => {
+      const flightInputs = [
+        'Flight LH 1348 departs at 14:20',
+        'Boarding BA 902 gate B12',
+        'Transfer LO 381 from terminal 1',
+        'Return leg SK 405 tomorrow',
+        'Connecting AF 1204 confirmed',
+      ];
+      for (const input of flightInputs) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'PHONE'),
+          `Unexpected PHONE for flight number in "${input}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Real phone numbers must still be masked as PHONE
+      const realPhone = 'Phone: +49 30 98765432';
+      const phoneRes = maskDeterministicPii(realPhone);
+      expect(phoneRes.tokens.some((t) => t.type === 'PHONE')).toBe(true);
+      expect(rehydrateTokens(phoneRes.sanitizedText, phoneRes.tokens)).toBe(realPhone);
+    });
+
+    it('captures German multi-word city names with geographic prepositions in ADDRESS', () => {
+      const cases = [
+        {
+          input: 'Adresse: Musterstraße 12, 60311 Frankfurt am Main.',
+          expected: 'Musterstraße 12, 60311 Frankfurt am Main',
+        },
+        {
+          input: 'Büro: Bertoldstraße 5, 79098 Freiburg im Breisgau.',
+          expected: 'Bertoldstraße 5, 79098 Freiburg im Breisgau',
+        },
+        {
+          input: 'Hotel: Marktplatz 1, 91541 Rothenburg ob der Tauber.',
+          expected: 'Marktplatz 1, 91541 Rothenburg ob der Tauber',
+        },
+        {
+          input: 'Lager: Hauptstraße 8, 63065 Offenbach am Main.',
+          expected: 'Hauptstraße 8, 63065 Offenbach am Main',
+        },
+        {
+          input: 'Praxis: Luisenstraße 2, 61348 Bad Homburg vor der Höhe.',
+          expected: 'Luisenstraße 2, 61348 Bad Homburg vor der Höhe',
+        },
+      ];
+
+      for (const { input, expected } of cases) {
+        const res = maskDeterministicPii(input);
+        const addrTokens = res.tokens.filter((t) => t.type === 'ADDRESS');
+        expect(
+          addrTokens.some((t) => t.originalValue === expected),
+          `Expected ADDRESS "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+    });
+
+    it('detects same-line labeled booking and reservation references as CUSTOMER_ID without crossing newlines', () => {
+      const positiveCases = [
+        { input: 'Booking Reference: PNR-X7K9M2', expected: 'PNR-X7K9M2' },
+        { input: 'Reservation Code=RES8421B', expected: 'RES8421B' },
+        { input: 'PNR: X7K9M2', expected: 'X7K9M2' },
+        { input: 'PNR Q4W8Z1', expected: 'Q4W8Z1' },
+        { input: 'Ticket code PNR-Q4W8Z1 issued', expected: 'PNR-Q4W8Z1' },
+        { input: 'Buchungscode: AB12CD', expected: 'AB12CD' },
+        { input: 'Reservierungsnummer: 882193', expected: '882193' },
+        { input: 'Nr rezerwacji: RW-449012', expected: 'RW-449012' },
+        { input: 'Kod rezerwacji=M9K3T7', expected: 'M9K3T7' },
+      ];
+
+      for (const { input, expected } of positiveCases) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === expected),
+          `Expected CUSTOMER_ID "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      // Cross-newline and non-numeric words must NOT match
+      for (const negative of [
+        'Booking Reference:\nX7K9M2',
+        'Buchungscode:\nAB12CD',
+        'PNR-ABCDEF',
+        'PNR is required',
+      ]) {
+        const res = maskDeterministicPii(negative);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID'),
+          `Unexpected CUSTOMER_ID in "${negative}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('detects valid IPv4 addresses as CUSTOMER_ID and rejects version strings and malformed octets', () => {
+      const positiveIps = [
+        { input: 'Client IP: 192.0.2.10 connected', expected: '192.0.2.10' },
+        { input: 'Remote host 198.51.100.24.', expected: '198.51.100.24' },
+        { input: 'Gateway 203.0.113.5:8080', expected: '203.0.113.5' },
+        { input: 'Internal node 10.0.0.1 active', expected: '10.0.0.1' },
+      ];
+
+      for (const { input, expected } of positiveIps) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID' && t.originalValue === expected),
+          `Expected IPv4 CUSTOMER_ID "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(res.tokens.some((t) => t.type === 'PHONE')).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      const falsePositives = [
+        'Release v2.4.18 deployed',
+        'Schema version 2.1.0 ready',
+        'Decimal sequence 1.2.3.4.5 invalid',
+        'Tag v1.2.3.4 archived',
+        'Bad octet 256.0.0.1 rejected',
+        'Out of range 999.1.1.1 ignored',
+        'Leading zero 192.0.02.1 ignored',
+      ];
+      for (const text of falsePositives) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'CUSTOMER_ID'),
+          `Unexpected CUSTOMER_ID in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('detects general same-line labeled dates as NATIONAL_ID while rejecting non-date prose and invalid dates', () => {
+      const positiveDates = [
+        { input: 'Check-In: 14.07.2026', expected: '14.07.2026' },
+        { input: 'Check-Out=18.07.2026', expected: '18.07.2026' },
+        { input: 'Mietbeginn: 01.09.2026', expected: '01.09.2026' },
+        { input: 'Vertragsbeginn 2026-01-01', expected: '2026-01-01' },
+        { input: 'Effective Date: 2026-03-15', expected: '2026-03-15' },
+        { input: 'Untersuchungsdatum: 12.11.2025', expected: '12.11.2025' },
+        { input: 'Termin: 20.06.2026', expected: '20.06.2026' },
+        { input: 'Departure: 2026-05-10', expected: '2026-05-10' },
+        { input: 'Arrival 15/05/2026', expected: '15/05/2026' },
+        { input: 'Data: 15.08.2026', expected: '15.08.2026' },
+        { input: 'Datum=2026-08-20', expected: '2026-08-20' },
+      ];
+
+      for (const { input, expected } of positiveDates) {
+        const res = maskDeterministicPii(input);
+        expect(
+          res.tokens.some((t) => t.type === 'NATIONAL_ID' && t.originalValue === expected),
+          `Expected NATIONAL_ID date "${expected}" in "${input}", got: ${JSON.stringify(res.tokens)}`,
+        ).toBe(true);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(input);
+      }
+
+      const negativeDates = [
+        'We updated the data model yesterday.',
+        'Datum: 31.02.2026',
+        'Check-Out:\n18.07.2026',
+        'Effective Date:\n2026-03-15',
+        'Termin: 32.01.2026',
+      ];
+      for (const text of negativeDates) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'NATIONAL_ID'),
+          `Unexpected NATIONAL_ID in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+      }
+    });
+
+    it('rejects Polish pronouns/demonstratives/conjunctions in the second token of lowercase z/ze PERSON matches', () => {
+      const falsePositives = [
+        'Wyślij z maila to test@example.com',
+        'To z systemem to działa poprawnie',
+        'Plik z linkiem to otwórz później',
+        'Sprawa z fakturą że nie doszła',
+        'Podróż z biletem czy bez',
+        'Problem z kodem ten błąd wraca',
+        'Płatność z kartą ta transakcja jest nowa',
+        'Dane z formularzem te pola są puste',
+      ];
+
+      for (const text of falsePositives) {
+        const res = maskDeterministicPii(text);
+        expect(
+          res.tokens.some((t) => t.type === 'PERSON'),
+          `Unexpected PERSON in "${text}": ${JSON.stringify(res.tokens)}`,
+        ).toBe(false);
+        expect(rehydrateTokens(res.sanitizedText, res.tokens)).toBe(text);
+      }
+
+      const validLowercase = 'spotkanie z janem kowalskim jutro';
+      const validRes = maskDeterministicPii(validLowercase);
+      expect(
+        validRes.tokens.some((t) => t.type === 'PERSON' && t.originalValue === 'janem kowalskim'),
+      ).toBe(true);
+      expect(rehydrateTokens(validRes.sanitizedText, validRes.tokens)).toBe(validLowercase);
+    });
+  });
 });
