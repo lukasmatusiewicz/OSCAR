@@ -1729,10 +1729,32 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
-  // 3d. Labeled Date of Birth (PL/DE/EN, same-line delimiter, never crossing \n)
-  const dobRegex =
-    /(?<![\p{L}\p{N}])(?:Geburtsdatum|Data[ \t]+urodzenia|Data[ \t]+ur\.?|Date[ \t]+of[ \t]+birth|DOB)(?:[ \t]*[:=][ \t]*|[ \t]+)(\d{1,2}[./]\d{1,2}[./]\d{4}|\d{4}-\d{2}-\d{2})(?![\p{L}\p{N}])/giu;
-  for (const m of normalized.matchAll(dobRegex)) {
+  // 3d. Labeled dates (DOB, travel, contract, medical, event; PL/DE/EN, same-line delimiter, never crossing \n)
+  const labeledDateLabels = [
+    'Geburtsdatum',
+    'Data[ \\t]+urodzenia',
+    'Data[ \\t]+ur\\.?',
+    'Date[ \\t]+of[ \\t]+birth',
+    'DOB',
+    'Check-?In(?:[ \\t]+Date)?',
+    'Check-?Out(?:[ \\t]+Date)?',
+    'Mietbeginn',
+    'Mietende',
+    'Vertragsbeginn',
+    'Vertragsende',
+    'Effective[ \\t]+Date',
+    'Untersuchungsdatum',
+    'Termin(?:datum)?',
+    'Departure(?:[ \\t]+Date)?',
+    'Arrival(?:[ \\t]+Date)?',
+    'Data',
+    'Datum',
+  ];
+  const labeledDateRegex = new RegExp(
+    `(?<![\\p{L}\\p{N}])(?:${labeledDateLabels.join('|')})(?:[ \\t]*[:=][ \\t]*|[ \\t]+)(\\d{1,2}[./]\\d{1,2}[./]\\d{4}|\\d{4}-\\d{2}-\\d{2})(?![\\p{L}\\p{N}])`,
+    'giu',
+  );
+  for (const m of normalized.matchAll(labeledDateRegex)) {
     if (m.index !== undefined && m[1] && isValidCalendarDate(m[1])) {
       const valStart = m.index + m[0].lastIndexOf(m[1]);
       pushMappedMatch('NATIONAL_ID', valStart, valStart + m[1].length);
@@ -2345,6 +2367,14 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     'Policy\\s+ID',
     'Policy\\s+Number',
     'Policy\\s+No\\.?',
+    'Booking[ \\t]+Reference',
+    'Reservation[ \\t]+Code',
+    'PNR',
+    'Buchungscode',
+    'Reservierungsnummer',
+    'Nr\\.?[ \\t]+rezerwacji',
+    'Numer[ \\t]+rezerwacji',
+    'Kod[ \\t]+rezerwacji',
   ];
 
   const customerLabelRegex = new RegExp(
@@ -2372,6 +2402,14 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       if (trimmed.length >= 5) {
         pushMappedMatch('CUSTOMER_ID', m.index, m.index + trimmed.length);
       }
+    }
+  }
+
+  // 5a. Prefixed alphanumeric booking references (e.g., PNR-X7K9M2)
+  const bookingRefPrefixRegex = /(?<![\p{L}\p{N}])PNR-[A-Z0-9]{4,12}(?![\p{L}\p{N}])/giu;
+  for (const m of normalized.matchAll(bookingRefPrefixRegex)) {
+    if (m.index !== undefined && /\d/.test(m[0])) {
+      pushMappedMatch('CUSTOMER_ID', m.index, m.index + m[0].length);
     }
   }
 
@@ -2418,6 +2456,18 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     }
   }
 
+  // 5e. Valid IPv4 addresses (each octet 0-255, strict boundaries rejecting version strings and 5-octet decimals)
+  const ipv4Octet = '(?:25[0-5]|2[0-4]\\d|1\\d\\d|[1-9]?\\d)';
+  const ipv4Regex = new RegExp(
+    `(?<![\\p{L}\\p{N}.])${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}\\.${ipv4Octet}(?![\\p{L}\\p{N}]|\\.\\d)`,
+    'gu',
+  );
+  for (const m of normalized.matchAll(ipv4Regex)) {
+    if (m.index !== undefined) {
+      pushMappedMatch('CUSTOMER_ID', m.index, m.index + m[0].length);
+    }
+  }
+
   // 5. EMAIL (Priority 5, Unicode-aware)
   const emailRegex =
     /(?<![\p{L}\p{N}])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/giu;
@@ -2448,6 +2498,14 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     if (ibanShapeSpans.some((span) => start < span.end && end > span.start)) return true;
 
     const hasExplicitPhoneCue = hasPhoneCueBefore(start) || /^\s*(?:\+|00)/.test(trimmed);
+
+    // Reject flight numbers (1-4 digits preceded on the same line by a 2-letter uppercase airline IATA designator + horizontal space)
+    if (!hasExplicitPhoneCue && /^\d{1,4}$/.test(trimmed)) {
+      const beforeFlight = normalized.slice(Math.max(0, start - 16), start);
+      if (/(?:^|[^\p{L}\p{N}])[A-Z]{2}[ \t]+$/u.test(beforeFlight)) {
+        return true;
+      }
+    }
 
     // Reject postal-code candidates (PL XX-XXX overlap, US ZIP+4 after state code, or 4-5 digit EU/DE PLZ/house number)
     if (!hasExplicitPhoneCue) {
@@ -2893,14 +2951,103 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
     return false;
   };
 
+  const lowercasePronounConjunctionGuard = new Set([
+    'to',
+    'ta',
+    'ten',
+    'te',
+    'tę',
+    'tą',
+    'tej',
+    'tym',
+    'tego',
+    'tych',
+    'temu',
+    'tam',
+    'taki',
+    'taka',
+    'takie',
+    'że',
+    'żeby',
+    'czy',
+    'ale',
+    'lecz',
+    'więc',
+    'gdy',
+    'gdyż',
+    'ponieważ',
+    'bo',
+    'jeśli',
+    'jeżeli',
+    'choć',
+    'chociaż',
+    'jak',
+    'jaki',
+    'jaka',
+    'jakie',
+    'kto',
+    'co',
+    'gdzie',
+    'kiedy',
+    'nie',
+    'tak',
+    'już',
+    'też',
+    'także',
+    'tylko',
+    'nawet',
+    'jeszcze',
+    'może',
+    'jest',
+    'są',
+    'był',
+    'była',
+    'było',
+    'były',
+    'będzie',
+    'ma',
+    'mają',
+    'niech',
+    'on',
+    'ona',
+    'ono',
+    'oni',
+    'one',
+    'ich',
+    'im',
+    'go',
+    'ją',
+    'je',
+    'mu',
+    'jej',
+    'mi',
+    'ci',
+    'się',
+    'sobie',
+    'swój',
+    'swoja',
+    'swoje',
+    'nasz',
+    'wasz',
+    'mój',
+    'twój',
+  ]);
+
   const tryAddPrepositionPersonMatch = (
     fullMatch: string,
     capturedGroup: string,
     matchIndex: number,
     filterParticles: boolean,
     isLowercaseEnglish = false,
+    isLowercasePreposition = false,
   ): void => {
     const candidateWords = capturedGroup.split(/[ \t]+/);
+    if (isLowercasePreposition && candidateWords.length >= 2) {
+      const secondLower = candidateWords[1].toLowerCase().replace(/[.,]/g, '');
+      if (lowercasePronounConjunctionGuard.has(secondLower)) {
+        return;
+      }
+    }
     while (candidateWords.length > 1) {
       const lastWord = candidateWords[candidateWords.length - 1].toLowerCase().replace(/[.,]/g, '');
       if (TEMPORAL_STOP_WORDS.has(lastWord) || EXCLUDED_NAME_WORDS.has(lastWord)) {
@@ -2975,7 +3122,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   for (const { regex, isEnglish } of lowercasePrepositionPatterns) {
     for (const m of normalized.matchAll(regex)) {
       if (m.index !== undefined && m[1]) {
-        tryAddPrepositionPersonMatch(m[0], m[1], m.index, false, isEnglish);
+        tryAddPrepositionPersonMatch(m[0], m[1], m.index, false, isEnglish, true);
       }
     }
   }
@@ -3130,6 +3277,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   // 9. ADDRESS (Priority 9)
+  const geoCityPrep = '(?:an[ \\t]+der|in[ \\t]+der|vor[ \\t]+de[mr]|ob[ \\t]+der|am|im|bei|auf)';
   const cityPattern = `${U_LEFT}(?:${INTERNATIONAL_CITIES.join('|')})(?!\\p{L})`;
 
   const streetPrefixWords = [
@@ -3199,8 +3347,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   ];
   const streetPostfixes = streetPostfixWords.join('|');
 
-  const postalCitySuffix =
-    "(?:[ \\t]*,[ \\t]*(?:\\d{2}-\\d{3}|\\d{4,5})[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+\\p{Lu}[\\p{L}'-]+){0,2})?";
+  const postalCitySuffix = `(?:[ \\t]*,[ \\t]*(?:\\d{2}-\\d{3}|\\d{4,5})[ \\t]+\\p{Lu}[\\p{L}'-]+(?:[ \\t]+(?:${geoCityPrep}[ \\t]+)?\\p{Lu}[\\p{L}'-]+){0,2})?`;
   const usUnitSuffix =
     '(?:[ \\t]*,[ \\t]*(?:Apt|Apartment|Suite|Ste|Unit|#)\\.?[ \\t]+[A-Za-z0-9-]+)?';
   const usCityStateZip =
