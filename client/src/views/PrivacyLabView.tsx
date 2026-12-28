@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   maskDeterministicPii,
   reconcileTier1AndTier2,
@@ -35,6 +35,8 @@ const CATEGORY_LABELS: Record<PIIType, string> = PII_CATEGORIES.reduce(
   },
   {} as Record<PIIType, string>,
 );
+
+const TIER2_DEBOUNCE_MS = 600;
 
 const ML_TOKEN_PATTERN = /\[ML_(?:PER|LOC|ORG|ADDR|DATE|ID|CONTACT|MISC)_\d+\]/g;
 const COMBINED_TOKEN_PATTERN = new RegExp(
@@ -283,7 +285,8 @@ function getReconciliationBadgeStyle(status: NerReconciliationStatus): React.CSS
  * Local-only side-by-side Privacy Lab inspector.
  * Executes Tier-1 deterministic PII detection and round-trip rehydration purely in browser memory
  * with zero automatic network calls, zero persistence, and zero session-key requirements.
- * Optional Tier-2 ONNX NER inspection runs only on explicit user click when configured.
+ * Optional Tier-2 ONNX NER inspection runs automatically when the top toggle switch is ON
+ * (debounced on input changes) and only when configured via `VITE_NER_WORKER_URL`.
  */
 export const PrivacyLabView: React.FC = () => {
   const [inputText, setInputText] = useState<string>('');
@@ -293,21 +296,30 @@ export const PrivacyLabView: React.FC = () => {
   const [tier2Result, setTier2Result] = useState<NerWorkerResponse | null>(null);
   const [tier2Error, setTier2Error] = useState<string | null>(null);
   const tier2AbortRef = useRef<AbortController | null>(null);
+  const tier2DebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const nerWorkerConfigured = isNerWorkerConfigured();
 
-  const abortInFlightTier2 = () => {
+  const clearTier2Debounce = useCallback(() => {
+    if (tier2DebounceRef.current !== null) {
+      clearTimeout(tier2DebounceRef.current);
+      tier2DebounceRef.current = null;
+    }
+  }, []);
+
+  const abortInFlightTier2 = useCallback(() => {
+    clearTier2Debounce();
     if (tier2AbortRef.current) {
       tier2AbortRef.current.abort();
       tier2AbortRef.current = null;
     }
-  };
+  }, [clearTier2Debounce]);
 
   useEffect(() => {
     return () => {
       abortInFlightTier2();
     };
-  }, []);
+  }, [abortInFlightTier2]);
 
   const result = useMemo(() => maskDeterministicPii(inputText), [inputText]);
 
@@ -392,25 +404,8 @@ export const PrivacyLabView: React.FC = () => {
 
   const isExactRoundTrip = rehydratedText === inputText;
 
-  const handleInputChange = (nextValue: string) => {
-    abortInFlightTier2();
-    setTier2Loading(false);
-    setTier2Result(null);
-    setTier2Error(null);
-    setInputText(nextValue);
-  };
-
-  const handleClear = () => {
-    abortInFlightTier2();
-    setTier2Loading(false);
-    setTier2Result(null);
-    setTier2Error(null);
-    setInputText('');
-    setShowRehydration(false);
-  };
-
-  const handleCheckTier2 = async () => {
-    if (!nerWorkerConfigured || inputText.trim().length === 0) {
+  const runTier2Analysis = async (textToAnalyze: string) => {
+    if (!nerWorkerConfigured || textToAnalyze.trim().length === 0) {
       return;
     }
 
@@ -423,7 +418,7 @@ export const PrivacyLabView: React.FC = () => {
     setTier2Result(null);
 
     try {
-      const response = await analyzeWithTier2Ner(inputText, { signal: controller.signal });
+      const response = await analyzeWithTier2Ner(textToAnalyze, { signal: controller.signal });
       if (tier2AbortRef.current === controller && !controller.signal.aborted) {
         setTier2Result(response);
       }
@@ -446,6 +441,30 @@ export const PrivacyLabView: React.FC = () => {
     }
   };
 
+  const handleInputChange = (nextValue: string) => {
+    abortInFlightTier2();
+    setTier2Loading(false);
+    setTier2Result(null);
+    setTier2Error(null);
+    setInputText(nextValue);
+
+    if (tier2Enabled && nerWorkerConfigured && nextValue.trim().length > 0) {
+      tier2DebounceRef.current = setTimeout(() => {
+        tier2DebounceRef.current = null;
+        void runTier2Analysis(nextValue);
+      }, TIER2_DEBOUNCE_MS);
+    }
+  };
+
+  const handleClear = () => {
+    abortInFlightTier2();
+    setTier2Loading(false);
+    setTier2Result(null);
+    setTier2Error(null);
+    setInputText('');
+    setShowRehydration(false);
+  };
+
   const handleToggleTier2 = () => {
     if (!nerWorkerConfigured) {
       return;
@@ -460,7 +479,7 @@ export const PrivacyLabView: React.FC = () => {
     }
     setTier2Enabled(true);
     if (inputText.trim().length > 0) {
-      void handleCheckTier2();
+      void runTier2Analysis(inputText);
     }
   };
 
@@ -580,6 +599,59 @@ export const PrivacyLabView: React.FC = () => {
             >
               Apply Tier-2 (GLiNER ONNX)
             </label>
+            {tier2Loading && (
+              <span
+                role="status"
+                aria-live="polite"
+                data-testid="tier2-toggle-loading"
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.35rem',
+                  fontSize: '0.75rem',
+                  fontWeight: 600,
+                  padding: '0.15rem 0.5rem',
+                  borderRadius: '9999px',
+                  backgroundColor: 'var(--oscar-info-bg)',
+                  border: '1px solid var(--oscar-info-border)',
+                  color: 'var(--oscar-info-text)',
+                }}
+              >
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  aria-hidden="true"
+                  style={{ flexShrink: 0 }}
+                >
+                  <circle
+                    cx="12"
+                    cy="12"
+                    r="9"
+                    stroke="currentColor"
+                    strokeOpacity="0.25"
+                    strokeWidth="3"
+                  />
+                  <path
+                    d="M21 12a9 9 0 0 0-9-9"
+                    stroke="currentColor"
+                    strokeWidth="3"
+                    strokeLinecap="round"
+                  >
+                    <animateTransform
+                      attributeName="transform"
+                      type="rotate"
+                      from="0 12 12"
+                      to="360 12 12"
+                      dur="0.8s"
+                      repeatCount="indefinite"
+                    />
+                  </path>
+                </svg>
+                Analyzing…
+              </span>
+            )}
             {!nerWorkerConfigured && (
               <span
                 data-testid="tier2-toggle-disabled-note"
@@ -616,7 +688,8 @@ export const PrivacyLabView: React.FC = () => {
           Automatic inspection runs locally in browser memory using the Tier-1 rule-based detector
           only (zero automatic network requests, zero persistence). Lowercase names and standalone
           first names without context may not be caught; optional Tier-2 GLiNER multilingual
-          zero-shot ONNX NER (v2.0) runs only when explicitly requested below and configured.
+          zero-shot ONNX NER (v2.0) runs only when the Tier-2 toggle above is enabled and
+          configured.
         </div>
       </header>
 
@@ -1160,37 +1233,6 @@ export const PrivacyLabView: React.FC = () => {
                 Cancel
               </button>
             )}
-            <button
-              type="button"
-              data-testid="tier2-ner-check-btn"
-              onClick={() => {
-                void handleCheckTier2();
-              }}
-              disabled={!nerWorkerConfigured || tier2Loading || inputText.trim().length === 0}
-              style={{
-                padding: '0.45rem 0.9rem',
-                fontSize: '0.875rem',
-                fontWeight: 600,
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-primary-active)',
-                backgroundColor:
-                  !nerWorkerConfigured || tier2Loading || inputText.trim().length === 0
-                    ? 'var(--oscar-surface-muted)'
-                    : 'var(--oscar-primary)',
-                color:
-                  !nerWorkerConfigured || tier2Loading || inputText.trim().length === 0
-                    ? 'var(--oscar-text-muted)'
-                    : 'var(--oscar-primary-text)',
-                cursor:
-                  !nerWorkerConfigured || tier2Loading || inputText.trim().length === 0
-                    ? 'not-allowed'
-                    : 'pointer',
-                opacity:
-                  !nerWorkerConfigured || tier2Loading || inputText.trim().length === 0 ? 0.65 : 1,
-              }}
-            >
-              Check with Tier-2 (ONNX NER)
-            </button>
           </div>
         </div>
 
