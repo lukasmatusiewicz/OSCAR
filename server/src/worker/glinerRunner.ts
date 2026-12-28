@@ -1,13 +1,17 @@
-import { existsSync } from 'node:fs';
-import { mkdir, writeFile } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
+import { lstatSync } from 'node:fs';
+import { mkdir, open, rename, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { DEFAULT_NER_CONFIDENCE_THRESHOLD, NER_ENTITY_LABELS } from '@oscar/shared';
 
 export const DEFAULT_GLINER_MODEL_ID = 'onnx-community/gliner_multi-v2.1';
 export const DEFAULT_GLINER_MAX_WIDTH = 12;
+export const MAX_GLINER_MODEL_BYTES = 1_024 * 1_024 * 1_024;
 
 const MODEL_CANDIDATES = ['onnx/model_quantized.onnx', 'onnx/model.onnx'] as const;
 const UNICODE_WORD_PATTERN = /[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)*|\S/gu;
+const SAFE_MODEL_ID_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const HUGGINGFACE_ORIGIN = 'https://huggingface.co';
 
 export interface GlinerTokenizerLike {
   encode(text: string): number[];
@@ -275,20 +279,41 @@ export function decodeGlinerLogits(
   return candidates;
 }
 
-function toSafeModelDirName(modelId: string): string {
-  const normalized = modelId.trim().replace(/[^a-zA-Z0-9._/-]/g, '_');
-  return normalized
-    .split('/')
-    .filter((segment) => segment.length > 0 && segment !== '.' && segment !== '..')
-    .join(path.sep);
+function validateSafeModelId(modelId: string): { owner: string; repo: string } {
+  const trimmed = modelId.trim();
+  if (!SAFE_MODEL_ID_REGEX.test(trimmed)) {
+    throw new Error(
+      `Invalid GLiNER modelId "${modelId}": expected strict "owner/repo" format using [A-Za-z0-9_.-].`,
+    );
+  }
+  const [owner, repo] = trimmed.split('/');
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+    throw new Error(`Invalid GLiNER modelId "${modelId}": path traversal segments are forbidden.`);
+  }
+  return { owner, repo };
+}
+
+function assertPathWithinCacheDir(resolvedCacheDir: string, resolvedTargetPath: string): void {
+  if (!resolvedTargetPath.startsWith(resolvedCacheDir + path.sep)) {
+    throw new Error('Resolved GLiNER model path escapes the configured cache directory.');
+  }
 }
 
 function resolveCachedModelPath(modelId: string, cacheDir: string): string | null {
-  const modelDir = path.join(cacheDir, toSafeModelDirName(modelId));
+  const { owner, repo } = validateSafeModelId(modelId);
+  const resolvedCacheDir = path.resolve(cacheDir);
+  const modelDir = path.join(resolvedCacheDir, owner, repo);
+
   for (const relPath of MODEL_CANDIDATES) {
-    const fullPath = path.join(modelDir, relPath);
-    if (existsSync(fullPath)) {
-      return fullPath;
+    const resolvedTargetPath = path.resolve(modelDir, relPath);
+    assertPathWithinCacheDir(resolvedCacheDir, resolvedTargetPath);
+    try {
+      const stat = lstatSync(resolvedTargetPath);
+      if (stat.isFile() && !stat.isSymbolicLink()) {
+        return resolvedTargetPath;
+      }
+    } catch {
+      // Cache miss or unreadable entry; continue checking candidates.
     }
   }
   return null;
@@ -296,7 +321,13 @@ function resolveCachedModelPath(modelId: string, cacheDir: string): string | nul
 
 /**
  * Downloads the quantized GLiNER ONNX model (`onnx/model_quantized.onnx`, falling back to
- * `onnx/model.onnx`) into `<cacheDir>/<safeModelId>/onnx/...` when `allowRemoteModels` is `true`.
+ * `onnx/model.onnx`) into `<cacheDir>/<owner>/<repo>/onnx/...` when `allowRemoteModels` is `true`.
+ *
+ * Security controls:
+ * - Strictly validates `modelId` against `^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$` before cache or network access.
+ * - Restricts downloads to `https://huggingface.co` origin only.
+ * - Bounds both declared `Content-Length` and actual body size to `maxBytes` (default 1 GiB).
+ * - Writes via exclusive (`wx`, mode `0o600`) random temp file inside a `0o700` directory and atomically renames.
  *
  * Returns the local filesystem path to the cached model file.
  */
@@ -304,9 +335,18 @@ export async function downloadGlinerModelFiles(options: {
   modelId: string;
   cacheDir: string;
   allowRemoteModels: boolean;
+  maxBytes?: number;
   fetchImpl?: typeof fetch;
 }): Promise<string> {
-  const { modelId, cacheDir, allowRemoteModels, fetchImpl = fetch } = options;
+  const {
+    modelId,
+    cacheDir,
+    allowRemoteModels,
+    maxBytes = MAX_GLINER_MODEL_BYTES,
+    fetchImpl = fetch,
+  } = options;
+
+  const { owner, repo } = validateSafeModelId(modelId);
 
   const existing = resolveCachedModelPath(modelId, cacheDir);
   if (existing) {
@@ -319,26 +359,72 @@ export async function downloadGlinerModelFiles(options: {
     );
   }
 
-  const encodedModelPath = modelId
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const modelDir = path.join(cacheDir, toSafeModelDirName(modelId));
+  const resolvedCacheDir = path.resolve(cacheDir);
+  const modelDir = path.join(resolvedCacheDir, owner, repo);
+  const encodedModelPath = `${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 
   let lastStatus = 0;
   for (const relPath of MODEL_CANDIDATES) {
-    const url = `https://huggingface.co/${encodedModelPath}/resolve/main/${relPath}`;
-    const response = await fetchImpl(url);
+    const parsedUrl = new URL(`${HUGGINGFACE_ORIGIN}/${encodedModelPath}/resolve/main/${relPath}`);
+    if (parsedUrl.origin !== HUGGINGFACE_ORIGIN) {
+      throw new Error(
+        `Refusing to download GLiNER model from unexpected origin: ${parsedUrl.origin}`,
+      );
+    }
+
+    const response = await fetchImpl(parsedUrl.toString());
     if (response.ok) {
-      const targetPath = path.join(modelDir, relPath);
-      await mkdir(path.dirname(targetPath), { recursive: true });
+      const contentLengthHeader = response.headers.get('content-length');
+      if (contentLengthHeader !== null && contentLengthHeader.trim() !== '') {
+        const declaredBytes = Number(contentLengthHeader);
+        if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+          throw new Error(
+            `GLiNER model download rejected: Content-Length ${declaredBytes} exceeds limit of ${maxBytes} bytes.`,
+          );
+        }
+      }
+
       const buffer = Buffer.from(await response.arrayBuffer());
-      await writeFile(targetPath, buffer);
-      return targetPath;
+      if (buffer.byteLength > maxBytes) {
+        throw new Error(
+          `GLiNER model download rejected: payload size ${buffer.byteLength} exceeds limit of ${maxBytes} bytes.`,
+        );
+      }
+
+      const resolvedTargetPath = path.resolve(modelDir, relPath);
+      assertPathWithinCacheDir(resolvedCacheDir, resolvedTargetPath);
+
+      const targetDir = path.dirname(resolvedTargetPath);
+      await mkdir(targetDir, { recursive: true, mode: 0o700 });
+
+      const tempPath = path.join(
+        targetDir,
+        `.${path.basename(resolvedTargetPath)}.${randomBytes(12).toString('hex')}.tmp`,
+      );
+      let tempCreated = false;
+      try {
+        const handle = await open(tempPath, 'wx', 0o600);
+        tempCreated = true;
+        try {
+          await handle.writeFile(buffer);
+        } finally {
+          await handle.close();
+        }
+        await rename(tempPath, resolvedTargetPath);
+      } catch (err) {
+        if (tempCreated) {
+          await unlink(tempPath).catch(() => undefined);
+        }
+        throw err;
+      }
+
+      return resolvedTargetPath;
     }
     lastStatus = response.status;
     if (response.status !== 404) {
-      throw new Error(`Failed to download GLiNER model from ${url}: HTTP ${response.status}`);
+      throw new Error(
+        `Failed to download GLiNER model from ${parsedUrl.toString()}: HTTP ${response.status}`,
+      );
     }
   }
 

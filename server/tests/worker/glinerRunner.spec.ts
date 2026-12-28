@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs';
+import { existsSync, readdirSync, statSync } from 'node:fs';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,7 @@ import {
   decodeGlinerLogits,
   DEFAULT_GLINER_MAX_WIDTH,
   DEFAULT_GLINER_MODEL_ID,
+  MAX_GLINER_MODEL_BYTES,
   downloadGlinerModelFiles,
   encodeGlinerInputs,
   sigmoid,
@@ -64,9 +65,10 @@ vi.mock('onnxruntime-node', () => ({
 }));
 
 describe('glinerRunner pure helpers', () => {
-  it('exports default model id and max width constants', () => {
+  it('exports default model id, max width, and max model bytes constants', () => {
     expect(DEFAULT_GLINER_MODEL_ID).toBe('onnx-community/gliner_multi-v2.1');
     expect(DEFAULT_GLINER_MAX_WIDTH).toBe(12);
+    expect(MAX_GLINER_MODEL_BYTES).toBe(1_024 * 1_024 * 1_024);
   });
 
   it('tokenizes Unicode words across PL/DE/FR/EN diacritics while preserving offsets', () => {
@@ -306,6 +308,74 @@ describe('downloadGlinerModelFiles & createGlinerRunner', () => {
     });
     expect(cachedPath).toBe(downloadedPath);
     expect(noFetch).not.toHaveBeenCalled();
+
+    // Atomic write leaves no .tmp files and uses 0o600 on POSIX
+    const entries = readdirSync(path.dirname(downloadedPath));
+    expect(entries.some((entry) => entry.endsWith('.tmp'))).toBe(false);
+    if (process.platform !== 'win32') {
+      expect(statSync(downloadedPath).mode & 0o777).toBe(0o600);
+    }
+  });
+
+  it('rejects invalid modelId values before calling fetchImpl', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'oscar-gliner-invalid-'));
+    tempDirs.push(dir);
+    const fetchSpy = vi.fn<typeof fetch>();
+
+    for (const invalidModelId of [
+      '../evil/model',
+      'no-slash',
+      'a/b/c',
+      'bad id/name',
+      './model',
+      'owner/..',
+      'owner/.',
+    ]) {
+      await expect(
+        downloadGlinerModelFiles({
+          modelId: invalidModelId,
+          cacheDir: dir,
+          allowRemoteModels: true,
+          fetchImpl: fetchSpy,
+        }),
+      ).rejects.toThrow(/Invalid GLiNER modelId/);
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects oversized Content-Length and oversized body without writing files or .tmp artifacts', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'oscar-gliner-size-'));
+    tempDirs.push(dir);
+    const modelId = 'onnx-community/size-test';
+
+    // Oversized declared Content-Length
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        maxBytes: 10,
+        fetchImpl: async () =>
+          new Response(new Uint8Array(4), {
+            status: 200,
+            headers: { 'content-length': '1024' },
+          }),
+      }),
+    ).rejects.toThrow(/Content-Length 1024 exceeds limit of 10/);
+
+    // Oversized actual body without Content-Length header
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        maxBytes: 10,
+        fetchImpl: async () => new Response(new Uint8Array(25), { status: 200 }),
+      }),
+    ).rejects.toThrow(/payload size 25 exceeds limit of 10/);
+
+    expect(readdirSync(dir)).toEqual([]);
   });
 
   it('runs inference with the exact 6-tensor ONNX contract using injected dependencies', async () => {
