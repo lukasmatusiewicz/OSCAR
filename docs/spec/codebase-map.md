@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-28`
-- **Branch / Baseline:** `feat/v2.0-tier1-complete-tier2-switch-and-10doc-e2e`
+- **Branch / Baseline:** `fix/v2.0-final-tier1-polish`
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=24.12.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -67,7 +67,7 @@ OSCAR/
 │       ├── DeterministicFallbackExtractor.ts     # Shared offline rule-based extractor and command/bullet cleaners
 │       ├── LinguisticNormalizer.ts               # Deterministic PL/DE/EN name & address lemmatization
 │       ├── NerReconciler.ts                      # Tier-1 vs Tier-2 GLiNER NER reconciliation helper across 8 entity types (PER, LOC, ORG, ADDR, DATE, ID, CONTACT, MISC)
-│       ├── PiiDetector.ts                        # Shared deterministic 3-tier PII detection (libphonenumber-js PHONE with street-number/ZIP+4 exclusions, generalized HEALTH_DATA & CUSTOMER_ID, labeled DOB/VIN/FIN/License Plate/Policy ID/HSN/TSN, expanded EN/DE/PL labeled PERSON triggers, institutional/corporate/preposition guards, initialed names, expanded DE street suffixes, US/EN street/unit/ZIP+4 addresses), validators, and rehydration
+│       ├── PiiDetector.ts                        # Shared deterministic 3-tier PII detection (libphonenumber-js PHONE with street-number/ZIP+4 & IATA flight-number exclusions, generalized HEALTH_DATA & CUSTOMER_ID, labeled DOB/VIN/FIN/License Plate/Policy ID/HSN/TSN, booking/PNR refs & valid IPv4 -> CUSTOMER_ID, general labeled calendar dates via isValidCalendarDate() -> NATIONAL_ID, expanded EN/DE/PL labeled PERSON triggers, institutional/corporate/preposition & z/ze pronoun guards, initialed names, expanded DE street suffixes with multi-word city prepositions, US/EN street/unit/ZIP+4 addresses), validators, and rehydration
 │       └── TemporalResolver.ts                   # Relative date/time parsing and TEMPORAL_STOP_WORDS set
 ├── server/                                       # Node.js + Express 5 + TypeScript backend gateway
 │   ├── .prettierrc                               # Server Prettier formatting rules (endOfLine: auto)
