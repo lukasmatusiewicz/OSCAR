@@ -281,7 +281,7 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent(
       'Xenova/bert-base-multilingual-cased-ner-hrl',
     );
-    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent('215 ms');
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent('0.2 s');
 
     expect(screen.getByTestId('tier1-comparison-column')).toHaveTextContent('Tier-1 (Rule-Based)');
     const tier2Col = screen.getByTestId('tier2-comparison-column');
@@ -384,5 +384,114 @@ describe('PrivacyLabView (100% Local Side-by-Side Inspector)', () => {
     });
 
     expect(analyzeSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('renders Tier-1 10-Category PII Counter Breakdown above Input Text in DOM order', () => {
+    render(<PrivacyLabView />);
+
+    const breakdownSection = screen.getByTestId('tier1-breakdown-section');
+    const input = screen.getByTestId('privacy-lab-input');
+
+    expect(breakdownSection).toHaveTextContent(
+      'Tier-1 (Rule-Based) — 10-Category PII Counter Breakdown',
+    );
+    const position = breakdownSection.compareDocumentPosition(input);
+    expect(Boolean(position & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
+  });
+
+  it.each([
+    { durationMs: 16075, expected: '16.1 s' },
+    { durationMs: 420, expected: '0.4 s' },
+    { durationMs: 30, expected: '< 0.1 s' },
+  ])('formats Tier-2 durationMs=$durationMs as "$expected"', async ({ durationMs, expected }) => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+    vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockResolvedValueOnce({
+      entities: [],
+      modelId: 'onnx-community/gliner_multi-v2.1',
+      durationMs,
+    });
+
+    render(<PrivacyLabView />);
+
+    fireEvent.change(screen.getByTestId('privacy-lab-input'), {
+      target: { value: 'Sample input text.' },
+    });
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-metadata')).toBeInTheDocument();
+    });
+
+    expect(screen.getByTestId('tier2-ner-metadata')).toHaveTextContent(`Duration: ${expected}`);
+  });
+
+  it('renders GLiNER zero-shot entity categories (ADDR, DATE, ID, CONTACT) with reconciliation status and confidence', async () => {
+    vi.stubEnv('VITE_NER_WORKER_URL', 'https://ner-worker.example.com');
+
+    const sample =
+      'Mail to Berliner Strasse 123 on 2026-05-01, ID DE89370400440532013000, email alice@example.com.';
+    const addrStart = sample.indexOf('Berliner Strasse 123');
+    const dateStart = sample.indexOf('2026-05-01');
+    const idStart = sample.indexOf('DE89370400440532013000');
+    const contactStart = sample.indexOf('alice@example.com');
+
+    vi.spyOn(nerWorkerClient, 'analyzeWithTier2Ner').mockResolvedValueOnce({
+      entities: [
+        {
+          type: 'ADDR',
+          text: 'Berliner Strasse 123',
+          start: addrStart,
+          end: addrStart + 20,
+          score: 0.92,
+        },
+        { type: 'DATE', text: '2026-05-01', start: dateStart, end: dateStart + 10, score: 0.87 },
+        {
+          type: 'ID',
+          text: 'DE89370400440532013000',
+          start: idStart,
+          end: idStart + 22,
+          score: 0.99,
+        },
+        {
+          type: 'CONTACT',
+          text: 'alice@example.com',
+          start: contactStart,
+          end: contactStart + 17,
+          score: 0.96,
+        },
+      ],
+      modelId: 'onnx-community/gliner_multi-v2.1',
+      durationMs: 1250,
+    });
+
+    render(<PrivacyLabView />);
+
+    expect(screen.getByTestId('tier2-ner-section')).toHaveTextContent(
+      /GLiNER multilingual zero-shot ONNX NER/i,
+    );
+
+    fireEvent.change(screen.getByTestId('privacy-lab-input'), { target: { value: sample } });
+    fireEvent.click(screen.getByTestId('tier2-ner-check-btn'));
+
+    await waitFor(() => {
+      expect(screen.getByTestId('tier2-ner-results')).toBeInTheDocument();
+    });
+
+    const tier2Col = screen.getByTestId('tier2-comparison-column');
+    expect(tier2Col).toHaveTextContent('GLiNER Zero-Shot NER');
+    expect(tier2Col).toHaveTextContent('ADDR');
+    expect(tier2Col).toHaveTextContent('address');
+    expect(tier2Col).toHaveTextContent('92%');
+    expect(tier2Col).toHaveTextContent('DATE');
+    expect(tier2Col).toHaveTextContent('date');
+    expect(tier2Col).toHaveTextContent('tier2-only');
+    expect(tier2Col).toHaveTextContent('87%');
+    expect(tier2Col).toHaveTextContent('ID');
+    expect(tier2Col).toHaveTextContent('identifier');
+    expect(tier2Col).toHaveTextContent('confirmed');
+    expect(tier2Col).toHaveTextContent('99%');
+    expect(tier2Col).toHaveTextContent('CONTACT');
+    expect(tier2Col).toHaveTextContent('contact');
+    expect(tier2Col).toHaveTextContent('96%');
   });
 });
