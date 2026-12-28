@@ -1,15 +1,22 @@
 import React, { useCallback, useState } from 'react';
-import type {
-  ChunkSearchResult,
-  DocumentChunk,
-  DocumentIndex,
-  DocumentMetadataPayload,
-  EncryptedDocumentEntity,
+import {
+  RAG_MAX_CHUNK_TEXT_LENGTH,
+  RAG_MAX_QUESTION_LENGTH,
+  type ChunkSearchResult,
+  type DocumentChunk,
+  type DocumentIndex,
+  type DocumentMetadataPayload,
+  type EncryptedDocumentEntity,
+  type RagAskResponse,
+  type VisionPageResponse,
 } from '@oscar/shared';
 import { DocumentIndexCache } from '../../services/DocumentIndexCache';
 import { EpubParserService } from '../../services/EpubParserService';
 import { searchChunksBm25 } from '../../services/LocalBm25Search';
 import { PdfParserService } from '../../services/PdfParserService';
+import { analyzeVisionPage, askGroundedRag } from '../../services/RagClient';
+
+const MAX_RAG_EXCERPTS = 5;
 
 export interface VaultSearchPanelProps {
   hasActiveKey: boolean;
@@ -17,6 +24,12 @@ export interface VaultSearchPanelProps {
   decryptedMetadata: Record<string, DocumentMetadataPayload>;
   decryptDocumentBytes: (docId: string) => Promise<Uint8Array>;
   onOpenDocument: (docId: string, title: string, mimeType: string, fileName?: string) => void;
+}
+
+interface PendingVisionTarget {
+  docId: string;
+  documentTitle: string;
+  pageNumber: number;
 }
 
 function isFreshIndex(cached: DocumentIndex | null, docUpdatedAt: string): cached is DocumentIndex {
@@ -29,10 +42,33 @@ function isFreshIndex(cached: DocumentIndex | null, docUpdatedAt: string): cache
   return cachedTime >= docTime;
 }
 
+function formatLocationLabel(
+  chapterTitle: string | undefined,
+  pageNumber: number | undefined,
+  paragraphIndex: number,
+): string {
+  if (chapterTitle) {
+    return `${chapterTitle} • ¶${paragraphIndex + 1}`;
+  }
+  if (pageNumber !== undefined) {
+    return `Page ${pageNumber} • ¶${paragraphIndex + 1}`;
+  }
+  return `¶${paragraphIndex + 1}`;
+}
+
+function isPdfDocument(meta: DocumentMetadataPayload | undefined, chunk: DocumentChunk): boolean {
+  if (meta) {
+    return meta.mimeType === 'application/pdf' || meta.fileName.toLowerCase().endsWith('.pdf');
+  }
+  return chunk.pageNumber !== undefined;
+}
+
 /**
- * Local Zero-Knowledge Document Content Search Panel (Step A1).
+ * Local Zero-Knowledge Document Content Search Panel (Step A1 + Step A2).
  * Lazily decrypts, parses (EPUB / PDF), caches AES-256-GCM encrypted chunks
  * in IndexedDB, and ranks results client-side with BM25.
+ * Optionally sends only the top 3–5 matched excerpts to POST /api/rag/ask
+ * or a single explicitly consented PDF page image to POST /api/rag/vision-page.
  */
 export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
   hasActiveKey,
@@ -49,6 +85,17 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
   const [results, setResults] = useState<ChunkSearchResult[]>([]);
   const [hasRunSearch, setHasRunSearch] = useState(false);
 
+  // Strict Grounded RAG state
+  const [isAskingRag, setIsAskingRag] = useState(false);
+  const [ragResponse, setRagResponse] = useState<RagAskResponse | null>(null);
+  const [ragError, setRagError] = useState<string | null>(null);
+
+  // Per-page Vision consent + result state
+  const [visionConsentTarget, setVisionConsentTarget] = useState<PendingVisionTarget | null>(null);
+  const [isAnalyzingVision, setIsAnalyzingVision] = useState(false);
+  const [visionResult, setVisionResult] = useState<VisionPageResponse | null>(null);
+  const [visionError, setVisionError] = useState<string | null>(null);
+
   const searchableDocs = documents.filter((doc) => Boolean(decryptedMetadata[doc.id]));
 
   const handleIndexAndSearch = useCallback(
@@ -58,6 +105,10 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       if (!hasActiveKey || !trimmedQuery || isSearching) {
         return;
       }
+
+      // Clear previous RAG answer immediately when starting a new search
+      setRagResponse(null);
+      setRagError(null);
 
       const targets =
         scope === 'ALL' ? searchableDocs : searchableDocs.filter((doc) => doc.id === scope);
@@ -159,6 +210,82 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     ],
   );
 
+  const handleAskGroundedRag = useCallback(async () => {
+    const trimmedQuestion = query.trim().slice(0, RAG_MAX_QUESTION_LENGTH);
+    if (!hasActiveKey || results.length === 0 || !trimmedQuestion || isAskingRag) {
+      return;
+    }
+
+    setIsAskingRag(true);
+    setRagError(null);
+    setRagResponse(null);
+
+    try {
+      const selectedChunks = results.slice(0, MAX_RAG_EXCERPTS).map(({ chunk }) => ({
+        chunkId: chunk.id,
+        documentTitle: chunk.documentTitle,
+        ...(chunk.chapterTitle ? { chapterTitle: chunk.chapterTitle } : {}),
+        ...(chunk.pageNumber !== undefined ? { pageNumber: chunk.pageNumber } : {}),
+        paragraphIndex: chunk.paragraphIndex,
+        text: chunk.text.slice(0, RAG_MAX_CHUNK_TEXT_LENGTH),
+      }));
+
+      const response = await askGroundedRag({
+        question: trimmedQuestion,
+        chunks: selectedChunks,
+      });
+      setRagResponse(response);
+    } catch (err: unknown) {
+      setRagError(err instanceof Error ? err.message : 'Strict grounded AI request failed.');
+    } finally {
+      setIsAskingRag(false);
+    }
+  }, [hasActiveKey, isAskingRag, query, results]);
+
+  const handleClearRagAnswer = useCallback(() => {
+    setRagResponse(null);
+    setRagError(null);
+  }, []);
+
+  const handleConfirmVisionAnalysis = useCallback(async () => {
+    const target = visionConsentTarget;
+    if (!target || isAnalyzingVision) {
+      return;
+    }
+
+    setVisionConsentTarget(null);
+    setIsAnalyzingVision(true);
+    setVisionError(null);
+    setVisionResult(null);
+
+    try {
+      const bytes = await decryptDocumentBytes(target.docId);
+      const { imageBase64, imageMimeType } = await PdfParserService.renderPageToPngBase64(
+        bytes,
+        target.pageNumber,
+      );
+      const trimmedQuestion = query.trim().slice(0, RAG_MAX_QUESTION_LENGTH);
+      const response = await analyzeVisionPage({
+        documentTitle: target.documentTitle,
+        pageNumber: target.pageNumber,
+        imageMimeType,
+        imageBase64,
+        ...(trimmedQuestion ? { question: trimmedQuestion } : {}),
+        consentConfirmed: true,
+      });
+      setVisionResult(response);
+    } catch (err: unknown) {
+      setVisionError(err instanceof Error ? err.message : 'Vision page analysis failed.');
+    } finally {
+      setIsAnalyzingVision(false);
+    }
+  }, [decryptDocumentBytes, isAnalyzingVision, query, visionConsentTarget]);
+
+  const handleClearVisionResult = useCallback(() => {
+    setVisionResult(null);
+    setVisionError(null);
+  }, []);
+
   const handleClearCache = useCallback(async () => {
     setError(null);
     try {
@@ -168,6 +295,9 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       setError(err instanceof Error ? err.message : 'Failed to clear index cache.');
     }
   }, []);
+
+  const askButtonDisabled =
+    !hasActiveKey || isAskingRag || results.length === 0 || query.trim().length === 0;
 
   return (
     <section
@@ -363,6 +493,401 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       )}
 
       {results.length > 0 && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: '0.65rem',
+            padding: '0.7rem 0.85rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border)',
+          }}
+        >
+          <p
+            style={{
+              margin: 0,
+              fontSize: '0.78rem',
+              color: 'var(--oscar-text-muted)',
+              flex: '1 1 280px',
+            }}
+          >
+            Only the top 3–5 matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars)
+            are sent to POST /api/rag/ask with server-side PII masking before Gemini and zero DB
+            persistence. Never the entire document.
+          </p>
+
+          <button
+            type="button"
+            data-testid="vault-ask-rag-btn"
+            disabled={askButtonDisabled}
+            onClick={() => void handleAskGroundedRag()}
+            className="oscar-btn"
+            style={{
+              padding: '0.45rem 0.9rem',
+              borderRadius: '6px',
+              border: 'none',
+              backgroundColor: askButtonDisabled
+                ? 'var(--oscar-surface-elevated)'
+                : 'var(--oscar-primary)',
+              color: askButtonDisabled ? 'var(--oscar-text-muted)' : 'var(--oscar-primary-text)',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: askButtonDisabled ? 'not-allowed' : 'pointer',
+            }}
+          >
+            {isAskingRag ? 'Asking AI...' : 'Ask AI (Strict Grounded)'}
+          </button>
+        </div>
+      )}
+
+      {isAskingRag && (
+        <div
+          role="status"
+          data-testid="vault-rag-loading"
+          style={{ fontSize: '0.8rem', color: 'var(--oscar-text-muted)' }}
+        >
+          Generating strict grounded answer from selected excerpts...
+        </div>
+      )}
+
+      {ragError && (
+        <div
+          role="alert"
+          data-testid="vault-rag-error"
+          style={{
+            padding: '0.65rem 0.85rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-danger-bg)',
+            border: '1px solid var(--oscar-danger-border)',
+            color: 'var(--oscar-danger-text)',
+            fontSize: '0.82rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <span>{ragError}</span>
+          <button
+            type="button"
+            onClick={handleClearRagAnswer}
+            className="oscar-btn"
+            style={{
+              padding: '0.25rem 0.6rem',
+              borderRadius: '6px',
+              border: '1px solid var(--oscar-danger-border)',
+              backgroundColor: 'transparent',
+              color: 'var(--oscar-danger-text)',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Clear Answer
+          </button>
+        </div>
+      )}
+
+      {ragResponse && (ragResponse.refused || !ragResponse.grounded) && (
+        <div
+          role="status"
+          data-testid="vault-rag-refusal"
+          style={{
+            padding: '0.85rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-warning-bg)',
+            border: '1px solid var(--oscar-warning-border)',
+            color: 'var(--oscar-warning-text)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.45rem',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              gap: '0.5rem',
+            }}
+          >
+            <strong style={{ fontSize: '0.88rem' }}>Not Found in Selected Excerpts</strong>
+            <button
+              type="button"
+              data-testid="vault-rag-clear-btn"
+              onClick={handleClearRagAnswer}
+              className="oscar-btn"
+              style={{
+                padding: '0.25rem 0.6rem',
+                borderRadius: '6px',
+                border: '1px solid var(--oscar-warning-border)',
+                backgroundColor: 'transparent',
+                color: 'var(--oscar-warning-text)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Clear Answer
+            </button>
+          </div>
+          <p style={{ margin: 0, fontSize: '0.82rem', lineHeight: 1.45 }}>{ragResponse.answer}</p>
+          <span style={{ fontSize: '0.72rem', opacity: 0.9 }}>
+            Model: {ragResponse.modelId} • {ragResponse.durationMs}ms
+          </span>
+        </div>
+      )}
+
+      {ragResponse && !ragResponse.refused && ragResponse.grounded && (
+        <div
+          data-testid="vault-rag-answer"
+          style={{
+            padding: '0.9rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border-strong)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.6rem',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+            }}
+          >
+            <strong style={{ fontSize: '0.88rem', color: 'var(--oscar-text)' }}>
+              Strict Grounded Answer
+            </strong>
+            <button
+              type="button"
+              data-testid="vault-rag-clear-btn"
+              onClick={handleClearRagAnswer}
+              className="oscar-btn"
+              style={{
+                padding: '0.25rem 0.6rem',
+                borderRadius: '6px',
+                border: '1px solid var(--oscar-border-strong)',
+                backgroundColor: 'var(--oscar-surface)',
+                color: 'var(--oscar-text)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Clear Answer
+            </button>
+          </div>
+
+          <p
+            style={{
+              margin: 0,
+              fontSize: '0.84rem',
+              lineHeight: 1.5,
+              color: 'var(--oscar-text)',
+            }}
+          >
+            {ragResponse.answer}
+          </p>
+
+          {ragResponse.citations.length > 0 && (
+            <div
+              data-testid="vault-rag-citations"
+              style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}
+            >
+              {ragResponse.citations.map((citation, idx) => (
+                <div
+                  key={`${citation.chunkId}-${idx}`}
+                  data-testid="vault-rag-citation-chip"
+                  style={{
+                    padding: '0.5rem 0.7rem',
+                    borderRadius: '6px',
+                    backgroundColor: 'var(--oscar-surface)',
+                    border: '1px solid var(--oscar-border)',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '0.2rem',
+                  }}
+                >
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '0.45rem',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <strong style={{ fontSize: '0.78rem', color: 'var(--oscar-text)' }}>
+                      {citation.documentTitle}
+                    </strong>
+                    <span style={{ fontSize: '0.74rem', color: 'var(--oscar-info-text)' }}>
+                      {formatLocationLabel(
+                        citation.chapterTitle,
+                        citation.pageNumber,
+                        citation.paragraphIndex,
+                      )}
+                    </span>
+                  </div>
+                  <blockquote
+                    style={{
+                      margin: 0,
+                      fontSize: '0.76rem',
+                      color: 'var(--oscar-text-muted)',
+                      borderLeft: '2px solid var(--oscar-border-strong)',
+                      paddingLeft: '0.5rem',
+                    }}
+                  >
+                    {citation.quote}
+                  </blockquote>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <span style={{ fontSize: '0.72rem', color: 'var(--oscar-text-muted)' }}>
+            Model: {ragResponse.modelId} • {ragResponse.durationMs}ms
+          </span>
+        </div>
+      )}
+
+      {isAnalyzingVision && (
+        <div
+          role="status"
+          data-testid="vault-vision-loading"
+          style={{ fontSize: '0.8rem', color: 'var(--oscar-text-muted)' }}
+        >
+          Rendering single page and analyzing with Gemini Vision...
+        </div>
+      )}
+
+      {visionError && (
+        <div
+          role="alert"
+          data-testid="vault-vision-error"
+          style={{
+            padding: '0.65rem 0.85rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-danger-bg)',
+            border: '1px solid var(--oscar-danger-border)',
+            color: 'var(--oscar-danger-text)',
+            fontSize: '0.82rem',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '0.5rem',
+          }}
+        >
+          <span>{visionError}</span>
+          <button
+            type="button"
+            onClick={handleClearVisionResult}
+            className="oscar-btn"
+            style={{
+              padding: '0.25rem 0.6rem',
+              borderRadius: '6px',
+              border: '1px solid var(--oscar-danger-border)',
+              backgroundColor: 'transparent',
+              color: 'var(--oscar-danger-text)',
+              fontSize: '0.75rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+            }}
+          >
+            Clear
+          </button>
+        </div>
+      )}
+
+      {visionResult && (
+        <div
+          data-testid="vault-vision-result"
+          style={{
+            padding: '0.9rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border-strong)',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '0.5rem',
+          }}
+        >
+          <div
+            style={{
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: '0.5rem',
+            }}
+          >
+            <strong style={{ fontSize: '0.88rem', color: 'var(--oscar-text)' }}>
+              Vision Analysis — {visionResult.documentTitle} (Page {visionResult.pageNumber})
+            </strong>
+            <button
+              type="button"
+              data-testid="vault-vision-clear-btn"
+              onClick={handleClearVisionResult}
+              className="oscar-btn"
+              style={{
+                padding: '0.25rem 0.6rem',
+                borderRadius: '6px',
+                border: '1px solid var(--oscar-border-strong)',
+                backgroundColor: 'var(--oscar-surface)',
+                color: 'var(--oscar-text)',
+                fontSize: '0.75rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+              }}
+            >
+              Clear
+            </button>
+          </div>
+
+          {visionResult.answer && (
+            <p
+              style={{
+                margin: 0,
+                fontSize: '0.84rem',
+                lineHeight: 1.5,
+                color: 'var(--oscar-text)',
+              }}
+            >
+              {visionResult.answer}
+            </p>
+          )}
+
+          {visionResult.extractedText && (
+            <pre
+              style={{
+                margin: 0,
+                padding: '0.6rem',
+                borderRadius: '6px',
+                backgroundColor: 'var(--oscar-surface)',
+                border: '1px solid var(--oscar-border)',
+                color: 'var(--oscar-text)',
+                fontSize: '0.78rem',
+                whiteSpace: 'pre-wrap',
+                fontFamily: 'inherit',
+              }}
+            >
+              {visionResult.extractedText}
+            </pre>
+          )}
+
+          <span style={{ fontSize: '0.72rem', color: 'var(--oscar-text-muted)' }}>
+            Model: {visionResult.modelId} • {visionResult.durationMs}ms
+          </span>
+        </div>
+      )}
+
+      {results.length > 0 && (
         <ul
           data-testid="vault-search-results"
           style={{
@@ -377,11 +902,15 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
           {results.map((result) => {
             const { chunk } = result;
             const meta = decryptedMetadata[chunk.docId];
-            const locationLabel = chunk.chapterTitle
-              ? `${chunk.chapterTitle} • ¶${chunk.paragraphIndex + 1}`
-              : chunk.pageNumber !== undefined
-                ? `Page ${chunk.pageNumber} • ¶${chunk.paragraphIndex + 1}`
-                : `¶${chunk.paragraphIndex + 1}`;
+            const locationLabel = formatLocationLabel(
+              chunk.chapterTitle,
+              chunk.pageNumber,
+              chunk.paragraphIndex,
+            );
+            const showVisionButton =
+              isPdfDocument(meta, chunk) &&
+              chunk.hasImages === true &&
+              chunk.pageNumber !== undefined;
 
             return (
               <li
@@ -460,7 +989,42 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
                   {result.snippet}
                 </p>
 
-                <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'flex-end',
+                    flexWrap: 'wrap',
+                    gap: '0.5rem',
+                  }}
+                >
+                  {showVisionButton && (
+                    <button
+                      type="button"
+                      data-testid={`vision-analyze-btn-${chunk.id}`}
+                      disabled={isAnalyzingVision}
+                      onClick={() =>
+                        setVisionConsentTarget({
+                          docId: chunk.docId,
+                          documentTitle: chunk.documentTitle,
+                          pageNumber: chunk.pageNumber!,
+                        })
+                      }
+                      className="oscar-btn"
+                      style={{
+                        padding: '0.3rem 0.7rem',
+                        borderRadius: '6px',
+                        border: '1px solid var(--oscar-border-strong)',
+                        backgroundColor: 'var(--oscar-surface)',
+                        color: 'var(--oscar-text)',
+                        fontSize: '0.76rem',
+                        fontWeight: 600,
+                        cursor: isAnalyzingVision ? 'not-allowed' : 'pointer',
+                      }}
+                    >
+                      Analyze This Page (Vision)
+                    </button>
+                  )}
+
                   <button
                     type="button"
                     onClick={() =>
@@ -490,6 +1054,116 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             );
           })}
         </ul>
+      )}
+
+      {visionConsentTarget && (
+        <div
+          style={{
+            position: 'fixed',
+            inset: 0,
+            backgroundColor: 'rgba(0, 0, 0, 0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '1rem',
+            zIndex: 1000,
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="vision-consent-title"
+            data-testid="vision-consent-dialog"
+            style={{
+              backgroundColor: 'var(--oscar-surface)',
+              border: '1px solid var(--oscar-border-strong)',
+              borderRadius: '12px',
+              padding: '1.25rem',
+              maxWidth: '460px',
+              width: '100%',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.85rem',
+              boxShadow: '0 10px 30px rgba(0, 0, 0, 0.45)',
+            }}
+          >
+            <h4
+              id="vision-consent-title"
+              style={{
+                margin: 0,
+                fontSize: '1rem',
+                fontWeight: 700,
+                color: 'var(--oscar-text)',
+              }}
+            >
+              Confirm Single-Page Vision Analysis
+            </h4>
+            <p
+              style={{
+                margin: 0,
+                fontSize: '0.84rem',
+                lineHeight: 1.5,
+                color: 'var(--oscar-text-muted)',
+              }}
+            >
+              Only this single page image (
+              <strong style={{ color: 'var(--oscar-text)' }}>
+                {visionConsentTarget.documentTitle}
+              </strong>
+              , Page{' '}
+              <strong style={{ color: 'var(--oscar-text)' }}>
+                {visionConsentTarget.pageNumber}
+              </strong>
+              ) will be rendered in browser RAM and sent to Gemini Vision. The rest of the document
+              remains encrypted and is never uploaded.
+            </p>
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'flex-end',
+                gap: '0.6rem',
+                flexWrap: 'wrap',
+              }}
+            >
+              <button
+                type="button"
+                data-testid="vision-consent-cancel-btn"
+                onClick={() => setVisionConsentTarget(null)}
+                className="oscar-btn"
+                style={{
+                  padding: '0.45rem 0.85rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface-muted)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="vision-consent-confirm-btn"
+                onClick={() => void handleConfirmVisionAnalysis()}
+                className="oscar-btn"
+                style={{
+                  padding: '0.45rem 0.85rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: 'var(--oscar-primary)',
+                  color: 'var(--oscar-primary-text)',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                Confirm & Send Single Page
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </section>
   );

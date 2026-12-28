@@ -39,6 +39,16 @@ import {
   DocumentChunkSchema,
   DocumentIndexSchema,
   ChunkSearchResultSchema,
+  RAG_MAX_CHUNK_TEXT_LENGTH,
+  RAG_MAX_QUESTION_LENGTH,
+  RAG_MAX_CHUNKS,
+  VISION_MAX_IMAGE_BYTES,
+  RagChunkInputSchema,
+  RagAskRequestSchema,
+  RagCitationSchema,
+  RagAskResponseSchema,
+  VisionPageRequestSchema,
+  VisionPageResponseSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -617,6 +627,212 @@ describe('Shared Domain Contracts Suite', () => {
         ChunkSearchResultSchema.safeParse({
           ...validResult,
           matchedTerms: ['t'.repeat(101)],
+        }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe('Strict Grounded RAG & Vision Contracts (v2.0 Step A2)', () => {
+    const validRagChunk = {
+      chunkId: 'doc_1234567890abcdef_p1_0',
+      documentTitle: 'Security Architecture Spec',
+      chapterTitle: 'Chapter 1: Encryption',
+      pageNumber: 3,
+      paragraphIndex: 0,
+      text: 'AES-256-GCM provides authenticated encryption for all persisted payloads.',
+    };
+
+    const validCitation = {
+      chunkId: validRagChunk.chunkId,
+      documentTitle: validRagChunk.documentTitle,
+      chapterTitle: validRagChunk.chapterTitle,
+      pageNumber: validRagChunk.pageNumber,
+      paragraphIndex: validRagChunk.paragraphIndex,
+      quote: 'AES-256-GCM provides authenticated encryption',
+    };
+
+    it('exports expected RAG and Vision constants', () => {
+      expect(RAG_MAX_CHUNK_TEXT_LENGTH).toBe(2_000);
+      expect(RAG_MAX_QUESTION_LENGTH).toBe(500);
+      expect(RAG_MAX_CHUNKS).toBe(6);
+      expect(VISION_MAX_IMAGE_BYTES).toBe(2 * 1024 * 1024);
+    });
+
+    it('validates RagChunkInputSchema happy path and boundary rejections', () => {
+      expect(RagChunkInputSchema.safeParse(validRagChunk).success).toBe(true);
+      expect(
+        RagChunkInputSchema.safeParse({
+          chunkId: 'c1',
+          documentTitle: 'Title',
+          paragraphIndex: 0,
+          text: 'x',
+        }).success,
+      ).toBe(true);
+
+      expect(RagChunkInputSchema.safeParse({ ...validRagChunk, chunkId: '' }).success).toBe(false);
+      expect(
+        RagChunkInputSchema.safeParse({ ...validRagChunk, chunkId: 'c'.repeat(121) }).success,
+      ).toBe(false);
+      expect(
+        RagChunkInputSchema.safeParse({ ...validRagChunk, documentTitle: '   ' }).success,
+      ).toBe(false);
+      expect(RagChunkInputSchema.safeParse({ ...validRagChunk, pageNumber: 0 }).success).toBe(
+        false,
+      );
+      expect(RagChunkInputSchema.safeParse({ ...validRagChunk, paragraphIndex: -1 }).success).toBe(
+        false,
+      );
+      expect(RagChunkInputSchema.safeParse({ ...validRagChunk, text: '' }).success).toBe(false);
+      expect(
+        RagChunkInputSchema.safeParse({
+          ...validRagChunk,
+          text: 'a'.repeat(RAG_MAX_CHUNK_TEXT_LENGTH + 1),
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates RagAskRequestSchema happy path and boundary rejections', () => {
+      expect(
+        RagAskRequestSchema.safeParse({
+          question: 'What encryption algorithm is used?',
+          chunks: [validRagChunk],
+        }).success,
+      ).toBe(true);
+
+      expect(
+        RagAskRequestSchema.safeParse({
+          question: '   ',
+          chunks: [validRagChunk],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        RagAskRequestSchema.safeParse({
+          question: 'q'.repeat(RAG_MAX_QUESTION_LENGTH + 1),
+          chunks: [validRagChunk],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        RagAskRequestSchema.safeParse({
+          question: 'Valid question',
+          chunks: [],
+        }).success,
+      ).toBe(false);
+
+      expect(
+        RagAskRequestSchema.safeParse({
+          question: 'Valid question',
+          chunks: Array.from({ length: RAG_MAX_CHUNKS + 1 }, (_, i) => ({
+            ...validRagChunk,
+            chunkId: `chunk_${i}`,
+          })),
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates RagCitationSchema and RagAskResponseSchema', () => {
+      expect(RagCitationSchema.safeParse(validCitation).success).toBe(true);
+      expect(RagCitationSchema.safeParse({ ...validCitation, quote: '' }).success).toBe(false);
+      expect(
+        RagCitationSchema.safeParse({ ...validCitation, quote: 'q'.repeat(601) }).success,
+      ).toBe(false);
+
+      const validResponse = {
+        answer: 'It uses AES-256-GCM.',
+        grounded: true,
+        refused: false,
+        citations: [validCitation],
+        modelId: 'gemini-2.5-flash',
+        durationMs: 120,
+        provenance: 'GEMINI_FLASH' as const,
+      };
+      expect(RagAskResponseSchema.safeParse(validResponse).success).toBe(true);
+      expect(
+        RagAskResponseSchema.safeParse({
+          ...validResponse,
+          provenance: 'DETERMINISTIC_FALLBACK',
+        }).success,
+      ).toBe(false);
+      expect(
+        RagAskResponseSchema.safeParse({
+          ...validResponse,
+          durationMs: -1,
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates VisionPageRequestSchema including strict base64, 2 MB decoded bound, and consentConfirmed: true', () => {
+      const tinyPngBase64 = Buffer.from('fake-png-bytes').toString('base64');
+      const validRequest = {
+        documentTitle: 'Scanned Invoice',
+        pageNumber: 2,
+        imageBase64: tinyPngBase64,
+        question: 'What is the total?',
+        consentConfirmed: true as const,
+      };
+
+      const parsed = VisionPageRequestSchema.safeParse(validRequest);
+      expect(parsed.success).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.imageMimeType).toBe('image/png');
+      }
+
+      // Consent must be strictly true
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, consentConfirmed: false }).success,
+      ).toBe(false);
+
+      // JPEG accepted
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageMimeType: 'image/jpeg' }).success,
+      ).toBe(true);
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageMimeType: 'image/webp' }).success,
+      ).toBe(false);
+
+      // Invalid base64 rejected
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageBase64: 'not-valid-base64!' })
+          .success,
+      ).toBe(false);
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageBase64: 'abc' }).success,
+      ).toBe(false);
+      expect(VisionPageRequestSchema.safeParse({ ...validRequest, imageBase64: '' }).success).toBe(
+        false,
+      );
+
+      // Exactly 2 MB decoded accepted
+      const exact2MbBase64 = Buffer.alloc(VISION_MAX_IMAGE_BYTES, 1).toString('base64');
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageBase64: exact2MbBase64 }).success,
+      ).toBe(true);
+
+      // 2 MB + 1 byte decoded rejected
+      const over2MbBase64 = Buffer.alloc(VISION_MAX_IMAGE_BYTES + 1, 1).toString('base64');
+      expect(
+        VisionPageRequestSchema.safeParse({ ...validRequest, imageBase64: over2MbBase64 }).success,
+      ).toBe(false);
+    });
+
+    it('validates VisionPageResponseSchema', () => {
+      const validResponse = {
+        extractedText: 'Total: 100 EUR',
+        answer: 'The total is 100 EUR.',
+        documentTitle: 'Scanned Invoice',
+        pageNumber: 2,
+        modelId: 'gemini-2.5-flash',
+        durationMs: 250,
+      };
+      expect(VisionPageResponseSchema.safeParse(validResponse).success).toBe(true);
+      expect(
+        VisionPageResponseSchema.safeParse({ ...validResponse, answer: undefined }).success,
+      ).toBe(true);
+      expect(
+        VisionPageResponseSchema.safeParse({
+          ...validResponse,
+          extractedText: 'x'.repeat(10_001),
         }).success,
       ).toBe(false);
     });

@@ -2,8 +2,8 @@
 
 ## 1. Header & Scope Note
 
-- **Last Verified:** `2026-12-27`
-- **Branch / Baseline:** `feat/v2.0-step-a1-local-doc-search`
+- **Last Verified:** `2026-12-28`
+- **Branch / Baseline:** `feat/v2.0-gliner-and-privacy-lab-ux`
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=24.12.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -20,7 +20,7 @@ OSCAR/
 ├── .gitignore                                    # Secret, credential, dependency, and build exclusions
 ├── AGENTS.md                                     # Session bootstrap: required spec reads and core MAS non-negotiables
 ├── Dockerfile                                    # Multi-stage non-root Cloud Run image (node:24-slim, WORKDIR /app/server, USER node, PORT=8080)
-├── Dockerfile.worker                             # Multi-stage non-root Cloud Run image for the Tier-2 ONNX NER worker (node:24-slim, PORT=8080, USER node, optional PRELOAD_NER_MODEL build arg)
+├── Dockerfile.worker                             # Multi-stage non-root Cloud Run image for Tier-2 GLiNER ONNX NER worker (node:24-slim, PORT=8080, USER node, NER_MODEL_ID=onnx-community/gliner_multi-v2.1, NER_CONFIDENCE_THRESHOLD=0.4, optional PRELOAD_NER_MODEL build arg)
 ├── firebase.json                                 # Firebase Hosting config (client/dist SPA rewrites, CSP & HTTP security headers)
 ├── firestore.rules                               # Cloud Firestore security rules (default-deny, owner-UID locked users/{userId})
 ├── storage.cors.json.example                     # Identity-neutral Cloud Storage CORS template for direct browser uploads
@@ -58,10 +58,10 @@ OSCAR/
 │   ├── tsconfig.json                             # Strict TS config (noUnusedLocals/Parameters) for shared modules
 │   └── src/
 │       ├── index.ts                              # Barrel re-export of shared modules
-│       ├── contracts.ts                          # Authoritative Zod schemas (incl. DocumentChunkSchema, DocumentIndexSchema, ChunkSearchResultSchema), shared constants/errors, and TypeScript types
+│       ├── contracts.ts                          # Authoritative Zod schemas (incl. NER_ENTITY_LABELS [13 labels], DEFAULT_NER_CONFIDENCE_THRESHOLD=0.4, NerEntityTypeSchema [PER, LOC, ORG, ADDR, DATE, ID, CONTACT, MISC], DocumentChunkSchema, DocumentIndexSchema, ChunkSearchResultSchema, RagChunkInputSchema, RagAskRequestSchema, RagCitationSchema, RagAskResponseSchema, VisionPageRequestSchema, VisionPageResponseSchema), shared constants/errors, and TypeScript types
 │       ├── DeterministicFallbackExtractor.ts     # Shared offline rule-based extractor and command/bullet cleaners
 │       ├── LinguisticNormalizer.ts               # Deterministic PL/DE/EN name & address lemmatization
-│       ├── NerReconciler.ts                      # Tier-1 vs Tier-2 NER reconciliation helper
+│       ├── NerReconciler.ts                      # Tier-1 vs Tier-2 GLiNER NER reconciliation helper across 8 entity types (PER, LOC, ORG, ADDR, DATE, ID, CONTACT, MISC)
 │       ├── PiiDetector.ts                        # Shared deterministic 3-tier, 10-category PII detection (libphonenumber-js PHONE, generalized HEALTH_DATA & CUSTOMER_ID), validators, and rehydration
 │       └── TemporalResolver.ts                   # Relative date/time parsing and TEMPORAL_STOP_WORDS set
 ├── server/                                       # Node.js + Express 5 + TypeScript backend gateway
@@ -73,10 +73,11 @@ OSCAR/
 │   ├── vitest.config.ts                          # Node Vitest config with 95% V8 coverage thresholds
 │   ├── src/
 │   │   ├── index.ts                              # HTTP server bootstrap, prod key check, shutdown handlers
-│   │   ├── app.ts                                # Express 5 app factory (trust proxy=1, CORS, logging, !isProd /api/docs, IP->Auth->UID rate limits, error wiring)
-│   │   ├── agent/                                # Task extraction orchestrators
+│   │   ├── app.ts                                # Express 5 app factory (trust proxy=1, CORS, logging, !isProd /api/docs, default 100kb JSON parser skipping POST /api/rag/vision-page, IP->Auth->UID rate limits, error wiring)
+│   │   ├── agent/                                # Task extraction & RAG/Vision orchestrators
 │   │   │   ├── DeterministicFallbackExtractor.ts # Thin server re-export barrel from @oscar/shared
-│   │   │   └── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox
+│   │   │   ├── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox
+│   │   │   └── RagOrchestrator.ts                # Strict Grounded RAG & single-page Vision orchestrator (PrivacyGuard.mask, XML sandboxing, citation chunkId verification, in-RAM rehydration, 503 AI_UNAVAILABLE without key)
 │   │   ├── gateway/                              # Gateway traffic protection
 │   │   │   └── RateLimiter.ts                    # 12-RPM token-bucket limiter, 8000ms timeout, backoff retries
 │   │   ├── middleware/                           # Express middleware
@@ -89,6 +90,7 @@ OSCAR/
 │   │   │   ├── docs.ts                           # Scalar API viewer and raw openapi.yaml endpoint
 │   │   │   ├── health.ts                         # GET /api/health readiness probe
 │   │   │   ├── memos.ts                          # POST /api/memos sanitize -> extract -> encrypt -> persist
+│   │   │   ├── rag.ts                            # POST /api/rag/ask & POST /api/rag/vision-page (route-scoped 4mb JSON parser, zero DB persistence, 503 AI_UNAVAILABLE)
 │   │   │   ├── tasks.ts                          # GET/POST/PATCH/DELETE /api/tasks encrypted CRUD routes
 │   │   │   ├── vaultDocuments.ts                 # GET/POST/PATCH/DELETE /api/vault/documents (blob cleanup on DELETE) & local/dev/E2E /blob fallback routes
 │   │   │   └── vaultKeys.ts                      # GET/PUT /api/vault/keys zero-knowledge wrapped key bundle routes (expectedUpdatedAt -> 409 BUNDLE_CONFLICT)
@@ -107,21 +109,22 @@ OSCAR/
 │   │   │   └── VaultKeyStore.ts                  # In-memory VaultKeyBundle repository fallback for local dev and tests
 │   │   ├── utils/
 │   │   │   └── logger.ts                         # Structured zero-PII JSON/console server logger
-│   │   └── worker/                               # Standalone Tier-2 ONNX NER worker service
+│   │   └── worker/                               # Standalone Tier-2 GLiNER ONNX NER worker service
+│   │       ├── glinerRunner.ts                   # Pure onnxruntime-node + AutoTokenizer (@huggingface/transformers@4.3.2) GLiNER multilingual zero-shot runner (onnx-community/gliner_multi-v2.1, Unicode tokenization, prompt encoding)
 │   │       ├── index.ts                          # Worker HTTP bootstrap & shutdown handlers
 │   │       ├── nerApp.ts                         # Express app factory for POST /api/ner/analyze (auth + rate limiting)
-│   │       └── nerPipeline.ts                    # @huggingface/transformers ONNX NER pipeline loader & inference
+│   │       └── nerPipeline.ts                    # Lazy GLiNER runner pipeline wrapper, NER_CONFIDENCE_THRESHOLD resolution, and BIO/zero-shot label normalization
 │   └── tests/                                    # Server Vitest suite (tests/**/*.spec.ts)
 │       ├── setup.ts                              # Vitest global test setup
 │       ├── index.spec.ts                         # Server startup, prod master-key check, shutdown tests
-│       ├── agent/                                # GeminiOrchestrator, FallbackExtractor, TemporalResolver specs
+│       ├── agent/                                # GeminiOrchestrator, RagOrchestrator.spec.ts, FallbackExtractor, TemporalResolver specs
 │       ├── e2e/                                  # Full-stack confidential roundtrip & GDPR draft editing specs
 │       ├── gateway/                              # RateLimiter token-bucket and timeout specs
 │       ├── helpers/                              # Shared test helper (inProcessApp.ts)
 │       ├── middleware/                           # Middleware unit & integration specs (errorHandler, firebaseAuth, rateLimit)
 │       │   └── rateLimit.spec.ts                 # Inbound express-rate-limit 429 RATE_LIMIT_EXCEEDED and mounting specs
 │       ├── privacy/                              # PrivacyGuard, LinguisticNormalizer, chaotic multilingual specs
-│       ├── routes/                               # Express route integration specs (docs, health, memos, tasks)
+│       ├── routes/                               # Express route integration specs (docs, health, memos, rag.spec.ts, tasks)
 │       ├── security/                             # EncryptionService and requestKey specs
 │       ├── shared/                               # Shared contracts, PiiDetector, and DeterministicFallbackExtractor specs
 │       │   ├── contracts.spec.ts                 # Shared Zod contracts validation specs
@@ -130,7 +133,8 @@ OSCAR/
 │       │   └── PiiDetector.spec.ts               # Direct @oscar/shared PII detector & validator specs
 │       ├── store/                                # FirestoreTaskStore batch and PII-omission specs
 │       ├── utils/                                # Server logger specs
-│       └── worker/                               # Tier-2 ONNX NER worker specs
+│       └── worker/                               # Tier-2 GLiNER ONNX NER worker specs
+│           ├── glinerRunner.spec.ts              # GLiNER Unicode tokenization, prompt encoding, and runner specs
 │           └── nerApp.spec.ts                    # Worker POST /api/ner/analyze route & auth specs
 └── client/                                       # React 18 + Vite 6.4 + TypeScript PWA frontend
     ├── .prettierrc                               # Client Prettier formatting rules (endOfLine: auto)
@@ -153,7 +157,7 @@ OSCAR/
     │   ├── components/
     │   │   ├── atoms/                            # Pure UI primitives (Badge, BrandLogo, Button, Input, InstallPrompt, PrivacyShieldBadge)
     │   │   ├── molecules/                        # Composed UI units (CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge)
-    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard, TaskList, VaultSearchPanel, VaultUnlockModal)
+    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard, TaskList, VaultSearchPanel [BM25, Strict Grounded RAG & per-page Vision consent UI], VaultUnlockModal)
     │   ├── hooks/                                # Stateful client domain logic (usePrivacyShield, useTasks, useTaskCategories, useTheme, useVaultDocuments)
     │   ├── services/                             # Client crypto, auth, key-wrapping, local doc search & HTTP transport
     │   │   ├── ClientCryptoService.ts            # WebCrypto 256-bit AES-GCM service (strictly in-memory KEY_STORE DEK; HKDF-SHA256 task subkey derivation)
@@ -165,7 +169,8 @@ OSCAR/
     │   │   ├── LocalBm25Search.ts                # In-memory BM25 search with PL/DE/EN diacritic folding over DocumentChunk arrays
     │   │   ├── NerWorkerClient.ts                # Optional explicit client for VITE_NER_WORKER_URL/api/ner/analyze (Bearer ID token only, never X-Oscar-Encryption-Key)
     │   │   ├── OfflineUploadQueue.ts             # Zero-knowledge IndexedDB queue (oscar_offline_uploads / pending_uploads; tx.oncomplete gating; ciphertext only)
-    │   │   ├── PdfParserService.ts               # Lazy pdfjs-dist PDF page chunk extractor (injectable loader, hasImages flag)
+    │   │   ├── PdfParserService.ts               # Lazy pdfjs-dist PDF page chunk extractor (injectable loader, hasImages flag, renderPageToPngBase64)
+    │   │   ├── RagClient.ts                      # Stateless HTTP client for POST /api/rag/ask & POST /api/rag/vision-page (Bearer ID token only, never X-Oscar-Encryption-Key)
     │   │   ├── VaultKeyService.ts                # Cross-device DEK generation & WebAuthn PRF (cross-platform, userVerification: 'required', usb+nfc) / PBKDF2-SHA256 (min 12 chars, PBKDF2_MAX_ITERATIONS = 10_000_000)
     │   │   └── VaultStorageService.ts            # Whole-PDF & EPUB AES-256-GCM binary encryption (0x02 AAD binding) & Firebase Cloud Storage / gateway blob transfer
     │   ├── utils/                                # Client utilities
@@ -173,7 +178,7 @@ OSCAR/
     │   │   ├── clientPiiMasker.ts                # Deterministic offline client PII preview/masker
     │   │   └── logger.ts                         # Structured client console logger
     │   └── views/                                # Top-level views (Product Separation)
-    │       ├── PrivacyLabView.tsx                # Local-by-default side-by-side PII inspector (zero automatic API calls, 10-category breakdown, round-trip rehydration check, optional explicit "Check with Tier-2 (ONNX NER)" flow)
+    │       ├── PrivacyLabView.tsx                # Local-by-default side-by-side PII inspector (zero automatic API calls, Tier-1 10-Category PII Counter Breakdown above Input Text, round-trip rehydration check, optional explicit "Check with Tier-2 (ONNX NER)" flow displaying duration in rounded seconds)
     │       ├── SettingsView.tsx                  # Vault key management, WebAuthn/recovery enrollment, Trust This Device TTL, and Theme toggle (Light/Dark/System)
     │       ├── TaskBoard.tsx                     # Kanban/status board view across task lifecycle states
     │       ├── TasksView.tsx                     # Manual, zero-AI E2EE encrypted tasks view (Title + Description, custom category tabs, conditional .ics)
@@ -187,7 +192,7 @@ OSCAR/
         ├── features/                             # Offline banner, key-loss recovery, and PWA manifest tests
         ├── hooks/                                # hooks.test.tsx, useTaskCategories.test.ts & useTheme.test.ts covering useTasks, useTaskCategories, usePrivacyShield, useTheme
         ├── security/                             # zeroPiiLeakage.test.tsx DOM & network leakage verification
-        ├── services/                             # ClientCryptoService, DeviceTrustStorage, DocumentIndexCache, EpubParserService, firebaseAuth, GatewayClient, LocalBm25Search, NerWorkerClient, OfflineUploadQueue.test.ts, PdfParserService, VaultKeyService, and VaultStorageService tests
+        ├── services/                             # ClientCryptoService, DeviceTrustStorage, DocumentIndexCache, EpubParserService, firebaseAuth, GatewayClient, LocalBm25Search, NerWorkerClient, OfflineUploadQueue.test.ts, PdfParserService, RagClient.test.ts, VaultKeyService, and VaultStorageService tests
         ├── utils/                                # calendarExport, clientPiiMasker, linguisticNormalizer, logger, temporalResolver tests
         └── views/                                # Dashboard and TaskBoard view tests
 ```
@@ -198,9 +203,10 @@ OSCAR/
 
 | Engineering Task | Start Here (Exact Minimal Files) |
 | :--- | :--- |
-| Add/modify REST API routes or middleware | `server/src/app.ts`, `server/src/routes/memos.ts`, `server/src/routes/tasks.ts`, `server/src/routes/vaultDocuments.ts`, `server/src/routes/vaultKeys.ts`, `server/src/routes/health.ts`, `server/src/routes/docs.ts`, `server/src/middleware/rateLimit.ts`, `server/src/middleware/firebaseAuth.ts`, `server/src/middleware/errorHandler.ts`, `server/src/gateway/RateLimiter.ts` |
+| Add/modify REST API routes or middleware | `server/src/app.ts`, `server/src/routes/memos.ts`, `server/src/routes/tasks.ts`, `server/src/routes/rag.ts`, `server/src/routes/vaultDocuments.ts`, `server/src/routes/vaultKeys.ts`, `server/src/routes/health.ts`, `server/src/routes/docs.ts`, `server/src/middleware/rateLimit.ts`, `server/src/middleware/firebaseAuth.ts`, `server/src/middleware/errorHandler.ts`, `server/src/gateway/RateLimiter.ts` |
 | Modify `PrivacyGuard`, `PiiDetector`, `LinguisticNormalizer`, or `TemporalResolver` | `shared/src/PiiDetector.ts`, `server/src/privacy/PrivacyGuard.ts`, `shared/src/LinguisticNormalizer.ts`, `shared/src/TemporalResolver.ts`, `client/src/utils/clientPiiMasker.ts` |
-| Modify Tier-2 ONNX NER worker or reconciliation | `Dockerfile.worker`, `shared/src/NerReconciler.ts`, `server/src/worker/index.ts`, `server/src/worker/nerApp.ts`, `server/src/worker/nerPipeline.ts`, `client/src/services/NerWorkerClient.ts`, `server/tests/shared/NerReconciler.spec.ts`, `server/tests/worker/nerApp.spec.ts`, `client/tests/services/NerWorkerClient.test.ts` |
+| Modify Strict Grounded RAG or single-page Vision | `shared/src/contracts.ts`, `server/src/agent/RagOrchestrator.ts`, `server/src/routes/rag.ts`, `server/src/app.ts`, `client/src/services/RagClient.ts`, `client/src/services/PdfParserService.ts`, `client/src/components/organisms/VaultSearchPanel.tsx`, `server/tests/agent/RagOrchestrator.spec.ts`, `server/tests/routes/rag.spec.ts`, `client/tests/services/RagClient.test.ts` |
+| Modify Tier-2 ONNX NER worker or reconciliation | `Dockerfile.worker`, `shared/src/contracts.ts`, `shared/src/NerReconciler.ts`, `server/src/worker/glinerRunner.ts`, `server/src/worker/index.ts`, `server/src/worker/nerApp.ts`, `server/src/worker/nerPipeline.ts`, `client/src/services/NerWorkerClient.ts`, `server/tests/shared/NerReconciler.spec.ts`, `server/tests/worker/glinerRunner.spec.ts`, `server/tests/worker/nerApp.spec.ts`, `client/tests/services/NerWorkerClient.test.ts` |
 | Modify `GeminiOrchestrator` or `DeterministicFallbackExtractor` | `shared/src/DeterministicFallbackExtractor.ts`, `server/src/agent/GeminiOrchestrator.ts`, `server/src/agent/DeterministicFallbackExtractor.ts`, `server/src/gateway/RateLimiter.ts` |
 | Modify `AES-256-GCM` encryption, key wrapping, or `Firestore*Store` / security rules | `server/src/security/EncryptionService.ts`, `server/src/security/requestKey.ts`, `server/src/store/ITaskRepository.ts`, `server/src/store/FirestoreTaskStore.ts`, `server/src/store/TaskStore.ts`, `server/src/store/IVaultKeyRepository.ts`, `server/src/store/FirestoreVaultKeyStore.ts`, `server/src/store/VaultKeyStore.ts`, `server/src/store/IVaultDocumentRepository.ts`, `server/src/store/FirestoreVaultDocumentStore.ts`, `server/src/store/VaultDocumentStore.ts`, `firestore.rules`, `storage.rules`, `tests/firestore/firestore.rules.spec.ts`, `tests/firestore/storage.rules.spec.ts` |
 | Modify shared Zod/TypeScript contracts or shared engines (`shared/`, `server/`, `client/`) | `shared/src/contracts.ts`, `shared/src/PiiDetector.ts`, `shared/src/DeterministicFallbackExtractor.ts`, `shared/src/index.ts`, `shared/package.json`, `server/tests/shared/` |
@@ -213,12 +219,13 @@ OSCAR/
 
 ## 4. Entry Points & Architecture Wiring
 
-- **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In production (`K_SERVICE` or `NODE_ENV=production`), `createApp()` enforces `CORS_ORIGIN`, `ALLOWED_USER_UID`, and `FIREBASE_PROJECT_ID`/`GOOGLE_CLOUD_PROJECT`, and `startServer()` validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000` locally, `8080` in Cloud Run `Dockerfile`). `server/src/app.ts` (`createApp`) sets `app.set('trust proxy', 1)`, wires CORS (allowing `Authorization` and `X-Oscar-Encryption-Key`), `express.json()`, request-duration logging, selects `FirestoreTaskStore` / `FirestoreVaultKeyStore` / `FirestoreVaultDocumentStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore` / `VaultKeyStore` / `VaultDocumentStore`, mounts public `/api/health` (and rate-limited `/api/docs` with `apiRateLimiter` only when `!isProd`), enforces `apiRateLimiter -> authMiddleware -> uidRateLimiter` on protected `/api/memos`, `/api/tasks`, `/api/vault/keys`, and `/api/vault/documents` routes, and registers `errorHandler` last.
-- **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. When `VITE_FIREBASE_API_KEY` is configured, `AuthGate` (`client/src/components/organisms/AuthGate.tsx`) gates access behind Firebase Auth `Google Sign-In` (`client/src/services/firebaseAuth.ts`). On mount, `App.tsx` checks `GET /api/vault/keys`: if a `VaultKeyBundle` is enrolled, it attempts local unwrap via `DeviceTrustStorage` (`IndexedDB` non-extractable `CryptoKey`) or prompts `VaultUnlockModal` (`webauthn-prf` or `pbkdf2-recovery`). The active Vault `DEK` is held strictly **in-memory** (`KEY_STORE` in `ClientCryptoService.ts`, never persisted to `window.sessionStorage` or Web Storage); gateway `/api/memos` and `/api/tasks` requests attach only an **HKDF-SHA-256 domain-separated task subkey** (`oscar-task-v1` / `oscar-task-subkey-salt-v1`) in `X-Oscar-Encryption-Key`. `App.tsx` fetches vault documents through `useVaultDocuments` and tasks through `useTasks`, and renders `InstallPrompt`, the `VaultView`/`TasksView`/`PrivacyLabView`/`SettingsView` view switcher, and offline/key-control state. Inside `VaultView`, `VaultSearchPanel` provides local-only BM25 document search by lazily loading `fflate` (`EpubParserService.ts`) or `pdfjs-dist` (`PdfParserService.ts`) to extract chunks validated by `DocumentChunkSchema`/`DocumentIndexSchema`/`ChunkSearchResultSchema` (`shared/src/contracts.ts`), caching encrypted indexes in IndexedDB `oscar_doc_index` (`DocumentIndexCache.ts`, `0x02` AAD), and ranking queries via `LocalBm25Search.ts`.
-- **Worker Boot:** `server/src/worker/index.ts` boots the standalone Tier-2 ONNX NER worker Express app (`server/src/worker/nerApp.ts`) backed by `server/src/worker/nerPipeline.ts` (`@huggingface/transformers`), packaged via `Dockerfile.worker` (`node:24-slim`, `PORT=8080`, `USER node`, optional `PRELOAD_NER_MODEL` build arg). It exposes `POST /api/ner/analyze` behind Bearer ID token authentication and rate limiting with no Firestore/Gemini/encryption-key handling.
+- **Server Boot:** `server/src/index.ts` calls `startServer(app)`. In production (`K_SERVICE` or `NODE_ENV=production`), `createApp()` enforces `CORS_ORIGIN`, `ALLOWED_USER_UID`, and `FIREBASE_PROJECT_ID`/`GOOGLE_CLOUD_PROJECT`, and `startServer()` validates `OSCAR_MASTER_KEY` via `parseMasterKey()` (`server/src/security/requestKey.ts`) and zeroes the temporary buffer; if the active store implements `verifyConnection()`, it runs it before listening on `PORT` (default `3000` locally, `8080` in Cloud Run `Dockerfile`). `server/src/app.ts` (`createApp`) sets `app.set('trust proxy', 1)`, wires CORS (allowing `Authorization` and `X-Oscar-Encryption-Key`), applies the default `100kb` `express.json()` parser except on `POST /api/rag/vision-page` (which mounts a route-scoped `4mb` JSON parser in `server/src/routes/rag.ts`), logs request duration, selects `FirestoreTaskStore` / `FirestoreVaultKeyStore` / `FirestoreVaultDocumentStore` when `FIREBASE_PROJECT_ID` is set or falls back to `TaskStore` / `VaultKeyStore` / `VaultDocumentStore`, mounts public `/api/health` (and rate-limited `/api/docs` with `apiRateLimiter` only when `!isProd`), enforces `apiRateLimiter -> authMiddleware -> uidRateLimiter` on protected `/api/memos`, `/api/tasks`, `/api/vault/keys`, `/api/vault/documents`, and `/api/rag` routes, and registers `errorHandler` last.
+- **Client Boot:** `client/index.html` loads `client/src/main.tsx`, which mounts `<App />` (`client/src/App.tsx`) in `React.StrictMode`. When `VITE_FIREBASE_API_KEY` is configured, `AuthGate` (`client/src/components/organisms/AuthGate.tsx`) gates access behind Firebase Auth `Google Sign-In` (`client/src/services/firebaseAuth.ts`). On mount, `App.tsx` checks `GET /api/vault/keys`: if a `VaultKeyBundle` is enrolled, it attempts local unwrap via `DeviceTrustStorage` (`IndexedDB` non-extractable `CryptoKey`) or prompts `VaultUnlockModal` (`webauthn-prf` or `pbkdf2-recovery`). The active Vault `DEK` is held strictly **in-memory** (`KEY_STORE` in `ClientCryptoService.ts`, never persisted to `window.sessionStorage` or Web Storage); gateway `/api/memos` and `/api/tasks` requests attach only an **HKDF-SHA-256 domain-separated task subkey** (`oscar-task-v1` / `oscar-task-subkey-salt-v1`) in `X-Oscar-Encryption-Key`. `App.tsx` fetches vault documents through `useVaultDocuments` and tasks through `useTasks`, and renders `InstallPrompt`, the `VaultView`/`TasksView`/`PrivacyLabView`/`SettingsView` view switcher, and offline/key-control state. Inside `VaultView`, `VaultSearchPanel` provides local-only BM25 document search by lazily loading `fflate` (`EpubParserService.ts`) or `pdfjs-dist` (`PdfParserService.ts`, including `renderPageToPngBase64` for explicit single-page Vision) to extract chunks validated by `DocumentChunkSchema`/`DocumentIndexSchema`/`ChunkSearchResultSchema` (`shared/src/contracts.ts`), caching encrypted indexes in IndexedDB `oscar_doc_index` (`DocumentIndexCache.ts`, `0x02` AAD), and ranking queries via `LocalBm25Search.ts`. From search results, `VaultSearchPanel` optionally invokes `RagClient.ts` (Bearer ID token only, never `X-Oscar-Encryption-Key`) for `POST /api/rag/ask` (Strict Grounded RAG over top matched excerpts) and—only on PDF `hasImages` pages after an explicit Vision consent modal (`consentConfirmed: true`)—`POST /api/rag/vision-page`.
+- **Worker Boot:** `server/src/worker/index.ts` boots the standalone Tier-2 GLiNER ONNX NER worker Express app (`server/src/worker/nerApp.ts`) backed by `server/src/worker/nerPipeline.ts` and `server/src/worker/glinerRunner.ts` (`onnx-community/gliner_multi-v2.1` via pure `onnxruntime-node` + `AutoTokenizer` from `@huggingface/transformers@4.3.2`, no `gliner` npm package), packaged via `Dockerfile.worker` (`node:24-slim`, `PORT=8080`, `USER node`, `NER_CONFIDENCE_THRESHOLD=0.4`, optional `PRELOAD_NER_MODEL` build arg). It exposes `POST /api/ner/analyze` behind Bearer ID token authentication and rate limiting with no Firestore/Gemini/encryption-key handling.
 - **Request, Privacy, Encryption & Persistence Flow:**
   1. `GatewayClient` (`client/src/services/GatewayClient.ts`) handles HTTP transport for `/api/memos` and `/api/tasks` requests and attaches the `X-Oscar-Encryption-Key` header via `ClientCryptoService`. `PrivacyLabView` (`client/src/views/PrivacyLabView.tsx`) runs locally by default in browser memory via `maskDeterministicPii` and `rehydrateTokens` from `@oscar/shared` with zero automatic API calls and zero persistence; users can optionally trigger an explicit `"Check with Tier-2 (ONNX NER)"` check via `NerWorkerClient` (`client/src/services/NerWorkerClient.ts`) to `VITE_NER_WORKER_URL/api/ner/analyze` (Bearer ID token only, never `X-Oscar-Encryption-Key`).
   2. `POST /api/memos` (`server/src/routes/memos.ts`) validates `MemoInputSchema`, masks PII locally with `PrivacyGuard.mask()` (backed by `PiiDetector` in `@oscar/shared`), sends `<user_memo>`-sandboxed text to `GeminiOrchestrator` (rate-limited at 12 RPM / 8,000ms SLA timeout via `RateLimiter`, with automatic `DeterministicFallbackExtractor` fallback), rehydrates PII tokens in memory with `PrivacyGuard.rehydrate()`, encrypts sensitive fields via `EncryptionService.encrypt()` (AES-256-GCM, 12-byte IV, 16-byte authTag), zeroes the key buffer in `finally`, and persists `MemoEntity`, `TaskEntity`, and `PrivacyAuditLog` atomically via `ITaskRepository.commitBatch()`.
+  3. `POST /api/rag/ask` and `POST /api/rag/vision-page` (`server/src/routes/rag.ts` -> `RagOrchestrator`) validate `RagAskRequestSchema` / `VisionPageRequestSchema` (`consentConfirmed: true` required for Vision; route-scoped `4mb` JSON parser), mask PII in question and chunks via `PrivacyGuard.mask()`, sandbox inputs in XML tags, call Gemini Flash (returning `503 AI_UNAVAILABLE` if `GEMINI_API_KEY` is unset), verify citation `chunkId` values against the request chunks (refusing if absent), rehydrate tokens strictly in RAM, and perform zero DB persistence.
 - **Shared Contracts & Engines Wiring:** Authoritative Zod schemas and shared deterministic modules live in `shared/src/` (`contracts.ts`, `PiiDetector.ts`, `DeterministicFallbackExtractor.ts`, `LinguisticNormalizer.ts`, `TemporalResolver.ts`, re-exported by `shared/src/index.ts` and `shared/package.json`). `server/` and `client/` resolve `@oscar/shared` via `tsconfig.json` `paths` and Vitest/Vite `resolve.alias` (`server/vitest.config.ts`, `client/vitest.config.ts`, `client/vite.config.ts`, `.eval-harness/vitest.config.ts`).
 - **Test & CI Roots:** `server/vitest.config.ts` runs `server/tests/**/*.spec.ts` (Node, 95% coverage gate; `server/tests/e2e/` via `npm run test:e2e`); `client/vitest.config.ts` runs `client/tests/` (`jsdom`, 90% coverage gate); `tests/firestore/firestore.rules.spec.ts` verifies `firestore.rules` against the Firebase Emulator via `@firebase/rules-unit-testing`; `playwright.config.ts` runs `e2e/oscar.e2e.spec.ts` in Chromium against local `server/` and `client/` via `npm run test:e2e:browser`; `.eval-harness/vitest.config.ts` runs holdout specs via `npm run eval:holdout`; `.github/workflows/ci.yml` (actions pinned to commit SHAs) executes `lint-and-typecheck` (server/shared/client typecheck & lint plus root `npm run format:check`), `test-server`, `test-client`, `build-verification` (server, shared typecheck, and client production build), `eval-holdout`, `firestore-rules-emulator`, `security-audit` (blocking `npm audit --audit-level=high` across root, `server/`, and `client/`), and `e2e-playwright` (Playwright Chromium browser E2E gate with a doc-only PR skip optimization: `pull_request` events touching only `docs/`, `README.md`, `LICENSE`, or `.gitignore` skip Chromium installation and Playwright execution, while `push` to `main` and all other changes run the full E2E suite) on Node 24; `.github/workflows/codeql.yml` (actions pinned to commit SHAs) runs CodeQL SAST analysis (`javascript-typescript`, `build-mode: none`, `queries: security-extended`) on `push` and `pull_request` to `main` plus a weekly Monday `03:00 UTC` schedule.
 - **Security Hardening Notes (PR S2 / `fix/security-audit-s2-and-pii`):** CI/CodeQL GitHub Actions workflows are documented as SHA-pinned with `queries: security-extended` for CodeQL, alongside `Dockerfile`, `.dockerignore`, and `.github/dependabot.yml` additions. Prior PR S1 (`fix/security-audit-s1-blockers`) added Hosting CSP headers, owner-UID locked `firestore.rules` / `storage.rules`, HKDF task subkey derivation, removal of `sessionStorage` DEK persistence, and raised the minimum recovery passphrase length to 12 characters.

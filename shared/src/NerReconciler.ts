@@ -1,7 +1,8 @@
 import type { NerEntity, NerEntityType, PIITokenMap, PIIType } from './contracts.js';
 
 export type NerReconciliationStatus = 'confirmed' | 'reclassified' | 'tier2-only';
-export type NerSemanticCategory = 'person' | 'location' | 'organization' | 'misc';
+export type NerSemanticCategory =
+  'person' | 'location' | 'organization' | 'address' | 'date' | 'identifier' | 'contact' | 'misc';
 
 export interface ReconciledNerEntity {
   entity: NerEntity;
@@ -15,8 +16,21 @@ const NER_TYPE_TO_SEMANTIC_CATEGORY: Record<NerEntityType, NerSemanticCategory> 
   PER: 'person',
   LOC: 'location',
   ORG: 'organization',
+  ADDR: 'address',
+  DATE: 'date',
+  ID: 'identifier',
+  CONTACT: 'contact',
   MISC: 'misc',
 };
+
+const CONFIRMED_ID_TIER1_TYPES: readonly PIIType[] = [
+  'NATIONAL_ID',
+  'IBAN',
+  'CUSTOMER_ID',
+  'SECRET_KEY',
+];
+
+const CONFIRMED_CONTACT_TIER1_TYPES: readonly PIIType[] = ['EMAIL', 'PHONE'];
 
 function spansOverlap(
   entityStart: number,
@@ -34,7 +48,9 @@ function spansOverlap(
  * - No overlapping Tier-1 token -> `'tier2-only'`
  * - `LOC` overlapping `PERSON` (e.g., multi-word city falsely tagged as `PERSON`) -> `'reclassified'`
  * - `PER` overlapping `PERSON` -> `'confirmed'`
- * - `LOC` overlapping `ADDRESS` -> `'confirmed'`
+ * - `LOC` or `ADDR` overlapping `ADDRESS` -> `'confirmed'`
+ * - `ID` overlapping `NATIONAL_ID` | `IBAN` | `CUSTOMER_ID` | `SECRET_KEY` -> `'confirmed'`
+ * - `CONTACT` overlapping `EMAIL` | `PHONE` -> `'confirmed'`
  * - Any other overlap -> `'reclassified'`
  */
 export function reconcileTier1AndTier2(
@@ -65,7 +81,12 @@ export function reconcileTier1AndTier2(
       status = 'reclassified';
     } else if (
       (entity.type === 'PER' && overlappingTier1Types.includes('PERSON')) ||
-      (entity.type === 'LOC' && overlappingTier1Types.includes('ADDRESS'))
+      ((entity.type === 'LOC' || entity.type === 'ADDR') &&
+        overlappingTier1Types.includes('ADDRESS')) ||
+      (entity.type === 'ID' &&
+        overlappingTier1Types.some((type) => CONFIRMED_ID_TIER1_TYPES.includes(type))) ||
+      (entity.type === 'CONTACT' &&
+        overlappingTier1Types.some((type) => CONFIRMED_CONTACT_TIER1_TYPES.includes(type)))
     ) {
       status = 'confirmed';
     } else {

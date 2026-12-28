@@ -247,4 +247,220 @@ describe('PdfParserService', () => {
     expect(chunks[0].text).toBe('Default loader page');
     vi.doUnmock('pdfjs-dist');
   });
+
+  describe('renderPageToPngBase64', () => {
+    function createMockCanvas(toDataURL: (type?: string, quality?: number) => string) {
+      const ctx = { fillRect: vi.fn() } as unknown as CanvasRenderingContext2D;
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: vi.fn().mockReturnValue(ctx),
+        toDataURL: vi.fn(toDataURL),
+      } as unknown as HTMLCanvasElement;
+      return canvas;
+    }
+
+    it('renders the requested single page to PNG base64 and cleans up in finally', async () => {
+      const cleanup = vi.fn().mockResolvedValue(undefined);
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const getPage = vi.fn().mockResolvedValue({
+        getTextContent: async () => ({ items: [] }),
+        getViewport: ({ scale }: { scale: number }) => ({
+          width: 200 * scale,
+          height: 300 * scale,
+        }),
+        render: () => ({ promise: Promise.resolve() }),
+      });
+
+      const canvas = createMockCanvas(() => 'data:image/png;base64,QUJDRA==');
+      const loader: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({ numPages: 5, getPage, cleanup, destroy }),
+        }),
+      });
+
+      const result = await PdfParserService.renderPageToPngBase64(new Uint8Array([1, 2, 3]), 3, {
+        loader,
+        createCanvas: () => canvas,
+      });
+
+      expect(result).toEqual({
+        imageBase64: 'QUJDRA==',
+        imageMimeType: 'image/png',
+      });
+      expect(getPage).toHaveBeenCalledTimes(1);
+      expect(getPage).toHaveBeenCalledWith(3);
+      expect(cleanup).toHaveBeenCalledTimes(1);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('scales down and falls back to JPEG (0.82) when PNG exceeds maxDecodedBytes', async () => {
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const largeBase64 = 'A'.repeat(200);
+      const smallJpegBase64 = 'QUJDRA==';
+      const toDataURL = vi.fn((mime?: string) => {
+        if (mime === 'image/jpeg') {
+          return `data:image/jpeg;base64,${smallJpegBase64}`;
+        }
+        return `data:image/png;base64,${largeBase64}`;
+      });
+      const canvas = createMockCanvas(toDataURL);
+
+      const loader: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({
+            numPages: 1,
+            destroy,
+            getPage: async () => ({
+              getTextContent: async () => ({ items: [] }),
+              getViewport: ({ scale }: { scale: number }) => ({
+                width: 100 * scale,
+                height: 100 * scale,
+              }),
+              render: () => ({ promise: Promise.resolve() }),
+            }),
+          }),
+        }),
+      });
+
+      const result = await PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+        loader,
+        maxDecodedBytes: 32,
+        createCanvas: () => canvas,
+      });
+
+      expect(result).toEqual({
+        imageBase64: smallJpegBase64,
+        imageMimeType: 'image/jpeg',
+      });
+      expect(toDataURL).toHaveBeenCalledWith('image/jpeg', 0.82);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws when rendered page still exceeds maxDecodedBytes after JPEG fallbacks', async () => {
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const largeBase64 = 'A'.repeat(200);
+      const canvas = createMockCanvas((mime) => `data:${mime};base64,${largeBase64}`);
+
+      const loader: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({
+            numPages: 1,
+            destroy,
+            getPage: async () => ({
+              getTextContent: async () => ({ items: [] }),
+              getViewport: ({ scale }: { scale: number }) => ({
+                width: 100 * scale,
+                height: 100 * scale,
+              }),
+              render: () => ({ promise: Promise.resolve() }),
+            }),
+          }),
+        }),
+      });
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+          loader,
+          maxDecodedBytes: 16,
+          createCanvas: () => canvas,
+        }),
+      ).rejects.toThrow(/exceeds maximum allowed image size/i);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects invalid page numbers and out-of-bounds pages', async () => {
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const loader: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({
+            numPages: 2,
+            destroy,
+            getPage: async () => ({
+              getTextContent: async () => ({ items: [] }),
+            }),
+          }),
+        }),
+      });
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 0, { loader }),
+      ).rejects.toThrow(/Invalid page number/i);
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1.5, { loader }),
+      ).rejects.toThrow(/Invalid page number/i);
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 5, { loader }),
+      ).rejects.toThrow(/out of bounds/i);
+      expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('throws cleanly when canvas 2D context is unavailable or render API missing', async () => {
+      const destroy = vi.fn().mockResolvedValue(undefined);
+      const nullCtxCanvas = {
+        width: 0,
+        height: 0,
+        getContext: vi.fn().mockReturnValue(null),
+      } as unknown as HTMLCanvasElement;
+
+      const loaderNoCtx: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({
+            numPages: 1,
+            destroy,
+            getPage: async () => ({
+              getTextContent: async () => ({ items: [] }),
+              getViewport: () => ({ width: 100, height: 100 }),
+              render: () => ({ promise: Promise.resolve() }),
+            }),
+          }),
+        }),
+      });
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+          loader: loaderNoCtx,
+          createCanvas: () => nullCtxCanvas,
+        }),
+      ).rejects.toThrow(/Canvas 2D context is unavailable/i);
+      expect(destroy).toHaveBeenCalledTimes(1);
+
+      const taskDestroy = vi.fn().mockResolvedValue(undefined);
+      const loaderReject: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.reject(new Error('Load failed')),
+          destroy: taskDestroy,
+        }),
+      });
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, { loader: loaderReject }),
+      ).rejects.toThrow('Load failed');
+      expect(taskDestroy).toHaveBeenCalledTimes(1);
+
+      const loaderNoRender: PdfJsLoader = async () => ({
+        OPS,
+        getDocument: () => ({
+          promise: Promise.resolve({
+            numPages: 1,
+            getPage: async () => ({
+              getTextContent: async () => ({ items: [] }),
+            }),
+          }),
+        }),
+      });
+
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, { loader: loaderNoRender }),
+      ).rejects.toThrow(/rendering API is unavailable/i);
+    });
+  });
 });
