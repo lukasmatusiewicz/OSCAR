@@ -6,9 +6,12 @@ import { DEFAULT_NER_CONFIDENCE_THRESHOLD, NER_ENTITY_LABELS } from '@oscar/shar
 
 export const DEFAULT_GLINER_MODEL_ID = 'onnx-community/gliner_multi-v2.1';
 export const DEFAULT_GLINER_MAX_WIDTH = 12;
-export const MAX_GLINER_MODEL_BYTES = 1_024 * 1_024 * 1_024;
+export const MAX_GLINER_MODEL_BYTES = 1_280 * 1_024 * 1_024;
 
-const MODEL_CANDIDATES = ['onnx/model_quantized.onnx', 'onnx/model.onnx'] as const;
+// Use FP16 primary weights (553 MB) rather than INT8 dynamic quantized weights (model_quantized.onnx, 333 MB):
+// INT8 quantization collapses the logit distribution on mdeberta-v3 + GLiNER span-prediction head.
+// Fallback to FP32 onnx/model.onnx (1104 MB) fits within MAX_GLINER_MODEL_BYTES (1.25 GiB).
+const MODEL_CANDIDATES = ['onnx/model_fp16.onnx', 'onnx/model.onnx'] as const;
 const UNICODE_WORD_PATTERN = /[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)*|\S/gu;
 const SAFE_MODEL_ID_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HUGGINGFACE_ORIGIN = 'https://huggingface.co';
@@ -320,13 +323,16 @@ function resolveCachedModelPath(modelId: string, cacheDir: string): string | nul
 }
 
 /**
- * Downloads the quantized GLiNER ONNX model (`onnx/model_quantized.onnx`, falling back to
+ * Downloads the FP16 GLiNER ONNX model (`onnx/model_fp16.onnx`, falling back to
  * `onnx/model.onnx`) into `<cacheDir>/<owner>/<repo>/onnx/...` when `allowRemoteModels` is `true`.
+ *
+ * FP16 is preferred over INT8 `onnx/model_quantized.onnx` because INT8 dynamic quantization
+ * collapses logits on the `mdeberta-v3` span-prediction head for multilingual inputs.
  *
  * Security controls:
  * - Strictly validates `modelId` against `^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$` before cache or network access.
  * - Restricts downloads to `https://huggingface.co` origin only.
- * - Bounds both declared `Content-Length` and actual body size to `maxBytes` (default 1 GiB).
+ * - Bounds both declared `Content-Length` and actual body size to `maxBytes` (default 1.25 GiB).
  * - Writes via exclusive (`wx`, mode `0o600`) random temp file inside a `0o700` directory and atomically renames.
  *
  * Returns the local filesystem path to the cached model file.
@@ -440,8 +446,9 @@ export async function downloadGlinerModelFiles(options: {
  * unit tests run deterministically without network access or model weights.
  *
  * Operational notes:
- * - Quantized weights (`onnx/model_quantized.onnx`) for `onnx-community/gliner_multi-v2.1`
- *   are ~100–350 MB and incur significant cold-start latency when not pre-baked into the image.
+ * - FP16 weights (`onnx/model_fp16.onnx`, ~553 MB) are used instead of INT8 `onnx/model_quantized.onnx`
+ *   to avoid logit collapse on the `mdeberta-v3` span-prediction head; fallback FP32 `onnx/model.onnx`
+ *   is ~1104 MB. Weights incur significant cold-start latency when not pre-baked into the image.
  * - Both the tokenizer files and the ONNX weights must be present in `cacheDir` on Cloud Run
  *   unless `NER_ALLOW_REMOTE_MODELS=true` is explicitly enabled.
  */

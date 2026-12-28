@@ -68,7 +68,7 @@ describe('glinerRunner pure helpers', () => {
   it('exports default model id, max width, and max model bytes constants', () => {
     expect(DEFAULT_GLINER_MODEL_ID).toBe('onnx-community/gliner_multi-v2.1');
     expect(DEFAULT_GLINER_MAX_WIDTH).toBe(12);
-    expect(MAX_GLINER_MODEL_BYTES).toBe(1_024 * 1_024 * 1_024);
+    expect(MAX_GLINER_MODEL_BYTES).toBe(1_280 * 1_024 * 1_024);
   });
 
   it('tokenizes Unicode words across PL/DE/FR/EN diacritics while preserving offsets', () => {
@@ -295,8 +295,14 @@ describe('downloadGlinerModelFiles & createGlinerRunner', () => {
       allowRemoteModels: true,
       fetchImpl: mockFetch,
     });
+    expect(downloadedPath).toBeTruthy();
     expect(existsSync(downloadedPath)).toBe(true);
     expect(downloadedPath.endsWith(path.join('onnx', 'model.onnx'))).toBe(true);
+    expect(mockFetch.mock.calls[0]?.[0]).toContain('/onnx/model_fp16.onnx');
+    expect(mockFetch.mock.calls[1]?.[0]).toContain('/onnx/model.onnx');
+    expect(mockFetch.mock.calls.some(([url]) => String(url).includes('model_quantized.onnx'))).toBe(
+      false,
+    );
 
     // Subsequent call returns cached path without calling fetch
     const noFetch = vi.fn<typeof fetch>();
@@ -468,8 +474,8 @@ describe('downloadGlinerModelFiles & createGlinerRunner', () => {
     const modelId = 'onnx-community/lazy-gliner';
     const onnxDir = path.join(dir, 'onnx-community', 'lazy-gliner', 'onnx');
     await mkdir(onnxDir, { recursive: true });
-    const quantizedPath = path.join(onnxDir, 'model_quantized.onnx');
-    await writeFile(quantizedPath, Buffer.from([0x08, 0x01]));
+    const fp16Path = path.join(onnxDir, 'model_fp16.onnx');
+    await writeFile(fp16Path, Buffer.from([0x08, 0x01]));
 
     const runner = createGlinerRunner({
       modelId,
@@ -487,7 +493,7 @@ describe('downloadGlinerModelFiles & createGlinerRunner', () => {
     expect(mockTransformersEnv.cacheDir).toBe(dir);
     expect(mockTransformersEnv.allowRemoteModels).toBe(false);
     expect(mockOrtCreate).toHaveBeenCalledTimes(1);
-    expect(mockOrtCreate).toHaveBeenCalledWith(quantizedPath);
+    expect(mockOrtCreate).toHaveBeenCalledWith(fp16Path);
     expect(mockOrtSessionRun).toHaveBeenCalledTimes(2);
   });
 });

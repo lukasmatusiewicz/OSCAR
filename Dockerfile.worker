@@ -23,7 +23,7 @@ COPY server/ ./server/
 
 RUN npm --prefix shared run typecheck && npm --prefix server run build
 
-# Ensure cache directory always exists and optionally pre-download tokenizer + quantized GLiNER ONNX weights
+# Ensure cache directory always exists and optionally pre-download tokenizer + FP16 GLiNER ONNX weights
 RUN mkdir -p "${NER_CACHE_DIR}" && \
   if [ "${PRELOAD_NER_MODEL}" = "true" ]; then \
     NER_MODEL_ID="${NER_MODEL_ID}" NER_CACHE_DIR="${NER_CACHE_DIR}" \
@@ -39,7 +39,7 @@ RUN mkdir -p "${NER_CACHE_DIR}" && \
       const safeDir = modelId.trim().replace(/[^a-zA-Z0-9._/-]/g, '_').split('/').filter((s) => s && s !== '.' && s !== '..').join(path.sep); \
       const encodedModel = modelId.split('/').map(encodeURIComponent).join('/'); \
       let downloaded = false; \
-      for (const relPath of ['onnx/model_quantized.onnx', 'onnx/model.onnx']) { \
+      for (const relPath of ['onnx/model_fp16.onnx', 'onnx/model.onnx']) { \
         const url = 'https://huggingface.co/' + encodedModel + '/resolve/main/' + relPath; \
         const res = await fetch(url); \
         if (res.ok) { \
