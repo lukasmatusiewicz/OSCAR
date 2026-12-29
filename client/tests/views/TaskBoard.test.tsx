@@ -86,7 +86,7 @@ describe('TaskBoard View', () => {
     expect(resultsHeader).toHaveTextContent('List View');
   });
 
-  it('relays callbacks for status change, priority change, and subtask toggle', () => {
+  it('relays callbacks for status change and priority change without rendering obsolete Action Checklist', () => {
     const handleStatusChange = vi.fn();
     const handlePriorityChange = vi.fn();
     const handleSubtaskToggle = vi.fn();
@@ -110,9 +110,8 @@ describe('TaskBoard View', () => {
     fireEvent.click(urgentRadio);
     expect(handlePriorityChange).toHaveBeenCalledWith('task_002_mock_id_1234567', 'URGENT');
 
-    const checkbox = screen.getByLabelText('Sign forms');
-    fireEvent.click(checkbox);
-    expect(handleSubtaskToggle).toHaveBeenCalledWith('task_002_mock_id_1234567', 0, false);
+    expect(screen.queryByText(/action checklist/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Sign forms')).not.toBeInTheDocument();
   });
 
   it('forwards custom category resolution props to TaskCard', () => {
