@@ -236,15 +236,31 @@ export class RagOrchestrator {
     const maskedQuestion = maskedSegments[0];
     const maskedChunkTexts = maskedSegments.slice(1);
 
+    const docLabelByTitle = new Map<string, string>();
+    const sectionLabelByTitle = new Map<string, string>();
     const chunkBlocks = request.chunks.map((chunk, idx) => {
+      let docLabel = docLabelByTitle.get(chunk.documentTitle);
+      if (!docLabel) {
+        docLabel = `Doc ${docLabelByTitle.size + 1}`;
+        docLabelByTitle.set(chunk.documentTitle, docLabel);
+      }
       const attrs = [
         `chunkId="${escapeXmlAttr(chunk.chunkId)}"`,
-        `documentTitle="${escapeXmlAttr(chunk.documentTitle)}"`,
-        ...(chunk.chapterTitle ? [`chapterTitle="${escapeXmlAttr(chunk.chapterTitle)}"`] : []),
-        ...(chunk.pageNumber !== undefined ? [`pageNumber="${chunk.pageNumber}"`] : []),
-        `paragraphIndex="${chunk.paragraphIndex}"`,
-      ].join(' ');
-      return `<chunk ${attrs}>\n${escapeXml(maskedChunkTexts[idx])}\n</chunk>`;
+        `documentTitle="${escapeXmlAttr(docLabel)}"`,
+      ];
+      if (chunk.chapterTitle) {
+        let sectionLabel = sectionLabelByTitle.get(chunk.chapterTitle);
+        if (!sectionLabel) {
+          sectionLabel = `Section ${sectionLabelByTitle.size + 1}`;
+          sectionLabelByTitle.set(chunk.chapterTitle, sectionLabel);
+        }
+        attrs.push(`chapterTitle="${escapeXmlAttr(sectionLabel)}"`);
+      }
+      if (chunk.pageNumber !== undefined) {
+        attrs.push(`pageNumber="${chunk.pageNumber}"`);
+      }
+      attrs.push(`paragraphIndex="${chunk.paragraphIndex}"`);
+      return `<chunk ${attrs.join(' ')}>\n${escapeXml(maskedChunkTexts[idx])}\n</chunk>`;
     });
 
     const prompt = `<context_chunks>\n${chunkBlocks.join('\n')}\n</context_chunks>\n<user_question>\n${escapeXml(maskedQuestion)}\n</user_question>`;
@@ -352,7 +368,7 @@ export class RagOrchestrator {
 
     const startTime = Date.now();
     let tokenMap = new Map<string, string>();
-    let promptText = `Extract readable text from page ${request.pageNumber} of "${escapeXml(request.documentTitle)}".`;
+    let promptText = `Extract readable text from page ${request.pageNumber} of "Doc 1".`;
 
     if (request.question) {
       const masked = maskSegmentsWithUnifiedMap([request.question]);
