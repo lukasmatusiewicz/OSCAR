@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { PBKDF2_MIN_ITERATIONS } from '@oscar/shared';
-import { PBKDF2_MAX_ITERATIONS, VaultKeyService } from '../../src/services/VaultKeyService';
+import {
+  MIN_RECOVERY_PASSPHRASE_LENGTH,
+  PBKDF2_MAX_ITERATIONS,
+  VaultKeyService,
+} from '../../src/services/VaultKeyService';
 
 describe('VaultKeyService', () => {
   it('generates a 256-bit (32-byte) DEK', () => {
@@ -378,9 +382,18 @@ describe('VaultKeyService', () => {
       await expect(VaultKeyService.enrollYubiKey(dek, '   ')).rejects.toThrow(
         /label must not be empty/i,
       );
-      await expect(VaultKeyService.enrollRecoveryPassphrase(dek, '   ')).rejects.toThrow(
-        /must not be empty/i,
+      await expect(VaultKeyService.enrollRecoveryPassphrase(dek, '')).rejects.toThrow(
+        /at least 12 characters/i,
       );
+      await expect(VaultKeyService.enrollRecoveryPassphrase(dek, '   ')).rejects.toThrow(
+        /at least 12 characters/i,
+      );
+      await expect(VaultKeyService.enrollRecoveryPassphrase(dek, '12345678901')).rejects.toThrow(
+        /at least 12 characters/i,
+      );
+      expect(MIN_RECOVERY_PASSPHRASE_LENGTH).toBe(12);
+      const minLenSlot = await VaultKeyService.enrollRecoveryPassphrase(dek, '123456789012');
+      expect(minLenSlot.type).toBe('pbkdf2-recovery');
       await expect(VaultKeyService.unwrapWithRecoveryPassphrase(rec1, '')).rejects.toThrow(
         /is required/i,
       );

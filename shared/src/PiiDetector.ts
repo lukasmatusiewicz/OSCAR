@@ -2469,8 +2469,9 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   }
 
   // 5. EMAIL (Priority 5, Unicode-aware)
+  // Negative lookbehind includes local-part punctuation (._%+-) to prevent O(n^2) rescanning on repeated '-' or '.'.
   const emailRegex =
-    /(?<![\p{L}\p{N}])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/giu;
+    /(?<![\p{L}\p{N}._%+-])[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.\p{L}{2,}(?![\p{L}\p{N}])/giu;
   for (const m of normalized.matchAll(emailRegex)) {
     if (m.index !== undefined) {
       pushMappedMatch('EMAIL', m.index, m.index + m[0].length);
@@ -2655,6 +2656,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
   const multipliers = '(?:k€|(?:k\\s*PLN|k|tys\\.?|tysięcy|mln|milionów|mld)(?!\\p{L}))';
   const number = '\\d+(?:[., \\t]\\d+)*';
 
+  // Negative lookbehind (?<![\p{L}\p{N}]|\d[., \t]) prevents O(n^2) backtracking across repeated numeric runs.
   const moneyRegex = new RegExp(
     '(?:' +
       currencies +
@@ -2664,7 +2666,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       multipliers +
       ')?' +
       '|' +
-      '(?<!\\p{L})' +
+      '(?<![\\p{L}\\p{N}]|\\d[., \\t])' +
       number +
       '[ \\t]*' +
       multipliers +
@@ -2672,7 +2674,7 @@ export function collectDeterministicMatches(text: string): RawMatch[] {
       currencies +
       ')?' +
       '|' +
-      '(?<!\\p{L})' +
+      '(?<![\\p{L}\\p{N}]|\\d[., \\t])' +
       number +
       '[ \\t]*' +
       currencies +

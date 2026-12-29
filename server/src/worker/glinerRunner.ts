@@ -15,6 +15,70 @@ const MODEL_CANDIDATES = ['onnx/model_fp16.onnx', 'onnx/model.onnx'] as const;
 const UNICODE_WORD_PATTERN = /[\p{L}\p{N}]+(?:[-_][\p{L}\p{N}]+)*|\S/gu;
 const SAFE_MODEL_ID_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const HUGGINGFACE_ORIGIN = 'https://huggingface.co';
+const MAX_REDIRECTS = 5;
+const ALLOWED_REDIRECT_HOST_PATTERNS: readonly RegExp[] = [
+  /^huggingface\.co$/i,
+  /^cdn-lfs(?:-[a-z0-9-]+)?\.huggingface\.co$/i,
+  /^(?:[a-z0-9-]+\.)*hf\.co$/i,
+];
+
+function isAllowedDownloadUrl(url: URL): boolean {
+  if (url.protocol !== 'https:') {
+    return false;
+  }
+  return ALLOWED_REDIRECT_HOST_PATTERNS.some((pattern) => pattern.test(url.hostname));
+}
+
+async function cancelBodySafely(response: Response): Promise<void> {
+  if (response.body) {
+    await response.body.cancel().catch(() => undefined);
+  }
+}
+
+async function fetchWithValidatedRedirects(
+  initialUrl: URL,
+  fetchImpl: typeof fetch,
+): Promise<Response> {
+  let currentUrl = initialUrl;
+
+  for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (!isAllowedDownloadUrl(currentUrl)) {
+      throw new Error(
+        `Refusing to download GLiNER model from unexpected origin: ${currentUrl.origin}`,
+      );
+    }
+
+    const response = await fetchImpl(currentUrl.toString(), { redirect: 'manual' });
+    if (response.status >= 300 && response.status < 400) {
+      await cancelBodySafely(response);
+      if (hop >= MAX_REDIRECTS) {
+        throw new Error(
+          `GLiNER model download rejected: exceeded maximum redirect limit (${MAX_REDIRECTS}).`,
+        );
+      }
+      const location = response.headers.get('location');
+      if (!location || location.trim() === '') {
+        throw new Error(
+          'GLiNER model download rejected: redirect response missing Location header.',
+        );
+      }
+      const nextUrl = new URL(location, currentUrl);
+      if (!isAllowedDownloadUrl(nextUrl)) {
+        throw new Error(
+          `GLiNER model download rejected: disallowed redirect target "${nextUrl.origin}".`,
+        );
+      }
+      currentUrl = nextUrl;
+      continue;
+    }
+
+    return response;
+  }
+
+  throw new Error(
+    `GLiNER model download rejected: exceeded maximum redirect limit (${MAX_REDIRECTS}).`,
+  );
+}
 
 export interface GlinerTokenizerLike {
   encode(text: string): number[];
@@ -331,8 +395,10 @@ function resolveCachedModelPath(modelId: string, cacheDir: string): string | nul
  *
  * Security controls:
  * - Strictly validates `modelId` against `^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$` before cache or network access.
- * - Restricts downloads to `https://huggingface.co` origin only.
- * - Bounds both declared `Content-Length` and actual body size to `maxBytes` (default 1.25 GiB).
+ * - Restricts initial downloads to `https://huggingface.co` and validates redirects (`redirect: 'manual'`,
+ *   max 5 hops) to HTTPS-only allowlisted Hugging Face hosts (`huggingface.co`, `cdn-lfs*.huggingface.co`, `*.hf.co`).
+ * - Bounds declared `Content-Length` and streams `response.body` with a running byte counter that aborts/cancels
+ *   immediately if downloaded bytes exceed `maxBytes` (default 1.25 GiB) without buffering the full body in RAM.
  * - Writes via exclusive (`wx`, mode `0o600`) random temp file inside a `0o700` directory and atomically renames.
  *
  * Returns the local filesystem path to the cached model file.
@@ -378,54 +444,83 @@ export async function downloadGlinerModelFiles(options: {
       );
     }
 
-    const response = await fetchImpl(parsedUrl.toString());
+    const response = await fetchWithValidatedRedirects(parsedUrl, fetchImpl);
     if (response.ok) {
       const contentLengthHeader = response.headers.get('content-length');
       if (contentLengthHeader !== null && contentLengthHeader.trim() !== '') {
         const declaredBytes = Number(contentLengthHeader);
         if (Number.isFinite(declaredBytes) && declaredBytes > maxBytes) {
+          await cancelBodySafely(response);
           throw new Error(
             `GLiNER model download rejected: Content-Length ${declaredBytes} exceeds limit of ${maxBytes} bytes.`,
           );
         }
       }
 
-      const buffer = Buffer.from(await response.arrayBuffer());
-      if (buffer.byteLength > maxBytes) {
-        throw new Error(
-          `GLiNER model download rejected: payload size ${buffer.byteLength} exceeds limit of ${maxBytes} bytes.`,
-        );
+      if (!response.body) {
+        throw new Error('GLiNER model download rejected: response body is missing.');
       }
 
       const resolvedTargetPath = path.resolve(modelDir, relPath);
       assertPathWithinCacheDir(resolvedCacheDir, resolvedTargetPath);
 
       const targetDir = path.dirname(resolvedTargetPath);
-      await mkdir(targetDir, { recursive: true, mode: 0o700 });
-
       const tempPath = path.join(
         targetDir,
         `.${path.basename(resolvedTargetPath)}.${randomBytes(12).toString('hex')}.tmp`,
       );
       let tempCreated = false;
+      let handle: Awaited<ReturnType<typeof open>> | null = null;
+      const reader = response.body.getReader();
       try {
-        const handle = await open(tempPath, 'wx', 0o600);
-        tempCreated = true;
-        try {
-          await handle.writeFile(buffer);
-        } finally {
-          await handle.close();
+        let totalBytes = 0;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) {
+            break;
+          }
+          if (!value || value.byteLength === 0) {
+            continue;
+          }
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel().catch(() => undefined);
+            throw new Error(
+              `GLiNER model download rejected: payload size ${totalBytes} exceeds limit of ${maxBytes} bytes.`,
+            );
+          }
+          if (!handle) {
+            await mkdir(targetDir, { recursive: true, mode: 0o700 });
+            handle = await open(tempPath, 'wx', 0o600);
+            tempCreated = true;
+          }
+          await handle.write(value);
         }
+        if (!handle) {
+          await mkdir(targetDir, { recursive: true, mode: 0o700 });
+          handle = await open(tempPath, 'wx', 0o600);
+          tempCreated = true;
+        }
+        await handle.close();
+        handle = null;
         await rename(tempPath, resolvedTargetPath);
       } catch (err) {
+        await reader.cancel().catch(() => undefined);
+        if (handle) {
+          await handle.close().catch(() => undefined);
+          handle = null;
+        }
         if (tempCreated) {
           await unlink(tempPath).catch(() => undefined);
         }
         throw err;
+      } finally {
+        reader.releaseLock();
       }
 
       return resolvedTargetPath;
     }
+    await cancelBodySafely(response);
     lastStatus = response.status;
     if (response.status !== 404) {
       throw new Error(

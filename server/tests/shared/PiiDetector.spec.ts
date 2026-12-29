@@ -1547,4 +1547,72 @@ describe('Shared PiiDetector Suite (@oscar/shared)', () => {
       expect(rehydrateTokens(validRes.sanitizedText, validRes.tokens)).toBe(validLowercase);
     });
   });
+
+  describe('M1 Linear-Scaling Regression Tests (ReDoS / Quadratic DoS Guard)', () => {
+    it('scales linearly on adversarial repeated numeric, punctuation, and address inputs without false-positive blowup', () => {
+      const addressLine = 'ul. Kwiatowa 12, 00-001 Warszawa\n';
+      const cases: Array<{
+        name: string;
+        build: (n: number) => string;
+        maxMsAt10k: number;
+        expectZeroTokens: boolean;
+      }> = [
+        {
+          name: 'repeated digits',
+          build: (n) => '1'.repeat(n),
+          maxMsAt10k: 250,
+          expectZeroTokens: true,
+        },
+        {
+          name: 'repeated digit-space',
+          build: (n) => '1 '.repeat(n),
+          maxMsAt10k: 2_000,
+          expectZeroTokens: true,
+        },
+        {
+          name: 'repeated digit-dot',
+          build: (n) => '1.'.repeat(n),
+          maxMsAt10k: 2_000,
+          expectZeroTokens: true,
+        },
+        {
+          name: 'repeated digit-comma-digit',
+          build: (n) => '1,1'.repeat(n),
+          maxMsAt10k: 1_500,
+          expectZeroTokens: true,
+        },
+        {
+          name: 'repeated hyphens',
+          build: (n) => '-'.repeat(n),
+          maxMsAt10k: 250,
+          expectZeroTokens: true,
+        },
+        {
+          name: 'repeated address',
+          build: (n) => addressLine.repeat(Math.ceil(n / addressLine.length)).slice(0, n),
+          maxMsAt10k: 500,
+          expectZeroTokens: false,
+        },
+      ];
+
+      for (const testCase of cases) {
+        // Warm up JIT once on a small sample
+        maskDeterministicPii(testCase.build(200));
+
+        const start = performance.now();
+        const result = maskDeterministicPii(testCase.build(10_000));
+        const elapsed = performance.now() - start;
+
+        expect(elapsed, `${testCase.name} took ${elapsed.toFixed(1)}ms at n=10k`).toBeLessThan(
+          testCase.maxMsAt10k,
+        );
+        if (testCase.expectZeroTokens) {
+          expect(result.tokens, `Unexpected false positives for ${testCase.name}`).toEqual([]);
+        } else {
+          expect(result.tokens.length).toBeGreaterThan(0);
+          expect(result.tokens.every((t) => t.type === 'ADDRESS')).toBe(true);
+        }
+      }
+    });
+  });
 });

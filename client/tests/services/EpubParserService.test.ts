@@ -5,6 +5,8 @@ import {
   EpubParseError,
   EpubParserService,
   EpubSecurityError,
+  MAX_EPUB_COMPRESSED_BYTES,
+  MAX_EPUB_ENTRY_COUNT,
   validateArchivePath,
   type EpubUnzipFn,
 } from '../../src/services/EpubParserService';
@@ -221,6 +223,55 @@ describe('EpubParserService', () => {
         maxTotalBytes: 600,
       }),
     ).rejects.toThrow(EpubSecurityError);
+
+    // Compressed archive size cap enforced before invoking unzipFn
+    expect(MAX_EPUB_COMPRESSED_BYTES).toBeGreaterThan(0);
+    let unzipCalled = false;
+    await expect(
+      EpubParserService.parse(new Uint8Array(1025), {
+        docId: DOC_ID,
+        documentTitle: 'OversizedCompressed',
+        maxCompressedBytes: 1024,
+        unzipFn: () => {
+          unzipCalled = true;
+          return {};
+        },
+      }),
+    ).rejects.toThrow(/compressed size limit/i);
+    expect(unzipCalled).toBe(false);
+
+    // Entry count cap enforced in filter callback
+    expect(MAX_EPUB_ENTRY_COUNT).toBeGreaterThan(0);
+    const manyEntriesFilterUnzip: EpubUnzipFn = (_data, opts) => {
+      for (let i = 0; i < 4; i++) {
+        opts?.filter?.({ name: `OEBPS/ch${i}.xhtml`, size: 10, originalSize: 10 });
+      }
+      return {};
+    };
+    await expect(
+      EpubParserService.parse(new Uint8Array([1]), {
+        docId: DOC_ID,
+        documentTitle: 'TooManyEntries',
+        unzipFn: manyEntriesFilterUnzip,
+        maxEntryCount: 3,
+      }),
+    ).rejects.toThrow(/maximum entry count/i);
+
+    // Post-decompression entry count cap when filter is bypassed
+    const spoofedCountUnzip: EpubUnzipFn = () => ({
+      'a.xhtml': new Uint8Array(1),
+      'b.xhtml': new Uint8Array(1),
+      'c.xhtml': new Uint8Array(1),
+      'd.xhtml': new Uint8Array(1),
+    });
+    await expect(
+      EpubParserService.parse(new Uint8Array([1]), {
+        docId: DOC_ID,
+        documentTitle: 'SpoofedCount',
+        unzipFn: spoofedCountUnzip,
+        maxEntryCount: 3,
+      }),
+    ).rejects.toThrow(/entry count exceeds limit/i);
   });
 
   it('throws EpubParseError when container.xml or OPF is missing or malformed', async () => {

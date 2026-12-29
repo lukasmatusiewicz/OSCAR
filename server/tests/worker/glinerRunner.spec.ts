@@ -384,6 +384,224 @@ describe('downloadGlinerModelFiles & createGlinerRunner', () => {
     expect(readdirSync(dir)).toEqual([]);
   });
 
+  it('aborts oversized chunked stream mid-stream without Content-Length or reading remaining chunks', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'oscar-gliner-stream-'));
+    tempDirs.push(dir);
+    const modelId = 'onnx-community/stream-test';
+
+    let pulls = 0;
+    let canceled = false;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulls++;
+        if (pulls <= 10) {
+          controller.enqueue(new Uint8Array(6).fill(pulls));
+        } else {
+          controller.close();
+        }
+      },
+      cancel() {
+        canceled = true;
+      },
+    });
+
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        maxBytes: 10,
+        fetchImpl: async () =>
+          new Response(stream, {
+            status: 200,
+          }),
+      }),
+    ).rejects.toThrow(/payload size 12 exceeds limit of 10/);
+
+    expect(canceled).toBe(true);
+    // Must abort on the second 6-byte chunk instead of draining all 10 chunks
+    expect(pulls).toBeLessThan(10);
+    // No final model file or .tmp artifact left behind
+    const walkFiles = (root: string): string[] => {
+      const out: string[] = [];
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        const full = path.join(root, entry.name);
+        if (entry.isDirectory()) out.push(...walkFiles(full));
+        else out.push(full);
+      }
+      return out;
+    };
+    expect(walkFiles(dir)).toEqual([]);
+  });
+
+  it('uses manual redirect validation: allows HF CDN redirects, rejects evil/http redirects, and caps redirect loops', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'oscar-gliner-redir-'));
+    tempDirs.push(dir);
+    const modelId = 'onnx-community/redir-test';
+
+    // Disallowed external HTTPS redirect
+    const evilFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'https://evil.example/model.onnx' },
+      }),
+    );
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: evilFetch,
+      }),
+    ).rejects.toThrow(/disallowed redirect target "https:\/\/evil\.example"/);
+    expect(evilFetch).toHaveBeenCalledTimes(1);
+    expect(evilFetch.mock.calls[0]?.[1]).toEqual({ redirect: 'manual' });
+
+    // HTTP downgrade redirect to HF host must be rejected
+    const httpFetch = vi.fn<typeof fetch>().mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: 'http://huggingface.co/model.onnx' },
+      }),
+    );
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: httpFetch,
+      }),
+    ).rejects.toThrow(/disallowed redirect target "http:\/\/huggingface\.co"/);
+
+    // Redirect loop cap (exceeds MAX_REDIRECTS = 5)
+    const loopFetch = vi.fn<typeof fetch>(
+      async () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://huggingface.co/loop/model.onnx' },
+        }),
+    );
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: loopFetch,
+      }),
+    ).rejects.toThrow(/exceeded maximum redirect limit/);
+    expect(loopFetch).toHaveBeenCalledTimes(6);
+
+    // Valid redirect chain: huggingface.co -> cdn-lfs-us-1.huggingface.co -> 200
+    const validFetch = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 302,
+          headers: { location: 'https://cdn-lfs-us-1.huggingface.co/repos/model_fp16.onnx' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(null, {
+          status: 307,
+          headers: { location: 'https://cas-bridge.xethub.hf.co/blob/model_fp16.onnx' },
+        }),
+      )
+      .mockResolvedValueOnce(new Response(new Uint8Array([9, 8, 7]), { status: 200 }));
+
+    const saved = await downloadGlinerModelFiles({
+      modelId,
+      cacheDir: dir,
+      allowRemoteModels: true,
+      fetchImpl: validFetch,
+    });
+    expect(existsSync(saved)).toBe(true);
+    expect(validFetch).toHaveBeenCalledTimes(3);
+  });
+
+  it('covers redirect missing Location, missing body, empty body, and empty chunk edge cases', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'oscar-gliner-edge-'));
+    tempDirs.push(dir);
+    const modelId = 'onnx-community/edge-test';
+
+    // Redirect without Location header
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: async () => new Response(null, { status: 302 }),
+      }),
+    ).rejects.toThrow(/missing Location header/);
+
+    // 200 OK with null body
+    await expect(
+      downloadGlinerModelFiles({
+        modelId,
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: async () => new Response(null, { status: 200 }),
+      }),
+    ).rejects.toThrow(/response body is missing/);
+
+    // 200 OK with 0-byte body stream
+    const emptyStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.close();
+      },
+    });
+    const emptyPath = await downloadGlinerModelFiles({
+      modelId: 'onnx-community/empty-stream',
+      cacheDir: dir,
+      allowRemoteModels: true,
+      fetchImpl: async () => new Response(emptyStream, { status: 200 }),
+    });
+    expect(existsSync(emptyPath)).toBe(true);
+    expect(statSync(emptyPath).size).toBe(0);
+
+    // Chunked stream with empty chunk before real bytes
+    let chunkIdx = 0;
+    const paddedStream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        chunkIdx++;
+        if (chunkIdx === 1) {
+          controller.enqueue(new Uint8Array(0));
+        } else if (chunkIdx === 2) {
+          controller.enqueue(new Uint8Array([42, 43]));
+        } else {
+          controller.close();
+        }
+      },
+    });
+    const paddedPath = await downloadGlinerModelFiles({
+      modelId: 'onnx-community/padded-stream',
+      cacheDir: dir,
+      allowRemoteModels: true,
+      fetchImpl: async () => new Response(paddedStream, { status: 200 }),
+    });
+    expect(existsSync(paddedPath)).toBe(true);
+    expect(statSync(paddedPath).size).toBe(2);
+
+    // Non-OK non-redirect response cancels unread body
+    let bodyCanceled = false;
+    const errStream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array([1, 2, 3]));
+      },
+      cancel() {
+        bodyCanceled = true;
+      },
+    });
+    await expect(
+      downloadGlinerModelFiles({
+        modelId: 'onnx-community/err-cancel',
+        cacheDir: dir,
+        allowRemoteModels: true,
+        fetchImpl: async () => new Response(errStream, { status: 503 }),
+      }),
+    ).rejects.toThrow(/HTTP 503/);
+    expect(bodyCanceled).toBe(true);
+  });
+
   it('runs inference with the exact 6-tensor ONNX contract using injected dependencies', async () => {
     const tokenizer: GlinerTokenizerLike = {
       sep_token_id: 2,

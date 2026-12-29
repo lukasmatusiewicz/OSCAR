@@ -1,6 +1,11 @@
 import { describe, it, expect, vi } from 'vitest';
 import { DocumentChunkSchema } from '@oscar/shared';
-import { PdfParserService, type PdfJsLoader } from '../../src/services/PdfParserService';
+import {
+  MAX_PDF_CANVAS_DIMENSION,
+  MAX_PDF_PAGES,
+  PdfParserService,
+  type PdfJsLoader,
+} from '../../src/services/PdfParserService';
 
 const DOC_ID = 'doc_1234567890abcdef';
 
@@ -293,6 +298,118 @@ describe('PdfParserService', () => {
       expect(getPage).toHaveBeenCalledWith(3);
       expect(cleanup).toHaveBeenCalledTimes(1);
       expect(destroy).toHaveBeenCalledTimes(1);
+    });
+
+    it('passes isEvalSupported: false to getDocument and enforces page count and canvas dimension caps', async () => {
+      const getDocumentParse = vi.fn(() => ({
+        promise: Promise.resolve({
+          numPages: MAX_PDF_PAGES + 1,
+          destroy: vi.fn().mockResolvedValue(undefined),
+          getPage: async () => ({ getTextContent: async () => ({ items: [] }) }),
+        }),
+      }));
+
+      await expect(
+        PdfParserService.parse(new Uint8Array([1, 2, 3]), {
+          docId: DOC_ID,
+          documentTitle: 'Too Many Pages',
+          loader: async () => ({ OPS, getDocument: getDocumentParse }),
+        }),
+      ).rejects.toThrow(/maximum allowed page count/i);
+
+      expect(getDocumentParse).toHaveBeenCalledWith(
+        expect.objectContaining({ isEvalSupported: false }),
+      );
+
+      // Enforces custom maxPages override in parse
+      await expect(
+        PdfParserService.parse(new Uint8Array([1]), {
+          docId: DOC_ID,
+          documentTitle: 'Custom Page Cap',
+          maxPages: 2,
+          loader: async () => ({
+            OPS,
+            getDocument: () => ({
+              promise: Promise.resolve({
+                numPages: 3,
+                destroy: vi.fn().mockResolvedValue(undefined),
+                getPage: async () => ({ getTextContent: async () => ({ items: [] }) }),
+              }),
+            }),
+          }),
+        }),
+      ).rejects.toThrow(/3 > 2/);
+
+      // Enforces MAX_PDF_PAGES and isEvalSupported: false in renderPageToPngBase64
+      const getDocumentRenderTooMany = vi.fn(() => ({
+        promise: Promise.resolve({
+          numPages: MAX_PDF_PAGES + 1,
+          destroy: vi.fn().mockResolvedValue(undefined),
+          getPage: async () => ({ getTextContent: async () => ({ items: [] }) }),
+        }),
+      }));
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+          loader: async () => ({ OPS, getDocument: getDocumentRenderTooMany }),
+        }),
+      ).rejects.toThrow(/maximum allowed page count/i);
+      expect(getDocumentRenderTooMany).toHaveBeenCalledWith(
+        expect.objectContaining({ isEvalSupported: false }),
+      );
+
+      // Proportionally clamps oversized canvas dimensions to MAX_PDF_CANVAS_DIMENSION
+      const capturedSizes: Array<{ w: number; h: number }> = [];
+      const canvas = createMockCanvas(() => 'data:image/png;base64,QUJDRA==');
+      const getDocumentOversized = vi.fn(() => ({
+        promise: Promise.resolve({
+          numPages: 1,
+          destroy: vi.fn().mockResolvedValue(undefined),
+          getPage: async () => ({
+            getTextContent: async () => ({ items: [] }),
+            getViewport: ({ scale }: { scale: number }) => ({
+              width: 10_000 * scale,
+              height: 5_000 * scale,
+            }),
+            render: () => ({ promise: Promise.resolve() }),
+          }),
+        }),
+      }));
+
+      await PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+        loader: async () => ({ OPS, getDocument: getDocumentOversized }),
+        initialScale: 1,
+        maxCanvasDimension: 2_000,
+        createCanvas: (w, h) => {
+          capturedSizes.push({ w, h });
+          return canvas;
+        },
+      });
+
+      expect(MAX_PDF_CANVAS_DIMENSION).toBe(4_096);
+      expect(capturedSizes[0]).toEqual({ w: 2_000, h: 1_000 });
+      expect(getDocumentOversized).toHaveBeenCalledWith(
+        expect.objectContaining({ isEvalSupported: false }),
+      );
+
+      // Rejects invalid (non-finite / non-positive) viewport dimensions
+      await expect(
+        PdfParserService.renderPageToPngBase64(new Uint8Array([1]), 1, {
+          loader: async () => ({
+            OPS,
+            getDocument: () => ({
+              promise: Promise.resolve({
+                numPages: 1,
+                destroy: vi.fn().mockResolvedValue(undefined),
+                getPage: async () => ({
+                  getTextContent: async () => ({ items: [] }),
+                  getViewport: () => ({ width: Number.NaN, height: 100 }),
+                  render: () => ({ promise: Promise.resolve() }),
+                }),
+              }),
+            }),
+          }),
+        }),
+      ).rejects.toThrow(/Invalid PDF page viewport dimensions/i);
     });
 
     it('scales down and falls back to JPEG (0.82) when PNG exceeds maxDecodedBytes', async () => {
