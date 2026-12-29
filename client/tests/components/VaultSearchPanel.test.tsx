@@ -334,6 +334,113 @@ describe('VaultSearchPanel', () => {
   });
 
   describe('Strict Grounded RAG (Step A2)', () => {
+    it('shows accessible Classic/AI mode toggle before searching, defaults to Classic with zero AI calls, and shows Free Tier disclosure only in AI mode', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Alpha quarterly summary.',
+            hasImages: false,
+          },
+        ],
+      });
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag');
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      // Toggle is visible BEFORE searching and defaults to Classic
+      const toggleGroup = screen.getByRole('group', { name: /search mode/i });
+      expect(toggleGroup).toBeInTheDocument();
+      const classicBtn = screen.getByTestId('vault-search-mode-classic');
+      const aiBtn = screen.getByTestId('vault-search-mode-ai');
+      expect(classicBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(aiBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(screen.queryByTestId('vault-ai-mode-disclosure')).not.toBeInTheDocument();
+      expect(screen.queryByTestId('vault-ask-rag-btn')).not.toBeInTheDocument();
+
+      // Submitting in Classic mode runs local BM25 only with zero AI calls
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'alpha' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+      expect(ragSpy).not.toHaveBeenCalled();
+
+      // Switching to AI mode shows honest Free Tier & PII masking disclosure WITHOUT auto-calling AI
+      fireEvent.click(aiBtn);
+      expect(classicBtn).toHaveAttribute('aria-pressed', 'false');
+      expect(aiBtn).toHaveAttribute('aria-pressed', 'true');
+      const disclosure = screen.getByTestId('vault-ai-mode-disclosure');
+      expect(disclosure).toHaveTextContent(/top matched excerpts/i);
+      expect(disclosure).toHaveTextContent(/Tier-1 PII masking/i);
+      expect(disclosure).toHaveTextContent(/Gemini API Free Tier/i);
+      expect(disclosure).toHaveTextContent(/improve its models/i);
+      expect(ragSpy).not.toHaveBeenCalled();
+
+      // Switching back to Classic hides disclosure
+      fireEvent.click(classicBtn);
+      expect(classicBtn).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.queryByTestId('vault-ai-mode-disclosure')).not.toBeInTheDocument();
+    });
+
+    it('does not call AI when AI mode search matches zero excerpts', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Unrelated content only.',
+            hasImages: false,
+          },
+        ],
+      });
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag');
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'zzzznomatch' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-empty')).toBeInTheDocument();
+      });
+      expect(ragSpy).not.toHaveBeenCalled();
+    });
+
     it('caps sent excerpts to top 5 (each <= 2000 chars), renders grounded answer + citation chips, and clears on Clear Answer', async () => {
       const longText = `alpha ${'x'.repeat(2500)}`;
       const sevenChunks = Array.from({ length: 7 }, (_, i) => ({
@@ -388,16 +495,11 @@ describe('VaultSearchPanel', () => {
         />,
       );
 
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
       fireEvent.change(screen.getByTestId('vault-content-search-input'), {
         target: { value: 'alpha' },
       });
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('vault-ask-rag-btn')).toBeEnabled();
-      });
-
-      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
 
       await waitFor(() => {
         expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
@@ -467,20 +569,19 @@ describe('VaultSearchPanel', () => {
         />,
       );
 
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
       fireEvent.change(screen.getByTestId('vault-content-search-input'), {
         target: { value: 'compliance' },
       });
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
-      await waitFor(() => expect(screen.getByTestId('vault-ask-rag-btn')).toBeEnabled());
-
-      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
       await waitFor(() => {
         expect(screen.getByTestId('vault-rag-refusal')).toHaveTextContent(
           'Not Found in Selected Excerpts',
         );
       });
 
-      // Starting a new search immediately clears the previous RAG refusal/answer
+      // Starting a new search in Classic mode immediately clears the previous RAG refusal/answer
+      fireEvent.click(screen.getByTestId('vault-search-mode-classic'));
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
       expect(screen.queryByTestId('vault-rag-refusal')).not.toBeInTheDocument();
       await waitFor(() => {
@@ -520,13 +621,11 @@ describe('VaultSearchPanel', () => {
         />,
       );
 
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
       fireEvent.change(screen.getByTestId('vault-content-search-input'), {
         target: { value: 'revenue' },
       });
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
-      await waitFor(() => expect(screen.getByTestId('vault-ask-rag-btn')).toBeEnabled());
-
-      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
       await waitFor(() => {
         expect(screen.getByTestId('vault-rag-error')).toHaveTextContent('Gemini unavailable');
       });
@@ -752,13 +851,11 @@ describe('VaultSearchPanel', () => {
         />,
       );
 
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
       fireEvent.change(screen.getByTestId('vault-content-search-input'), {
         target: { value: 'safety' },
       });
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
-      await waitFor(() => expect(screen.getByTestId('vault-ask-rag-btn')).toBeEnabled());
-
-      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
       await waitFor(() => {
         expect(screen.getByTestId('vault-rag-error')).toHaveTextContent(
           'Strict grounded AI request failed.',

@@ -79,6 +79,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
 }) => {
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<string>('ALL');
+  const [searchMode, setSearchMode] = useState<'classic' | 'ai'>('classic');
   const [isSearching, setIsSearching] = useState(false);
   const [progressText, setProgressText] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -98,11 +99,46 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
 
   const searchableDocs = documents.filter((doc) => Boolean(decryptedMetadata[doc.id]));
 
+  const runGroundedRag = useCallback(
+    async (trimmedQuery: string, matchedResults: ChunkSearchResult[]) => {
+      const trimmedQuestion = trimmedQuery.slice(0, RAG_MAX_QUESTION_LENGTH);
+      if (!hasActiveKey || matchedResults.length === 0 || !trimmedQuestion) {
+        return;
+      }
+
+      setIsAskingRag(true);
+      setRagError(null);
+      setRagResponse(null);
+
+      try {
+        const selectedChunks = matchedResults.slice(0, MAX_RAG_EXCERPTS).map(({ chunk }) => ({
+          chunkId: chunk.id,
+          documentTitle: chunk.documentTitle,
+          ...(chunk.chapterTitle ? { chapterTitle: chunk.chapterTitle } : {}),
+          ...(chunk.pageNumber !== undefined ? { pageNumber: chunk.pageNumber } : {}),
+          paragraphIndex: chunk.paragraphIndex,
+          text: chunk.text.slice(0, RAG_MAX_CHUNK_TEXT_LENGTH),
+        }));
+
+        const response = await askGroundedRag({
+          question: trimmedQuestion,
+          chunks: selectedChunks,
+        });
+        setRagResponse(response);
+      } catch (err: unknown) {
+        setRagError(err instanceof Error ? err.message : 'Strict grounded AI request failed.');
+      } finally {
+        setIsAskingRag(false);
+      }
+    },
+    [hasActiveKey],
+  );
+
   const handleIndexAndSearch = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       const trimmedQuery = query.trim();
-      if (!hasActiveKey || !trimmedQuery || isSearching) {
+      if (!hasActiveKey || !trimmedQuery || isSearching || isAskingRag) {
         return;
       }
 
@@ -125,6 +161,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
 
       const collectedChunks: DocumentChunk[] = [];
       const failedDocs: string[] = [];
+      let ranked: ChunkSearchResult[] = [];
 
       try {
         for (let i = 0; i < targets.length; i++) {
@@ -183,7 +220,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
           }
         }
 
-        const ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
+        ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
           ...(scope !== 'ALL' ? { docId: scope } : {}),
           limit: 25,
         });
@@ -198,49 +235,24 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
         setIsSearching(false);
         setProgressText(null);
       }
+
+      if (searchMode === 'ai' && ranked.length > 0) {
+        await runGroundedRag(trimmedQuery, ranked);
+      }
     },
     [
       decryptDocumentBytes,
       decryptedMetadata,
       hasActiveKey,
+      isAskingRag,
       isSearching,
       query,
+      runGroundedRag,
       scope,
+      searchMode,
       searchableDocs,
     ],
   );
-
-  const handleAskGroundedRag = useCallback(async () => {
-    const trimmedQuestion = query.trim().slice(0, RAG_MAX_QUESTION_LENGTH);
-    if (!hasActiveKey || results.length === 0 || !trimmedQuestion || isAskingRag) {
-      return;
-    }
-
-    setIsAskingRag(true);
-    setRagError(null);
-    setRagResponse(null);
-
-    try {
-      const selectedChunks = results.slice(0, MAX_RAG_EXCERPTS).map(({ chunk }) => ({
-        chunkId: chunk.id,
-        documentTitle: chunk.documentTitle,
-        ...(chunk.chapterTitle ? { chapterTitle: chunk.chapterTitle } : {}),
-        ...(chunk.pageNumber !== undefined ? { pageNumber: chunk.pageNumber } : {}),
-        paragraphIndex: chunk.paragraphIndex,
-        text: chunk.text.slice(0, RAG_MAX_CHUNK_TEXT_LENGTH),
-      }));
-
-      const response = await askGroundedRag({
-        question: trimmedQuestion,
-        chunks: selectedChunks,
-      });
-      setRagResponse(response);
-    } catch (err: unknown) {
-      setRagError(err instanceof Error ? err.message : 'Strict grounded AI request failed.');
-    } finally {
-      setIsAskingRag(false);
-    }
-  }, [hasActiveKey, isAskingRag, query, results]);
 
   const handleClearRagAnswer = useCallback(() => {
     setRagResponse(null);
@@ -296,8 +308,12 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     }
   }, []);
 
-  const askButtonDisabled =
-    !hasActiveKey || isAskingRag || results.length === 0 || query.trim().length === 0;
+  const submitDisabled =
+    !hasActiveKey ||
+    isSearching ||
+    isAskingRag ||
+    query.trim().length === 0 ||
+    searchableDocs.length === 0;
 
   return (
     <section
@@ -416,45 +432,114 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
           })}
         </select>
 
+        <div
+          role="group"
+          aria-label="Search mode"
+          data-testid="vault-search-mode-toggle"
+          style={{
+            display: 'inline-flex',
+            borderRadius: '8px',
+            border: '1px solid var(--oscar-border-strong)',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            padding: '2px',
+            gap: '2px',
+            flexShrink: 0,
+          }}
+        >
+          <button
+            type="button"
+            aria-pressed={searchMode === 'classic'}
+            data-testid="vault-search-mode-classic"
+            onClick={() => setSearchMode('classic')}
+            disabled={isSearching || isAskingRag}
+            className="oscar-btn"
+            style={{
+              padding: '0.35rem 0.7rem',
+              borderRadius: '6px',
+              border: 'none',
+              backgroundColor: searchMode === 'classic' ? 'var(--oscar-primary)' : 'transparent',
+              color:
+                searchMode === 'classic' ? 'var(--oscar-primary-text)' : 'var(--oscar-text-muted)',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: isSearching || isAskingRag ? 'not-allowed' : 'pointer',
+            }}
+          >
+            Classic
+          </button>
+          <button
+            type="button"
+            aria-pressed={searchMode === 'ai'}
+            data-testid="vault-search-mode-ai"
+            onClick={() => setSearchMode('ai')}
+            disabled={isSearching || isAskingRag}
+            className="oscar-btn"
+            style={{
+              padding: '0.35rem 0.7rem',
+              borderRadius: '6px',
+              border: 'none',
+              backgroundColor: searchMode === 'ai' ? 'var(--oscar-primary)' : 'transparent',
+              color: searchMode === 'ai' ? 'var(--oscar-primary-text)' : 'var(--oscar-text-muted)',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: isSearching || isAskingRag ? 'not-allowed' : 'pointer',
+            }}
+          >
+            AI
+          </button>
+        </div>
+
         <button
           type="submit"
           data-testid="vault-index-and-search-btn"
-          disabled={
-            !hasActiveKey || isSearching || query.trim().length === 0 || searchableDocs.length === 0
-          }
+          disabled={submitDisabled}
           className="oscar-btn"
           style={{
             padding: '0.5rem 0.95rem',
             borderRadius: '6px',
             border: 'none',
-            backgroundColor:
-              !hasActiveKey ||
-              isSearching ||
-              query.trim().length === 0 ||
-              searchableDocs.length === 0
-                ? 'var(--oscar-surface-elevated)'
-                : 'var(--oscar-primary)',
-            color:
-              !hasActiveKey ||
-              isSearching ||
-              query.trim().length === 0 ||
-              searchableDocs.length === 0
-                ? 'var(--oscar-text-muted)'
-                : 'var(--oscar-primary-text)',
+            backgroundColor: submitDisabled
+              ? 'var(--oscar-surface-elevated)'
+              : 'var(--oscar-primary)',
+            color: submitDisabled ? 'var(--oscar-text-muted)' : 'var(--oscar-primary-text)',
             fontSize: '0.84rem',
             fontWeight: 600,
-            cursor:
-              !hasActiveKey ||
-              isSearching ||
-              query.trim().length === 0 ||
-              searchableDocs.length === 0
-                ? 'not-allowed'
-                : 'pointer',
+            cursor: submitDisabled ? 'not-allowed' : 'pointer',
           }}
         >
-          {isSearching ? 'Searching...' : 'Index & Search'}
+          {isSearching
+            ? 'Searching...'
+            : isAskingRag
+              ? 'Asking AI...'
+              : searchMode === 'ai'
+                ? 'Search & Ask AI'
+                : 'Index & Search'}
         </button>
       </form>
+
+      {searchMode === 'ai' && (
+        <div
+          role="note"
+          data-testid="vault-ai-mode-disclosure"
+          style={{
+            padding: '0.65rem 0.85rem',
+            borderRadius: '8px',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border)',
+            fontSize: '0.78rem',
+            lineHeight: 1.45,
+            color: 'var(--oscar-text-muted)',
+          }}
+        >
+          <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> Submitting
+          runs local BM25 search first and sends only the top matched excerpts (max{' '}
+          {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the whole document) after Tier-1
+          PII masking with zero DB persistence. If no excerpts match, no AI request is made. On the{' '}
+          <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
+          use submitted prompts to improve its models, which is why OSCAR masks detected PII before
+          sending excerpts.
+        </div>
+      )}
 
       {progressText && (
         <div
@@ -489,57 +574,6 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
           style={{ fontSize: '0.82rem', color: 'var(--oscar-text-muted)' }}
         >
           No matching passages found in the selected documents.
-        </div>
-      )}
-
-      {results.length > 0 && (
-        <div
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.65rem',
-            padding: '0.7rem 0.85rem',
-            borderRadius: '8px',
-            backgroundColor: 'var(--oscar-surface-muted)',
-            border: '1px solid var(--oscar-border)',
-          }}
-        >
-          <p
-            style={{
-              margin: 0,
-              fontSize: '0.78rem',
-              color: 'var(--oscar-text-muted)',
-              flex: '1 1 280px',
-            }}
-          >
-            Only the top 3–5 matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars)
-            are sent to POST /api/rag/ask with server-side PII masking before Gemini and zero DB
-            persistence. Never the entire document.
-          </p>
-
-          <button
-            type="button"
-            data-testid="vault-ask-rag-btn"
-            disabled={askButtonDisabled}
-            onClick={() => void handleAskGroundedRag()}
-            className="oscar-btn"
-            style={{
-              padding: '0.45rem 0.9rem',
-              borderRadius: '6px',
-              border: 'none',
-              backgroundColor: askButtonDisabled
-                ? 'var(--oscar-surface-elevated)'
-                : 'var(--oscar-primary)',
-              color: askButtonDisabled ? 'var(--oscar-text-muted)' : 'var(--oscar-primary-text)',
-              fontSize: '0.8rem',
-              fontWeight: 600,
-              cursor: askButtonDisabled ? 'not-allowed' : 'pointer',
-            }}
-          >
-            {isAskingRag ? 'Asking AI...' : 'Ask AI (Strict Grounded)'}
-          </button>
         </div>
       )}
 

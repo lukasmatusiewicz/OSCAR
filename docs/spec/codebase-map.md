@@ -3,7 +3,7 @@
 ## 1. Header & Scope Note
 
 - **Last Verified:** `2026-12-29`
-- **Branch / Baseline:** `feat/v2.0-vault-tasks-settings-polish`
+- **Branch / Baseline:** `fix/v2.0-gemini-sdk-404-and-final-ux`
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=24.12.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -81,8 +81,8 @@ OSCAR/
 │   │   ├── app.ts                                # Express 5 app factory (trust proxy=1, CORS, logging, !isProd /api/docs, default 100kb JSON parser skipping POST /api/rag/vision-page, IP->Auth->UID rate limits, error wiring)
 │   │   ├── agent/                                # Task extraction & RAG/Vision orchestrators
 │   │   │   ├── DeterministicFallbackExtractor.ts # Thin server re-export barrel from @oscar/shared
-│   │   │   ├── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox
-│   │   │   └── RagOrchestrator.ts                # Strict Grounded RAG & single-page Vision orchestrator (PrivacyGuard.mask, XML sandboxing, citation chunkId verification, in-RAM rehydration, optional GEMINI_MODEL override default gemini-2.5-flash, safe ApiError model tagging, 503 AI_UNAVAILABLE without key)
+│   │   │   ├── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox (DEFAULT_GEMINI_API_VERSION = 'v1beta', DEFAULT_GEMINI_MODEL = 'gemini-helium', GEMINI_MODEL env override)
+│   │   │   └── RagOrchestrator.ts                # Strict Grounded RAG & single-page Vision orchestrator (PrivacyGuard.mask, XML sandboxing, citation chunkId verification, in-RAM rehydration, DEFAULT_GEMINI_API_VERSION = 'v1beta', DEFAULT_GEMINI_MODEL = 'gemini-helium' re-exported from GeminiOrchestrator.ts, GEMINI_MODEL env override, safe ApiError model tagging, 503 AI_UNAVAILABLE without key)
 │   │   ├── gateway/                              # Gateway traffic protection
 │   │   │   └── RateLimiter.ts                    # 12-RPM token-bucket limiter, 8000ms timeout, backoff retries
 │   │   ├── middleware/                           # Express middleware
@@ -162,7 +162,7 @@ OSCAR/
     │   ├── components/
     │   │   ├── atoms/                            # Pure UI primitives (Badge, BrandLogo, Button, Input, InstallPrompt, PrivacyShieldBadge)
     │   │   ├── molecules/                        # Composed UI units (CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge)
-    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard [unwrapped priority pills, no "Review: " prefix on manual checklist display], TaskList, VaultSearchPanel [BM25, Strict Grounded RAG & per-page Vision consent UI], VaultUnlockModal)
+    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard [obsolete Action Checklist subtask list removed; Edit, Mark Done / Reopen, Delete, conditional .ics preserved; unwrapped priority pills, no "Review: " prefix on manual checklist display], TaskList, VaultSearchPanel [persistent upfront Classic/AI mode toggle defaulting to Classic local BM25, zero AI calls before submit in AI mode, Free Tier disclosure shown in AI mode; BM25, Strict Grounded RAG & per-page Vision consent UI], VaultUnlockModal)
     │   ├── hooks/                                # Stateful client domain logic (usePrivacyShield, useTasks, useTaskCategories, useTheme, useVaultDocuments [5 s auto-dismiss of sync success banner when pendingUploads.length === 0])
     │   ├── services/                             # Client crypto, auth, key-wrapping, local doc search & HTTP transport
     │   │   ├── ClientCryptoService.ts            # WebCrypto 256-bit AES-GCM service (strictly in-memory KEY_STORE DEK; HKDF-SHA256 task subkey derivation)

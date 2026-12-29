@@ -9,7 +9,15 @@ import {
 } from '@oscar/shared';
 import { RateLimiter } from '../gateway/RateLimiter.js';
 import { PrivacyGuard, TOKEN_PATTERN } from '../privacy/PrivacyGuard.js';
-import { DEFAULT_MAX_OUTPUT_TOKENS, type GenAiClientLike } from './GeminiOrchestrator.js';
+import {
+  DEFAULT_GEMINI_API_VERSION,
+  DEFAULT_GEMINI_MODEL,
+  DEFAULT_MAX_OUTPUT_TOKENS,
+  resolveGeminiModel,
+  type GenAiClientLike,
+} from './GeminiOrchestrator.js';
+
+export { DEFAULT_GEMINI_API_VERSION, DEFAULT_GEMINI_MODEL };
 
 export const GEMINI_RAG_SCHEMA = {
   type: 'OBJECT',
@@ -94,13 +102,6 @@ function escapeXml(text: string): string {
 
 function escapeXmlAttr(text: string): string {
   return escapeXml(text).replace(/"/g, '&quot;');
-}
-
-export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
-
-function resolveGeminiModel(override?: string): string {
-  const candidate = override?.trim() || process.env.GEMINI_MODEL?.trim();
-  return candidate && candidate.length > 0 ? candidate : DEFAULT_GEMINI_MODEL;
 }
 
 function attachModelMetadata(err: unknown, model: string): unknown {
@@ -203,7 +204,11 @@ export class RagOrchestrator {
     } else {
       const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY?.trim();
       if (apiKey) {
-        this.client = new GoogleGenAI({ apiKey });
+        this.client = new GoogleGenAI({
+          apiKey,
+          apiVersion: DEFAULT_GEMINI_API_VERSION,
+          httpOptions: { apiVersion: DEFAULT_GEMINI_API_VERSION },
+        });
       }
     }
   }

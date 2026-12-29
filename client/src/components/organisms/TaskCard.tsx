@@ -49,12 +49,6 @@ const DEFAULT_TASK_CATEGORY_OPTIONS: { value: TaskCategory; label: string }[] = 
   { value: 'OTHER', label: '📌 Other' },
 ];
 
-function formatChecklistTitle(title: string, isManualTask: boolean): string {
-  if (!isManualTask) return title;
-  const stripped = title.replace(/^Review:\s+/i, '');
-  return stripped.length > 0 ? stripped : title;
-}
-
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
   decryptedPayload,
@@ -66,7 +60,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
   resolvedCategoryLabel,
   onStatusChange,
   onPriorityChange,
-  onSubtaskToggle,
   onTaskUpdate,
   onDelete,
   className = '',
@@ -787,90 +780,6 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                   : 'Encrypted with AES-256-GCM. Active session key required to view cleartext.'}
             </p>
           </div>
-
-          {/* Subtasks Checklist */}
-          {!isUndecryptable &&
-            isDecrypted &&
-            decryptedPayload &&
-            decryptedPayload.subtasks &&
-            decryptedPayload.subtasks.length > 0 && (
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '0.35rem',
-                  marginTop: '0.25rem',
-                  minWidth: 0,
-                  width: '100%',
-                }}
-              >
-                <span
-                  style={{
-                    fontSize: '0.8125rem',
-                    fontWeight: 600,
-                    color: 'var(--oscar-text-muted)',
-                  }}
-                >
-                  Action Checklist ({decryptedPayload.subtasks.filter((s) => s.completed).length}/
-                  {decryptedPayload.subtasks.length}):
-                </span>
-                <ul
-                  style={{
-                    listStyle: 'none',
-                    margin: 0,
-                    padding: 0,
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: '0.25rem',
-                    minWidth: 0,
-                    width: '100%',
-                  }}
-                >
-                  {decryptedPayload.subtasks.map((subtask, index) => {
-                    const displayTitle = formatChecklistTitle(subtask.title, isManualTask);
-                    return (
-                      <li
-                        key={`${task.id}-subtask-${index}`}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: '0.5rem',
-                          fontSize: '0.8125rem',
-                          color: subtask.completed
-                            ? 'var(--oscar-text-muted)'
-                            : 'var(--oscar-text)',
-                          textDecoration: subtask.completed ? 'line-through' : 'none',
-                          minWidth: 0,
-                          wordBreak: 'break-word',
-                          overflowWrap: 'anywhere',
-                        }}
-                      >
-                        <input
-                          type="checkbox"
-                          checked={subtask.completed}
-                          onChange={(e) => onSubtaskToggle?.(task.id, index, e.target.checked)}
-                          aria-label={displayTitle}
-                          style={{
-                            cursor: 'pointer',
-                            accentColor: 'var(--oscar-primary)',
-                            width: '1rem',
-                            height: '1rem',
-                            borderRadius: '4px',
-                            transition: 'all 0.15s ease',
-                            flexShrink: 0,
-                          }}
-                        />
-                        <span
-                          style={{ minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' }}
-                        >
-                          {displayTitle}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              </div>
-            )}
         </>
       )}
 

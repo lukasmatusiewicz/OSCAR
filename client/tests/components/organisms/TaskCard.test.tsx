@@ -35,7 +35,7 @@ describe('TaskCard', () => {
     ],
   };
 
-  it('renders decrypted task details, category, and subtask checklist', () => {
+  it('renders decrypted task details and category without obsolete Action Checklist', () => {
     render(<TaskCard task={mockTask} decryptedPayload={mockDecrypted} isDecrypted={true} />);
 
     expect(screen.getByText('Prepare Audit Report')).toBeInTheDocument();
@@ -45,7 +45,8 @@ describe('TaskCard', () => {
       whiteSpace: 'pre-line',
       wordBreak: 'break-word',
     });
-    expect(screen.getByText('Check access tokens')).toBeInTheDocument();
+    expect(screen.queryByText(/action checklist/i)).not.toBeInTheDocument();
+    expect(screen.queryByText('Check access tokens')).not.toBeInTheDocument();
     expect(screen.getByText('#audit')).toBeInTheDocument();
     expect(screen.getByText(/gemini 2.5/i)).toBeInTheDocument();
   });
@@ -230,7 +231,7 @@ describe('TaskCard', () => {
     expect(screen.getByText(/⚡ offline fallback/i)).toBeInTheDocument();
   });
 
-  it('handles subtask checklist toggle callback', () => {
+  it('omits Action Checklist even when onSubtaskToggle prop is provided', () => {
     const handleToggle = vi.fn();
     render(
       <TaskCard
@@ -240,9 +241,9 @@ describe('TaskCard', () => {
       />
     );
 
-    const checkbox = screen.getByLabelText('Check access tokens');
-    fireEvent.click(checkbox);
-    expect(handleToggle).toHaveBeenCalledWith(mockTask.id, 0, true);
+    expect(screen.queryByText(/action checklist/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Check access tokens')).not.toBeInTheDocument();
+    expect(handleToggle).not.toHaveBeenCalled();
   });
 
   it('handles mark done and reopen status buttons for active and completed tasks', () => {
@@ -664,7 +665,7 @@ describe('TaskCard', () => {
       expect(handleTaskUpdate).toHaveBeenCalledTimes(2);
     });
 
-    it('strips leading "Review: " prefix from Action Checklist items on manual tasks and prevents priority pill wrapping', () => {
+    it('hides obsolete Action Checklist on manual tasks and prevents priority pill wrapping', () => {
       const manualTask: TaskEntity = {
         ...mockTask,
         memoId: 'memo_manual_987654321',
@@ -679,7 +680,7 @@ describe('TaskCard', () => {
 
       render(<TaskCard task={manualTask} decryptedPayload={manualPayload} />);
 
-      expect(screen.getByText('Rotate Backup Key', { selector: 'li span' })).toBeInTheDocument();
+      expect(screen.queryByText(/action checklist/i)).not.toBeInTheDocument();
       expect(screen.queryByText(/Review:\s+Rotate Backup Key/)).not.toBeInTheDocument();
 
       const priorityWrap = screen.getByTestId(`priority-selector-wrap-${manualTask.id}`);
