@@ -51,10 +51,54 @@ export const VaultView: React.FC<VaultViewProps> = ({
   } = useVaultDocuments(hasActiveKey);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [isDragActive, setIsDragActive] = useState(false);
   const [titleInput, setTitleInput] = useState('');
   const [collectionInput, setCollectionInput] = useState('General');
   const [tagsInput, setTagsInput] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const isUploadDisabled = !hasActiveKey || isUploading;
+
+  const openFilePicker = () => {
+    if (!isUploadDisabled) {
+      fileInputRef.current?.click();
+    }
+  };
+
+  const handleDropzoneKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (isUploadDisabled) return;
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openFilePicker();
+    }
+  };
+
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!isUploadDisabled && !isDragActive) {
+      setIsDragActive(true);
+    }
+  };
+
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setIsDragActive(false);
+    }
+  };
+
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    setIsDragActive(false);
+    if (isUploadDisabled) return;
+    const droppedFile = e.dataTransfer?.files?.[0] ?? null;
+    if (droppedFile) {
+      setSelectedFile(droppedFile);
+    }
+  };
 
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -429,22 +473,27 @@ export const VaultView: React.FC<VaultViewProps> = ({
         <form
           onSubmit={(e) => void handleUploadSubmit(e)}
           aria-label="Upload encrypted document"
+          data-testid="vault-upload-form"
           style={{
             display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-            gap: '0.75rem',
-            alignItems: 'end',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+            gap: '1rem',
+            alignItems: 'stretch',
           }}
         >
-          <div>
+          <div style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
             <label
               htmlFor="vault-pdf-file"
               style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
+                position: 'absolute',
+                width: '1px',
+                height: '1px',
+                padding: 0,
+                margin: '-1px',
+                overflow: 'hidden',
+                clip: 'rect(0, 0, 0, 0)',
+                whiteSpace: 'nowrap',
+                border: 0,
               }}
             >
               PDF or EPUB Document
@@ -454,103 +503,195 @@ export const VaultView: React.FC<VaultViewProps> = ({
               id="vault-pdf-file"
               type="file"
               accept="application/pdf,application/epub+zip,.pdf,.epub"
-              disabled={!hasActiveKey || isUploading}
+              disabled={isUploadDisabled}
               onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
-              style={{ width: '100%', fontSize: '0.84rem', color: 'var(--oscar-text)' }}
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="vault-doc-title"
               style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
+                position: 'absolute',
+                width: '1px',
+                height: '1px',
+                padding: 0,
+                margin: '-1px',
+                overflow: 'hidden',
+                clip: 'rect(0, 0, 0, 0)',
+                whiteSpace: 'nowrap',
+                border: 0,
+              }}
+            />
+            <div
+              role="button"
+              tabIndex={isUploadDisabled ? -1 : 0}
+              aria-disabled={isUploadDisabled}
+              aria-label="Drop PDF or EPUB file here, or click to browse"
+              data-testid="vault-dropzone"
+              data-drag-active={isDragActive ? 'true' : 'false'}
+              onClick={openFilePicker}
+              onKeyDown={handleDropzoneKeyDown}
+              onDragEnter={handleDragOver}
+              onDragOver={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+              style={{
+                flex: 1,
+                minHeight: '210px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                gap: '0.5rem',
+                padding: '1.5rem 1.25rem',
+                borderRadius: '10px',
+                border: `2px dashed ${
+                  isDragActive
+                    ? 'var(--oscar-primary)'
+                    : selectedFile
+                      ? 'var(--oscar-success-border)'
+                      : 'var(--oscar-border-strong)'
+                }`,
+                backgroundColor: isDragActive
+                  ? 'var(--oscar-info-bg)'
+                  : selectedFile
+                    ? 'var(--oscar-success-bg)'
+                    : 'var(--oscar-surface-muted)',
+                color: isUploadDisabled ? 'var(--oscar-text-subtle)' : 'var(--oscar-text)',
+                cursor: isUploadDisabled ? 'not-allowed' : 'pointer',
+                opacity: isUploadDisabled ? 0.65 : 1,
+                transition: 'border-color 0.15s ease, background-color 0.15s ease',
               }}
             >
-              Title
-            </label>
-            <input
-              id="vault-doc-title"
-              type="text"
-              value={titleInput}
-              disabled={!hasActiveKey || isUploading}
-              onChange={(e) => setTitleInput(e.target.value)}
-              placeholder="e.g., Tax Return 2025"
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-              }}
-            />
+              <span aria-hidden="true" style={{ fontSize: '1.75rem', lineHeight: 1 }}>
+                {selectedFile ? '📄' : '☁️'}
+              </span>
+              {selectedFile ? (
+                <>
+                  <span
+                    data-testid="vault-dropzone-filename"
+                    style={{
+                      fontSize: '0.9rem',
+                      fontWeight: 600,
+                      color: 'var(--oscar-text)',
+                      wordBreak: 'break-word',
+                    }}
+                  >
+                    {selectedFile.name}
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--oscar-text-muted)' }}>
+                    {formatBytes(selectedFile.size)} • Click or drop to replace
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span style={{ fontSize: '0.9rem', fontWeight: 600 }}>
+                    Drop PDF or EPUB file here, or click to browse
+                  </span>
+                  <span style={{ fontSize: '0.78rem', color: 'var(--oscar-text-muted)' }}>
+                    Accepted formats: .pdf, .epub (encrypted locally with AES-256-GCM)
+                  </span>
+                </>
+              )}
+            </div>
           </div>
 
-          <div>
-            <label
-              htmlFor="vault-doc-collection"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Collection
-            </label>
-            <input
-              id="vault-doc-collection"
-              type="text"
-              value={collectionInput}
-              disabled={!hasActiveKey || isUploading}
-              onChange={(e) => setCollectionInput(e.target.value)}
-              placeholder="General"
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-              }}
-            />
-          </div>
+          <div
+            data-testid="vault-upload-fields"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.75rem',
+              justifyContent: 'space-between',
+              minWidth: 0,
+            }}
+          >
+            <div>
+              <label
+                htmlFor="vault-doc-title"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Title
+              </label>
+              <input
+                id="vault-doc-title"
+                type="text"
+                value={titleInput}
+                disabled={isUploadDisabled}
+                onChange={(e) => setTitleInput(e.target.value)}
+                placeholder="e.g., Tax Return 2025"
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
 
-          <div>
-            <label
-              htmlFor="vault-doc-tags"
-              style={{
-                display: 'block',
-                fontSize: '0.8rem',
-                fontWeight: 600,
-                color: 'var(--oscar-text-muted)',
-                marginBottom: '0.25rem',
-              }}
-            >
-              Tags (comma-separated)
-            </label>
-            <input
-              id="vault-doc-tags"
-              type="text"
-              value={tagsInput}
-              disabled={!hasActiveKey || isUploading}
-              onChange={(e) => setTagsInput(e.target.value)}
-              placeholder="finance, 2025"
-              style={{
-                width: '100%',
-                padding: '0.5rem 0.65rem',
-                borderRadius: '6px',
-                border: '1px solid var(--oscar-border-strong)',
-                fontSize: '0.875rem',
-              }}
-            />
-          </div>
+            <div>
+              <label
+                htmlFor="vault-doc-collection"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Collection
+              </label>
+              <input
+                id="vault-doc-collection"
+                type="text"
+                value={collectionInput}
+                disabled={isUploadDisabled}
+                onChange={(e) => setCollectionInput(e.target.value)}
+                placeholder="General"
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
 
-          <div>
+            <div>
+              <label
+                htmlFor="vault-doc-tags"
+                style={{
+                  display: 'block',
+                  fontSize: '0.8rem',
+                  fontWeight: 600,
+                  color: 'var(--oscar-text-muted)',
+                  marginBottom: '0.25rem',
+                }}
+              >
+                Tags (comma-separated)
+              </label>
+              <input
+                id="vault-doc-tags"
+                type="text"
+                value={tagsInput}
+                disabled={isUploadDisabled}
+                onChange={(e) => setTagsInput(e.target.value)}
+                placeholder="finance, 2025"
+                style={{
+                  width: '100%',
+                  padding: '0.5rem 0.65rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  fontSize: '0.875rem',
+                }}
+              />
+            </div>
+
             <button
               type="submit"
               disabled={!hasActiveKey || !selectedFile || isUploading}
@@ -558,7 +699,8 @@ export const VaultView: React.FC<VaultViewProps> = ({
               data-testid="vault-upload-btn"
               style={{
                 width: '100%',
-                padding: '0.55rem 1rem',
+                marginTop: '0.25rem',
+                padding: '0.6rem 1rem',
                 borderRadius: '6px',
                 border: 'none',
                 backgroundColor:
