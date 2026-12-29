@@ -137,7 +137,8 @@ describe('App Root Component', () => {
     expect(screen.getByTestId('tasks-view')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: /board view/i }));
-    expect(screen.getByTestId('taskboard-column-draft')).toBeInTheDocument();
+    expect(screen.getByTestId('taskboard-column-pending')).toBeInTheDocument();
+    expect(screen.queryByTestId('taskboard-column-draft')).not.toBeInTheDocument();
 
     fireEvent.click(privacyLabBtn);
     expect(privacyLabBtn).toHaveAttribute('aria-current', 'page');

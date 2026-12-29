@@ -323,32 +323,93 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           >
             Appearance
           </h3>
-          <div
-            style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', maxWidth: '240px' }}
+          <fieldset
+            data-testid="settings-theme-radiogroup"
+            style={{
+              border: 'none',
+              margin: 0,
+              padding: 0,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.45rem',
+            }}
           >
-            <label
-              htmlFor="settings-theme-select"
-              style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--oscar-text)' }}
-            >
-              Theme
-            </label>
-            <select
-              id="settings-theme-select"
-              data-testid="settings-theme-select"
-              value={theme}
-              onChange={(e) => onThemeChange(e.target.value as ThemeMode)}
+            <legend
               style={{
-                padding: '0.5rem 0.75rem',
-                fontSize: '0.875rem',
-                border: '1px solid var(--oscar-border-strong)',
-                borderRadius: '8px',
+                fontSize: '0.8125rem',
+                fontWeight: 600,
+                color: 'var(--oscar-text)',
+                marginBottom: '0.25rem',
+                padding: 0,
               }}
             >
-              <option value="system">System</option>
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-            </select>
-          </div>
+              Theme
+            </legend>
+            <div
+              style={{
+                display: 'inline-flex',
+                flexWrap: 'wrap',
+                gap: '0.35rem',
+                padding: '0.25rem',
+                borderRadius: '8px',
+                backgroundColor: 'var(--oscar-surface-muted)',
+                border: '1px solid var(--oscar-border)',
+                width: 'fit-content',
+              }}
+            >
+              {(
+                [
+                  { value: 'system', label: 'System' },
+                  { value: 'light', label: 'Light' },
+                  { value: 'dark', label: 'Dark' },
+                ] as const
+              ).map((option) => {
+                const isSelected = theme === option.value;
+                return (
+                  <label
+                    key={option.value}
+                    htmlFor={`settings-theme-${option.value}`}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: '0.35rem',
+                      padding: '0.4rem 0.9rem',
+                      borderRadius: '6px',
+                      fontSize: '0.85rem',
+                      fontWeight: isSelected ? 700 : 500,
+                      color: isSelected ? 'var(--oscar-primary-text)' : 'var(--oscar-text)',
+                      backgroundColor: isSelected ? 'var(--oscar-primary)' : 'transparent',
+                      cursor: 'pointer',
+                      whiteSpace: 'nowrap',
+                      transition: 'background-color 0.15s ease, color 0.15s ease',
+                    }}
+                  >
+                    <input
+                      id={`settings-theme-${option.value}`}
+                      data-testid={`settings-theme-radio-${option.value}`}
+                      type="radio"
+                      name="oscar-theme"
+                      value={option.value}
+                      checked={isSelected}
+                      onChange={() => onThemeChange(option.value)}
+                      style={{
+                        position: 'absolute',
+                        width: '1px',
+                        height: '1px',
+                        padding: 0,
+                        margin: '-1px',
+                        overflow: 'hidden',
+                        clip: 'rect(0, 0, 0, 0)',
+                        whiteSpace: 'nowrap',
+                        border: 0,
+                      }}
+                    />
+                    {option.label}
+                  </label>
+                );
+              })}
+            </div>
+          </fieldset>
         </section>
       )}
 

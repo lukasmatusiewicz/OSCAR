@@ -34,6 +34,106 @@ interface HttpLikeError {
   code?: string;
 }
 
+interface ApiLikeError extends HttpLikeError {
+  name?: string;
+  model?: string;
+  upstreamCode?: string;
+}
+
+interface SafeLogExtras {
+  upstreamStatus?: number;
+  upstreamCode?: string;
+  model?: string;
+}
+
+const SAFE_UPSTREAM_CODE_RE = /^[A-Z0-9_]{1,40}$/;
+const SAFE_MODEL_ID_RE = /^[a-zA-Z0-9._-]{1,60}$/;
+
+function isGenAiApiError(err: unknown): err is ApiLikeError & { status: number } {
+  if (!err || typeof err !== 'object') {
+    return false;
+  }
+  const candidate = err as ApiLikeError;
+  return candidate.name === 'ApiError' && typeof candidate.status === 'number';
+}
+
+function extractSafeUpstreamCode(err: ApiLikeError): string | undefined {
+  if (typeof err.upstreamCode === 'string' && SAFE_UPSTREAM_CODE_RE.test(err.upstreamCode)) {
+    return err.upstreamCode;
+  }
+  if (err instanceof Error && typeof err.message === 'string' && err.message.startsWith('{')) {
+    try {
+      const parsed: unknown = JSON.parse(err.message);
+      if (parsed && typeof parsed === 'object' && 'error' in parsed) {
+        const inner = (parsed as { error?: unknown }).error;
+        if (inner && typeof inner === 'object' && 'status' in inner) {
+          const statusToken = (inner as { status?: unknown }).status;
+          if (typeof statusToken === 'string' && SAFE_UPSTREAM_CODE_RE.test(statusToken)) {
+            return statusToken;
+          }
+        }
+      }
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+function extractSafeModelId(err: ApiLikeError): string | undefined {
+  if (typeof err.model === 'string' && SAFE_MODEL_ID_RE.test(err.model)) {
+    return err.model;
+  }
+  return undefined;
+}
+
+function mapGenAiApiError(upstreamStatus: number): {
+  status: number;
+  code: string;
+  error: string;
+  message: string;
+} {
+  if (upstreamStatus === 401 || upstreamStatus === 403) {
+    return {
+      status: 502,
+      code: 'AI_AUTH_ERROR',
+      error: 'AI authentication error',
+      message:
+        'Upstream AI credentials or permissions need checking. Please verify server AI configuration.',
+    };
+  }
+  if (upstreamStatus === 404) {
+    return {
+      status: 502,
+      code: 'AI_MODEL_NOT_FOUND',
+      error: 'AI model not found',
+      message: 'The configured Gemini model ID may be unavailable or not found.',
+    };
+  }
+  if (upstreamStatus === 429) {
+    return {
+      status: 429,
+      code: 'AI_RATE_LIMITED',
+      error: 'AI rate limit exceeded',
+      message: 'The upstream AI service is temporarily rate-limited. Please try again shortly.',
+    };
+  }
+  if (upstreamStatus === 503 || upstreamStatus === 504) {
+    return {
+      status: 503,
+      code: 'AI_UNAVAILABLE',
+      error: 'AI service unavailable',
+      message: 'The upstream AI service is temporarily unavailable. Please try again shortly.',
+    };
+  }
+  return {
+    status: 502,
+    code: 'AI_UPSTREAM_ERROR',
+    error: 'AI upstream error',
+    message: 'The upstream AI service returned an error while processing the request.',
+  };
+}
+
 function getHttpStatus(err: unknown): number | undefined {
   if (!err || typeof err !== 'object') {
     return undefined;
@@ -62,6 +162,7 @@ function logSafeRequestError(
   method: string,
   path: string,
   overrideCode?: string,
+  extras?: SafeLogExtras,
 ): void {
   const name = err instanceof Error ? err.name : 'UnknownError';
   const code = overrideCode ?? getErrorCode(err);
@@ -70,6 +171,9 @@ function logSafeRequestError(
     name,
     status,
     ...(code ? { code } : {}),
+    ...(extras?.upstreamStatus !== undefined ? { upstreamStatus: extras.upstreamStatus } : {}),
+    ...(extras?.upstreamCode ? { upstreamCode: extras.upstreamCode } : {}),
+    ...(extras?.model ? { model: extras.model } : {}),
     method,
     path,
   });
@@ -175,7 +279,25 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return res.status(422).json(response);
   }
 
-  // 8. Fallback for unexpected internal errors -> 500 Internal Server Error
+  // 8. @google/genai ApiError -> mapped upstream AI status with safe non-PII diagnostics
+  if (isGenAiApiError(err)) {
+    const mapped = mapGenAiApiError(err.status);
+    const upstreamCode = extractSafeUpstreamCode(err);
+    const model = extractSafeModelId(err);
+    logSafeRequestError(err, mapped.status, req.method, req.path, mapped.code, {
+      upstreamStatus: err.status,
+      ...(upstreamCode ? { upstreamCode } : {}),
+      ...(model ? { model } : {}),
+    });
+    const response: StructuredGenericErrorResponse = {
+      error: mapped.error,
+      code: mapped.code,
+      message: mapped.message,
+    };
+    return res.status(mapped.status).json(response);
+  }
+
+  // 9. Fallback for unexpected internal errors -> 500 Internal Server Error
   logSafeRequestError(err, 500, req.method, req.path);
   const response: StructuredGenericErrorResponse = {
     error: 'Internal server error',

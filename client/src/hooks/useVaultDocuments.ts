@@ -354,6 +354,26 @@ export function useVaultDocuments(hasActiveKey: boolean) {
   }, [hasActiveKey, refreshDocuments, loadPendingQueue, syncPendingUploads]);
 
   useEffect(() => {
+    if (
+      pendingUploads.length !== 0 ||
+      !queueStatus ||
+      !/^Synced\s+(queued upload|\d+\s+offline upload)/i.test(queueStatus)
+    ) {
+      return undefined;
+    }
+
+    const timerId = setTimeout(() => {
+      if (isMountedRef.current) {
+        setQueueStatus(null);
+      }
+    }, 5000);
+
+    return () => {
+      clearTimeout(timerId);
+    };
+  }, [pendingUploads.length, queueStatus]);
+
+  useEffect(() => {
     if (typeof window === 'undefined') {
       return undefined;
     }

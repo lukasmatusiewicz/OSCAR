@@ -208,6 +208,60 @@ export const TasksView: React.FC<TasksViewProps> = ({
     }
   };
 
+  const viewModeSwitcher = (
+    <div
+      role="group"
+      aria-label="Task view mode"
+      style={{
+        display: 'inline-flex',
+        gap: '0.35rem',
+        backgroundColor: 'var(--oscar-surface-muted)',
+        padding: '0.25rem',
+        borderRadius: '8px',
+        flexShrink: 0,
+      }}
+    >
+      <button
+        type="button"
+        aria-pressed={viewMode === 'list'}
+        onClick={() => setViewMode('list')}
+        style={{
+          padding: '0.35rem 0.85rem',
+          borderRadius: '6px',
+          border: 'none',
+          backgroundColor: viewMode === 'list' ? 'var(--oscar-surface)' : 'transparent',
+          color: 'var(--oscar-text)',
+          fontWeight: 600,
+          fontSize: '0.8125rem',
+          cursor: 'pointer',
+          whiteSpace: 'nowrap',
+          boxShadow: viewMode === 'list' ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
+        }}
+      >
+        List View
+      </button>
+      <button
+        type="button"
+        aria-pressed={viewMode === 'board'}
+        onClick={() => setViewMode('board')}
+        style={{
+          padding: '0.35rem 0.85rem',
+          borderRadius: '6px',
+          border: 'none',
+          backgroundColor: viewMode === 'board' ? 'var(--oscar-surface)' : 'transparent',
+          color: 'var(--oscar-text)',
+          fontWeight: 600,
+          fontSize: '0.8125rem',
+          cursor: 'pointer',
+          whiteSpace: 'nowrap',
+          boxShadow: viewMode === 'board' ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
+        }}
+      >
+        Board View
+      </button>
+    </div>
+  );
+
   return (
     <div
       data-testid="tasks-view"
@@ -234,84 +288,28 @@ export const TasksView: React.FC<TasksViewProps> = ({
       >
         <div
           style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: '0.75rem',
             marginBottom: '0.85rem',
           }}
         >
-          <div>
-            <h2
-              style={{
-                margin: 0,
-                fontSize: '1.15rem',
-                fontWeight: 700,
-                color: 'var(--oscar-text)',
-              }}
-            >
-              Encrypted Tasks
-            </h2>
-            <p
-              style={{
-                margin: '0.2rem 0 0',
-                fontSize: '0.84rem',
-                color: 'var(--oscar-text-muted)',
-              }}
-            >
-              Create and manage AES-256-GCM encrypted tasks locally.
-            </p>
-          </div>
-
-          <div
-            role="group"
-            aria-label="Task view mode"
+          <h2
             style={{
-              display: 'inline-flex',
-              gap: '0.35rem',
-              backgroundColor: 'var(--oscar-surface-muted)',
-              padding: '0.25rem',
-              borderRadius: '8px',
+              margin: 0,
+              fontSize: '1.15rem',
+              fontWeight: 700,
+              color: 'var(--oscar-text)',
             }}
           >
-            <button
-              type="button"
-              aria-pressed={viewMode === 'list'}
-              onClick={() => setViewMode('list')}
-              style={{
-                padding: '0.35rem 0.85rem',
-                borderRadius: '6px',
-                border: 'none',
-                backgroundColor: viewMode === 'list' ? 'var(--oscar-surface)' : 'transparent',
-                color: 'var(--oscar-text)',
-                fontWeight: 600,
-                fontSize: '0.8125rem',
-                cursor: 'pointer',
-                boxShadow: viewMode === 'list' ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
-              }}
-            >
-              List View
-            </button>
-            <button
-              type="button"
-              aria-pressed={viewMode === 'board'}
-              onClick={() => setViewMode('board')}
-              style={{
-                padding: '0.35rem 0.85rem',
-                borderRadius: '6px',
-                border: 'none',
-                backgroundColor: viewMode === 'board' ? 'var(--oscar-surface)' : 'transparent',
-                color: 'var(--oscar-text)',
-                fontWeight: 600,
-                fontSize: '0.8125rem',
-                cursor: 'pointer',
-                boxShadow: viewMode === 'board' ? '0 1px 2px rgba(15, 23, 42, 0.08)' : 'none',
-              }}
-            >
-              Board View
-            </button>
-          </div>
+            Encrypted Tasks
+          </h2>
+          <p
+            style={{
+              margin: '0.2rem 0 0',
+              fontSize: '0.84rem',
+              color: 'var(--oscar-text-muted)',
+            }}
+          >
+            Create and manage AES-256-GCM encrypted tasks locally.
+          </p>
         </div>
 
         {createError && (
@@ -465,7 +463,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
                   marginBottom: '0.25rem',
                 }}
               >
-                Scheduled Date
+                Scheduled Date (optional)
               </label>
               <input
                 id="manual-task-date"
@@ -1037,6 +1035,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           categories={categories}
           resolveTaskCategoryId={resolveTaskCategoryId}
           resolveCategoryLabel={resolveCategoryLabel}
+          headerAction={viewModeSwitcher}
           onStatusChange={onStatusChange}
           onPriorityChange={onPriorityChange}
           onSubtaskToggle={onSubtaskToggle}
@@ -1053,6 +1052,7 @@ export const TasksView: React.FC<TasksViewProps> = ({
           categories={categories}
           resolveTaskCategoryId={resolveTaskCategoryId}
           resolveCategoryLabel={resolveCategoryLabel}
+          headerAction={viewModeSwitcher}
           onStatusChange={onStatusChange}
           onPriorityChange={onPriorityChange}
           onSubtaskToggle={onSubtaskToggle}

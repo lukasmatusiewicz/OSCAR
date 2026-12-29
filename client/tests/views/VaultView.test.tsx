@@ -409,4 +409,53 @@ describe('VaultView', () => {
     fireEvent.click(screen.getByTestId('ephemeral-go-to-settings-btn'));
     expect(onNavigateToSettings).toHaveBeenCalledTimes(1);
   });
+
+  it('renders accessible 2-column drag-and-drop dropzone with keyboard activation, drag highlight, and selected filename', () => {
+    render(<VaultView hasActiveKey={true} />);
+
+    const form = screen.getByTestId('vault-upload-form');
+    expect(form).toHaveStyle({
+      display: 'grid',
+      gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
+    });
+
+    const dropzone = screen.getByTestId('vault-dropzone');
+    expect(dropzone).toHaveAttribute('role', 'button');
+    expect(dropzone).toHaveAttribute('tabindex', '0');
+    expect(dropzone).toHaveTextContent('Drop PDF or EPUB file here, or click to browse');
+    expect(dropzone).toHaveAttribute('data-drag-active', 'false');
+
+    // Keyboard Enter and Space trigger hidden file input click
+    const fileInput = screen.getByLabelText(/pdf or epub document/i) as HTMLInputElement;
+    const clickSpy = vi.spyOn(fileInput, 'click').mockImplementation(() => {});
+
+    fireEvent.keyDown(dropzone, { key: 'Enter' });
+    expect(clickSpy).toHaveBeenCalledTimes(1);
+
+    fireEvent.keyDown(dropzone, { key: ' ' });
+    expect(clickSpy).toHaveBeenCalledTimes(2);
+
+    fireEvent.click(dropzone);
+    expect(clickSpy).toHaveBeenCalledTimes(3);
+
+    // Drag over activates highlight, drag leave clears it
+    fireEvent.dragEnter(dropzone);
+    expect(dropzone).toHaveAttribute('data-drag-active', 'true');
+    fireEvent.dragLeave(dropzone, { relatedTarget: null });
+    expect(dropzone).toHaveAttribute('data-drag-active', 'false');
+
+    // Dropping a file displays its filename and clears drag state
+    fireEvent.dragOver(dropzone);
+    expect(dropzone).toHaveAttribute('data-drag-active', 'true');
+
+    const droppedPdf = new File([new Uint8Array([1, 2, 3, 4])], 'dropped-report.pdf', {
+      type: 'application/pdf',
+    });
+    fireEvent.drop(dropzone, {
+      dataTransfer: { files: [droppedPdf] },
+    });
+    expect(dropzone).toHaveAttribute('data-drag-active', 'false');
+    expect(screen.getByTestId('vault-dropzone-filename')).toHaveTextContent('dropped-report.pdf');
+    expect(screen.getByTestId('vault-upload-btn')).toBeEnabled();
+  });
 });

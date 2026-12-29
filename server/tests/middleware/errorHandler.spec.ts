@@ -228,4 +228,148 @@ describe('errorHandler Middleware', () => {
     expect(mockStatusCode.statusCode).toBe(413);
     expect(errorSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('maps @google/genai ApiError statuses (401, 403, 404, 429, 503, 504, 500) cleanly', () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const req = createMockReq('POST', '/api/rag/ask');
+    const next = vi.fn() as NextFunction;
+
+    const cases = [
+      {
+        upstreamStatus: 401,
+        upstreamToken: 'UNAUTHENTICATED',
+        expectedStatus: 502,
+        expectedCode: 'AI_AUTH_ERROR',
+      },
+      {
+        upstreamStatus: 403,
+        upstreamToken: 'PERMISSION_DENIED',
+        expectedStatus: 502,
+        expectedCode: 'AI_AUTH_ERROR',
+      },
+      {
+        upstreamStatus: 404,
+        upstreamToken: 'NOT_FOUND',
+        expectedStatus: 502,
+        expectedCode: 'AI_MODEL_NOT_FOUND',
+      },
+      {
+        upstreamStatus: 429,
+        upstreamToken: 'RESOURCE_EXHAUSTED',
+        expectedStatus: 429,
+        expectedCode: 'AI_RATE_LIMITED',
+      },
+      {
+        upstreamStatus: 503,
+        upstreamToken: 'UNAVAILABLE',
+        expectedStatus: 503,
+        expectedCode: 'AI_UNAVAILABLE',
+      },
+      {
+        upstreamStatus: 504,
+        upstreamToken: 'DEADLINE_EXCEEDED',
+        expectedStatus: 503,
+        expectedCode: 'AI_UNAVAILABLE',
+      },
+      {
+        upstreamStatus: 500,
+        upstreamToken: 'INTERNAL',
+        expectedStatus: 502,
+        expectedCode: 'AI_UPSTREAM_ERROR',
+      },
+    ];
+
+    for (const c of cases) {
+      errorSpy.mockClear();
+      const apiErr = Object.assign(
+        new Error(
+          JSON.stringify({
+            error: {
+              code: c.upstreamStatus,
+              message: 'SECRET_KEY=AIzaSyFakeKey12345 user@secret.com prompt text',
+              status: c.upstreamToken,
+            },
+          }),
+        ),
+        {
+          name: 'ApiError',
+          status: c.upstreamStatus,
+          model: 'gemini-2.5-flash',
+        },
+      );
+
+      const mock = createMockRes();
+      errorHandler(apiErr, req, mock.res, next);
+
+      expect(mock.statusCode).toBe(c.expectedStatus);
+      expect(mock.body).toEqual(
+        expect.objectContaining({
+          code: c.expectedCode,
+        }),
+      );
+      expect(JSON.stringify(mock.body)).not.toContain('AIzaSyFakeKey12345');
+      expect(JSON.stringify(mock.body)).not.toContain('user@secret.com');
+      expect(JSON.stringify(mock.body)).not.toContain('prompt text');
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        'ErrorHandler',
+        `POST /api/rag/ask failed with status ${c.expectedStatus}`,
+        expect.objectContaining({
+          name: 'ApiError',
+          status: c.expectedStatus,
+          code: c.expectedCode,
+          upstreamStatus: c.upstreamStatus,
+          upstreamCode: c.upstreamToken,
+          model: 'gemini-2.5-flash',
+          method: 'POST',
+          path: '/api/rag/ask',
+        }),
+      );
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('AIzaSyFakeKey12345');
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('user@secret.com');
+      expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('prompt text');
+    }
+  });
+
+  it('omits unsafe upstreamCode, invalid model IDs, and non-JSON ApiError messages from logs', () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const req = createMockReq('POST', '/api/rag/ask');
+    const next = vi.fn() as NextFunction;
+
+    const apiErrPlain = Object.assign(
+      new Error('https://generativelanguage.googleapis.com/?key=AIzaSecretValue user prompt'),
+      {
+        name: 'ApiError',
+        status: 404,
+        upstreamCode: 'bad lowercase token!',
+        model: 'invalid model with spaces!',
+      },
+    );
+
+    const mockPlain = createMockRes();
+    errorHandler(apiErrPlain, req, mockPlain.res, next);
+
+    expect(mockPlain.statusCode).toBe(502);
+    const loggedMeta = errorSpy.mock.calls[0]?.[2] as Record<string, unknown>;
+    expect(loggedMeta.upstreamStatus).toBe(404);
+    expect(loggedMeta.upstreamCode).toBeUndefined();
+    expect(loggedMeta.model).toBeUndefined();
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('AIzaSecretValue');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('generativelanguage');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('user prompt');
+
+    errorSpy.mockClear();
+    const apiErrBadJson = Object.assign(new Error('{invalid json with secret@example.com'), {
+      name: 'ApiError',
+      status: 503,
+      upstreamCode: 'CUSTOM_SAFE_CODE',
+    });
+    const mockBadJson = createMockRes();
+    errorHandler(apiErrBadJson, req, mockBadJson.res, next);
+    expect(mockBadJson.statusCode).toBe(503);
+    expect((errorSpy.mock.calls[0]?.[2] as Record<string, unknown>).upstreamCode).toBe(
+      'CUSTOM_SAFE_CODE',
+    );
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('secret@example.com');
+  });
 });

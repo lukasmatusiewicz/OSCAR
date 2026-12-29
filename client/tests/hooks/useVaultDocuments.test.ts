@@ -686,4 +686,91 @@ describe('useVaultDocuments', () => {
       onLineSpy.mockRestore();
     }
   });
+
+  it('auto-dismisses sync success banner after 5000ms when pendingUploads is empty and clears timeout on unmount', async () => {
+    const docId = 'doc_autodismiss_01234567';
+    const createdAt = '2026-12-29T10:00:00.000Z';
+    const encryptedMetadata = await ClientCryptoService.encrypt({
+      title: 'Synced Doc',
+      collection: 'General',
+      tags: [],
+      fileName: 'synced.pdf',
+      mimeType: 'application/pdf',
+      sizeBytes: 100,
+      storagePath: VaultStorageService.getBlobPath(docId),
+      createdAt,
+      updatedAt: createdAt,
+    });
+    const encryptedBytes = await ClientCryptoService.encryptBytes(
+      new TextEncoder().encode('%PDF-1.7'),
+      undefined,
+      VaultStorageService.getBlobAad(docId),
+    );
+    const entry: PendingVaultUpload = {
+      id: docId,
+      encryptedMetadata,
+      encryptedBytes,
+      createdAt,
+      retryCount: 0,
+    };
+
+    const queue = new Map<string, PendingVaultUpload>([[docId, entry]]);
+    vi.spyOn(OfflineUploadQueue, 'list').mockImplementation(async () => Array.from(queue.values()));
+    vi.spyOn(OfflineUploadQueue, 'remove').mockImplementation(async (id) => {
+      queue.delete(id);
+    });
+    vi.spyOn(gatewayClient, 'listVaultDocuments').mockResolvedValue([]);
+    vi.spyOn(gatewayClient, 'createVaultDocument').mockResolvedValue({
+      id: docId,
+      encryptedMetadata,
+      createdAt,
+      updatedAt: createdAt,
+    });
+    vi.spyOn(VaultStorageService, 'uploadBlob').mockResolvedValue(
+      `users/local/vault/blobs/${docId}.enc`,
+    );
+
+    const onLineSpy = vi.spyOn(window.navigator, 'onLine', 'get').mockReturnValue(false);
+    vi.useFakeTimers();
+    const clearTimeoutSpy = vi.spyOn(globalThis, 'clearTimeout');
+    try {
+      const { result, unmount } = renderHook(() => useVaultDocuments(true));
+
+      // Wait for initial offline mount load, then flip online and run syncPendingUploads deterministically
+      onLineSpy.mockReturnValue(true);
+      await act(async () => {
+        await result.current.syncPendingUploads();
+      });
+
+      expect(result.current.pendingUploads).toHaveLength(0);
+      expect(result.current.queueStatus).toMatch(/Synced 1 offline upload/i);
+
+      // Still visible right before 5000ms
+      act(() => {
+        vi.advanceTimersByTime(4999);
+      });
+      expect(result.current.queueStatus).toMatch(/Synced 1 offline upload/i);
+
+      // Dismissed at 5000ms
+      act(() => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(result.current.queueStatus).toBeNull();
+
+      // Re-seed and test clearTimeout cleanup on unmount while timer is active
+      queue.set(docId, entry);
+      await act(async () => {
+        await result.current.retryPendingUpload(docId);
+      });
+      expect(result.current.queueStatus).toBe('Synced queued upload to encrypted vault.');
+
+      clearTimeoutSpy.mockClear();
+      unmount();
+      expect(clearTimeoutSpy).toHaveBeenCalled();
+    } finally {
+      clearTimeoutSpy.mockRestore();
+      vi.useRealTimers();
+      onLineSpy.mockRestore();
+    }
+  });
 });

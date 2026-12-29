@@ -59,7 +59,7 @@ export function createTaskRouter(deps: TaskRouterDependencies): Router {
           subtasks:
             input.subtasks && input.subtasks.length > 0
               ? input.subtasks
-              : [{ title: `Review: ${input.title}`.substring(0, 200), completed: false }],
+              : [{ title: input.title.substring(0, 200), completed: false }],
           location: input.location ?? null,
           contactPerson: input.contactPerson ?? null,
           amount: input.amount ?? null,

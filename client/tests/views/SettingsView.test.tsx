@@ -286,7 +286,7 @@ describe('SettingsView', () => {
     );
   });
 
-  it('renders theme selector and invokes onThemeChange', () => {
+  it('renders accessible theme radio buttons and invokes onThemeChange', () => {
     const onThemeChange = vi.fn();
     render(
       <SettingsView
@@ -299,10 +299,22 @@ describe('SettingsView', () => {
       />,
     );
 
-    const select = screen.getByLabelText(/^theme$/i);
-    expect(select).toHaveValue('light');
-    fireEvent.change(select, { target: { value: 'dark' } });
+    const group = screen.getByRole('group', { name: /^theme$/i });
+    expect(group).toBeInTheDocument();
+
+    const systemRadio = screen.getByRole('radio', { name: /^system$/i });
+    const lightRadio = screen.getByRole('radio', { name: /^light$/i });
+    const darkRadio = screen.getByRole('radio', { name: /^dark$/i });
+
+    expect(systemRadio).not.toBeChecked();
+    expect(lightRadio).toBeChecked();
+    expect(darkRadio).not.toBeChecked();
+
+    fireEvent.click(darkRadio);
     expect(onThemeChange).toHaveBeenCalledWith('dark');
+
+    fireEvent.click(systemRadio);
+    expect(onThemeChange).toHaveBeenCalledWith('system');
   });
 
   it('handles validation and error states across enrollment, relabel, removal, and device trust', async () => {
