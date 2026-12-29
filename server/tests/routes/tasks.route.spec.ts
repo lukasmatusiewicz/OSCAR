@@ -151,7 +151,7 @@ describe('Tasks Route Integration', () => {
         testKey,
       );
       expect(decrypted.summary.length).toBeGreaterThanOrEqual(5);
-      expect(decrypted.subtasks.length).toBeGreaterThanOrEqual(1);
+      expect(decrypted.subtasks).toEqual([{ title: 'Minimal Task', completed: false }]);
     });
   });
 

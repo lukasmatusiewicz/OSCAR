@@ -96,6 +96,29 @@ function escapeXmlAttr(text: string): string {
   return escapeXml(text).replace(/"/g, '&quot;');
 }
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+function resolveGeminiModel(override?: string): string {
+  const candidate = override?.trim() || process.env.GEMINI_MODEL?.trim();
+  return candidate && candidate.length > 0 ? candidate : DEFAULT_GEMINI_MODEL;
+}
+
+function attachModelMetadata(err: unknown, model: string): unknown {
+  if (
+    err &&
+    typeof err === 'object' &&
+    'name' in err &&
+    (err as { name?: unknown }).name === 'ApiError'
+  ) {
+    try {
+      (err as { model?: string }).model = model;
+    } catch {
+      // Frozen error object: leave as-is
+    }
+  }
+  return err;
+}
+
 function resolveMaxOutputTokens(override?: number): number {
   if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
     return override;
@@ -171,7 +194,7 @@ export class RagOrchestrator {
   private readonly maxOutputTokens: number;
 
   constructor(options: RagOrchestratorOptions = {}) {
-    this.model = options.model ?? 'gemini-2.5-flash';
+    this.model = resolveGeminiModel(options.model);
     this.rateLimiter = options.rateLimiter ?? new RateLimiter();
     this.maxOutputTokens = resolveMaxOutputTokens(options.maxOutputTokens);
 
@@ -221,25 +244,30 @@ export class RagOrchestrator {
 
     const prompt = `<context_chunks>\n${chunkBlocks.join('\n')}\n</context_chunks>\n<user_question>\n${escapeXml(maskedQuestion)}\n</user_question>`;
 
-    const rawText = await this.rateLimiter.execute(async (signal) => {
-      const response = await client.models.generateContent({
-        model: this.model,
-        contents: prompt,
-        config: {
-          systemInstruction: RAG_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_RAG_SCHEMA,
-          maxOutputTokens: this.maxOutputTokens,
-          abortSignal: signal,
-        },
-      });
+    let rawText: string;
+    try {
+      rawText = await this.rateLimiter.execute(async (signal) => {
+        const response = await client.models.generateContent({
+          model: this.model,
+          contents: prompt,
+          config: {
+            systemInstruction: RAG_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseSchema: GEMINI_RAG_SCHEMA,
+            maxOutputTokens: this.maxOutputTokens,
+            abortSignal: signal,
+          },
+        });
 
-      const text = response?.text;
-      if (!text) {
-        throw new Error('Gemini RAG response returned empty text payload');
-      }
-      return text;
-    }, options?.signal);
+        const text = response?.text;
+        if (!text) {
+          throw new Error('Gemini RAG response returned empty text payload');
+        }
+        return text;
+      }, options?.signal);
+    } catch (err: unknown) {
+      throw attachModelMetadata(err, this.model);
+    }
 
     const parsed = JSON.parse(rawText) as RawGeminiRagPayload;
     const chunkById = new Map(request.chunks.map((c) => [c.chunkId, c]));
@@ -327,40 +355,45 @@ export class RagOrchestrator {
       promptText = `${promptText}\n<user_question>\n${escapeXml(masked.maskedSegments[0])}\n</user_question>`;
     }
 
-    const rawText = await this.rateLimiter.execute(async (signal) => {
-      const response = await client.models.generateContent({
-        model: this.model,
-        contents: [
-          {
-            role: 'user',
-            parts: [
-              {
-                inlineData: {
-                  mimeType: request.imageMimeType,
-                  data: request.imageBase64,
+    let rawText: string;
+    try {
+      rawText = await this.rateLimiter.execute(async (signal) => {
+        const response = await client.models.generateContent({
+          model: this.model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType: request.imageMimeType,
+                    data: request.imageBase64,
+                  },
                 },
-              },
-              {
-                text: promptText,
-              },
-            ],
+                {
+                  text: promptText,
+                },
+              ],
+            },
+          ],
+          config: {
+            systemInstruction: VISION_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseSchema: GEMINI_VISION_SCHEMA,
+            maxOutputTokens: this.maxOutputTokens,
+            abortSignal: signal,
           },
-        ],
-        config: {
-          systemInstruction: VISION_SYSTEM_INSTRUCTION,
-          responseMimeType: 'application/json',
-          responseSchema: GEMINI_VISION_SCHEMA,
-          maxOutputTokens: this.maxOutputTokens,
-          abortSignal: signal,
-        },
-      });
+        });
 
-      const text = response?.text;
-      if (!text) {
-        throw new Error('Gemini Vision response returned empty text payload');
-      }
-      return text;
-    }, options?.signal);
+        const text = response?.text;
+        if (!text) {
+          throw new Error('Gemini Vision response returned empty text payload');
+        }
+        return text;
+      }, options?.signal);
+    } catch (err: unknown) {
+      throw attachModelMetadata(err, this.model);
+    }
 
     const parsed = JSON.parse(rawText) as RawGeminiVisionPayload;
     const rawExtracted = typeof parsed.extractedText === 'string' ? parsed.extractedText : '';

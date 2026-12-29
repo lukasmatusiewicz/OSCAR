@@ -26,10 +26,12 @@ function createMockClient(responseText: string | null | undefined): {
 describe('RagOrchestrator', () => {
   const originalApiKey = process.env.GEMINI_API_KEY;
   const originalMaxTokens = process.env.GEMINI_MAX_OUTPUT_TOKENS;
+  const originalModel = process.env.GEMINI_MODEL;
 
   beforeEach(() => {
     delete process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+    delete process.env.GEMINI_MODEL;
   });
 
   afterEach(() => {
@@ -42,6 +44,11 @@ describe('RagOrchestrator', () => {
       process.env.GEMINI_MAX_OUTPUT_TOKENS = originalMaxTokens;
     } else {
       delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
+    }
+    if (originalModel !== undefined) {
+      process.env.GEMINI_MODEL = originalModel;
+    } else {
+      delete process.env.GEMINI_MODEL;
     }
   });
 
@@ -376,5 +383,52 @@ describe('RagOrchestrator', () => {
     );
     expect(result.extractedText).toBe('Plain scanned text.');
     expect(result.answer).toBeUndefined();
+  });
+
+  it('supports GEMINI_MODEL env override and attaches safe model metadata to ApiError', async () => {
+    process.env.GEMINI_MODEL = 'gemini-2.5-pro';
+    const apiErr = Object.assign(new Error('upstream fail'), {
+      name: 'ApiError',
+      status: 404,
+    });
+    const client: GenAiClientLike = {
+      models: {
+        generateContent: vi.fn().mockRejectedValue(apiErr),
+      },
+    };
+
+    const orchestrator = new RagOrchestrator({
+      genAiClient: client,
+      rateLimiter: new RateLimiter({ rpm: 60, capacity: 60 }),
+    });
+
+    await expect(
+      orchestrator.askGrounded({
+        question: 'Q?',
+        chunks: [{ chunkId: 'c1', documentTitle: 'Doc', paragraphIndex: 0, text: 'T.' }],
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof Error &&
+        err.name === 'ApiError' &&
+        (err as { model?: string }).model === 'gemini-2.5-pro'
+      );
+    });
+
+    await expect(
+      orchestrator.analyzeVisionPage({
+        documentTitle: 'Scan',
+        pageNumber: 1,
+        imageMimeType: 'image/png',
+        imageBase64: Buffer.from('img').toString('base64'),
+        consentConfirmed: true,
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof Error &&
+        err.name === 'ApiError' &&
+        (err as { model?: string }).model === 'gemini-2.5-pro'
+      );
+    });
   });
 });
