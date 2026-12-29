@@ -2,8 +2,8 @@
 
 ## 1. Header & Scope Note
 
-- **Last Verified:** `2026-12-28`
-- **Branch / Baseline:** `fix/v2.0-final-tier1-polish`
+- **Last Verified:** `2026-12-29`
+- **Branch / Baseline:** `feat/v2.0-vault-tasks-settings-polish`
 - **Scope Exclusions:** Generated, dependency, cache, and VCS directories (`node_modules/`, `.git/`, `dist/`, `build/`, `coverage/`, `.vite/`, `playwright-report/`, `test-results/`) and local secret/credential files (`.env`, `.env.*` except `.env.example`, `*.pem`, `*.key`, `*credentials*.json`, `*service-account*.json`, `*firebase-adminsdk*.json`) are intentionally omitted.
 - **Note on Existing Docs:** `README.md` and `docs/spec/*` are aligned with `"engines": { "node": ">=24.12.0" }` across root, `server/`, `client/`, and `shared/` `package.json`, shared schemas/utilities in `shared/src/`, and the isolated `.eval-harness/` suite.
 
@@ -82,11 +82,11 @@ OSCAR/
 │   │   ├── agent/                                # Task extraction & RAG/Vision orchestrators
 │   │   │   ├── DeterministicFallbackExtractor.ts # Thin server re-export barrel from @oscar/shared
 │   │   │   ├── GeminiOrchestrator.ts             # @google/genai structured output client with <user_memo> sandbox
-│   │   │   └── RagOrchestrator.ts                # Strict Grounded RAG & single-page Vision orchestrator (PrivacyGuard.mask, XML sandboxing, citation chunkId verification, in-RAM rehydration, 503 AI_UNAVAILABLE without key)
+│   │   │   └── RagOrchestrator.ts                # Strict Grounded RAG & single-page Vision orchestrator (PrivacyGuard.mask, XML sandboxing, citation chunkId verification, in-RAM rehydration, optional GEMINI_MODEL override default gemini-2.5-flash, safe ApiError model tagging, 503 AI_UNAVAILABLE without key)
 │   │   ├── gateway/                              # Gateway traffic protection
 │   │   │   └── RateLimiter.ts                    # 12-RPM token-bucket limiter, 8000ms timeout, backoff retries
 │   │   ├── middleware/                           # Express middleware
-│   │   │   ├── errorHandler.ts                   # Maps Zod, key, decryption, and HTTP errors without PII/stacks
+│   │   │   ├── errorHandler.ts                   # Maps Zod, key, decryption, HTTP, and @google/genai ApiError (safe non-PII logging: upstreamStatus, bounded upstreamCode, model; 401/403->502 AI_AUTH_ERROR, 404->502 AI_MODEL_NOT_FOUND, 429->429 AI_RATE_LIMITED, 503/504->503 AI_UNAVAILABLE, other->502 AI_UPSTREAM_ERROR) without PII/stacks
 │   │   │   ├── firebaseAuth.ts                   # firebase-admin ID token verification, fail-closed prod (K_SERVICE/NODE_ENV=production), explicit dev-only OSCAR_ALLOW_AUTH_BYPASS=1
 │   │   │   └── rateLimit.ts                      # Inbound express-rate-limit middleware (IP apiRateLimiter + post-auth uidRateLimiter, 429 RATE_LIMIT_EXCEEDED)
 │   │   ├── privacy/                              # Server PII sanitization boundary
@@ -96,7 +96,7 @@ OSCAR/
 │   │   │   ├── health.ts                         # GET /api/health readiness probe
 │   │   │   ├── memos.ts                          # POST /api/memos sanitize -> extract -> encrypt -> persist
 │   │   │   ├── rag.ts                            # POST /api/rag/ask & POST /api/rag/vision-page (route-scoped 4mb JSON parser, zero DB persistence, 503 AI_UNAVAILABLE)
-│   │   │   ├── tasks.ts                          # GET/POST/PATCH/DELETE /api/tasks encrypted CRUD routes
+│   │   │   ├── tasks.ts                          # GET/POST/PATCH/DELETE /api/tasks encrypted CRUD routes (manual task creation without "Review: " default subtask prefix)
 │   │   │   ├── vaultDocuments.ts                 # GET/POST/PATCH/DELETE /api/vault/documents (blob cleanup on DELETE) & local/dev/E2E /blob fallback routes
 │   │   │   └── vaultKeys.ts                      # GET/PUT /api/vault/keys zero-knowledge wrapped key bundle routes (expectedUpdatedAt -> 409 BUNDLE_CONFLICT)
 │   │   ├── security/                             # Server-side envelope cryptography
@@ -162,8 +162,8 @@ OSCAR/
     │   ├── components/
     │   │   ├── atoms/                            # Pure UI primitives (Badge, BrandLogo, Button, Input, InstallPrompt, PrivacyShieldBadge)
     │   │   ├── molecules/                        # Composed UI units (CategoryBadge, PrioritySelector, SearchBox, TokenPreviewBadge)
-    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard, TaskList, VaultSearchPanel [BM25, Strict Grounded RAG & per-page Vision consent UI], VaultUnlockModal)
-    │   ├── hooks/                                # Stateful client domain logic (usePrivacyShield, useTasks, useTaskCategories, useTheme, useVaultDocuments)
+    │   │   └── organisms/                        # Feature panels (AuthGate, PdfViewerModal, TaskCard [unwrapped priority pills, no "Review: " prefix on manual checklist display], TaskList, VaultSearchPanel [BM25, Strict Grounded RAG & per-page Vision consent UI], VaultUnlockModal)
+    │   ├── hooks/                                # Stateful client domain logic (usePrivacyShield, useTasks, useTaskCategories, useTheme, useVaultDocuments [5 s auto-dismiss of sync success banner when pendingUploads.length === 0])
     │   ├── services/                             # Client crypto, auth, key-wrapping, local doc search & HTTP transport
     │   │   ├── ClientCryptoService.ts            # WebCrypto 256-bit AES-GCM service (strictly in-memory KEY_STORE DEK; HKDF-SHA256 task subkey derivation)
     │   │   ├── DeviceTrustStorage.ts             # Optional "Trust This Device" non-extractable CryptoKey in IndexedDB with configurable TTL
@@ -184,10 +184,10 @@ OSCAR/
     │   │   └── logger.ts                         # Structured client console logger
     │   └── views/                                # Top-level views (Product Separation)
     │       ├── PrivacyLabView.tsx                # Local-by-default side-by-side PII inspector (zero automatic API calls, compact single/two-row Tier-1 counter pill bar above Input Text, round-trip rehydration check, unified top "Apply Tier-2 (GLiNER ONNX)" role="switch" toggle as sole Tier-2 trigger [OFF by default, 600 ms debounce, AbortController, inline loading pill, immediate revert on OFF; redundant lower button removed, comparison results panel retained] with Tier-1: X / Tier-2: +Y badges and duration in rounded seconds)
-    │       ├── SettingsView.tsx                  # Vault key management, WebAuthn/recovery enrollment, Trust This Device TTL, and Theme toggle (Light/Dark/System)
-    │       ├── TaskBoard.tsx                     # Kanban/status board view across task lifecycle states
-    │       ├── TasksView.tsx                     # Manual, zero-AI E2EE encrypted tasks view (Title + Description, custom category tabs, conditional .ics)
-    │       └── VaultView.tsx                     # Primary tab: Confidential Document Vault (PDF + EPUB), collections, offline queue (Retry Sync / Discard), locked banner (Settings only), ephemeral-key warning, and RAM Document Viewer
+    │       ├── SettingsView.tsx                  # Vault key management, WebAuthn/recovery enrollment, Trust This Device TTL, and accessible segmented <fieldset>/<legend> Theme radio selector (System/Light/Dark)
+    │       ├── TaskBoard.tsx                     # Kanban/status board view across active task lifecycle states (Review (Drafts) column removed)
+    │       ├── TasksView.tsx                     # Manual, zero-AI E2EE encrypted tasks view (Title + Description + Scheduled Date (optional), custom category tabs, conditional .ics, Review (Drafts) tab removed, List/Board switcher in Tasks (N found) header row, unwrapped priority pills)
+    │       └── VaultView.tsx                     # Primary tab: Confidential Document Vault (PDF + EPUB), accessible drag-and-drop PDF/EPUB dropzone in responsive 2-column upload layout, collections, offline queue (Retry Sync / Discard + 5 s auto-dismiss success banner), locked banner (Settings only), ephemeral-key warning, and RAM Document Viewer
     └── tests/                                    # Client Vitest + React Testing Library suite
         ├── setup.ts                              # jsdom & testing-library setup
         ├── vitest-jest-dom.d.ts                  # Vitest v5 Matchers<R, T> type augmentation for jest-dom matchers
