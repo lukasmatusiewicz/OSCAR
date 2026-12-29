@@ -73,6 +73,10 @@ describe('TasksView', () => {
     expect(screen.getByTestId('manual-task-error')).toHaveTextContent(/at least 3 characters/i);
     expect(createSpy).not.toHaveBeenCalled();
 
+    // Label explicitly indicates Scheduled Date is optional
+    expect(within(form).getByLabelText(/scheduled date \(optional\)/i)).toBeInTheDocument();
+    expect(within(form).getByLabelText(/scheduled time \(optional\)/i)).toBeInTheDocument();
+
     // Valid submission
     fireEvent.change(within(form).getByLabelText(/^title$/i), {
       target: { value: 'Rotate YubiKey backup' },
@@ -132,11 +136,21 @@ describe('TasksView', () => {
     expect(screen.getByTestId('sync-error-banner')).toHaveTextContent(/offline sync pending/i);
     expect(screen.getByTestId('undecryptable-tasks-banner')).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /board view/i }));
-    expect(screen.getByTestId('taskboard-column-draft')).toBeInTheDocument();
+    // View mode switcher lives in the Tasks (N found) results header row
+    const resultsHeader = screen.getByTestId('tasks-results-header');
+    expect(within(resultsHeader).getByRole('button', { name: /list view/i })).toBeInTheDocument();
+    expect(within(resultsHeader).getByRole('button', { name: /board view/i })).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole('button', { name: /list view/i }));
+    fireEvent.click(within(resultsHeader).getByRole('button', { name: /board view/i }));
+    expect(screen.getByTestId('taskboard-column-pending')).toBeInTheDocument();
     expect(screen.queryByTestId('taskboard-column-draft')).not.toBeInTheDocument();
+
+    const boardResultsHeader = screen.getByTestId('tasks-results-header');
+    expect(
+      within(boardResultsHeader).getByRole('button', { name: /list view/i }),
+    ).toBeInTheDocument();
+    fireEvent.click(within(boardResultsHeader).getByRole('button', { name: /list view/i }));
+    expect(screen.queryByTestId('taskboard-column-pending')).not.toBeInTheDocument();
   });
 
   it('handles short description validation, gateway creation error, and locked state', async () => {

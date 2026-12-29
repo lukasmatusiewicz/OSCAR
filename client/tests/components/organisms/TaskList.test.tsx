@@ -156,4 +156,25 @@ describe('TaskList', () => {
     fireEvent.change(searchInput, { target: { value: 'no-match-zzz' } });
     expect(screen.getByTestId('task-list-empty')).toBeInTheDocument();
   });
+
+  it('omits obsolete DRAFT status filter tab and renders headerAction inside results header', () => {
+    render(
+      <TaskList
+        tasks={tasks}
+        decryptedPayloads={decryptedMap}
+        isDecrypted={true}
+        headerAction={<button type="button">Board View</button>}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'DRAFT' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'PENDING' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'IN_PROGRESS' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'COMPLETED' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'CANCELLED' })).toBeInTheDocument();
+
+    const resultsHeader = screen.getByTestId('tasks-results-header');
+    expect(resultsHeader).toHaveTextContent('Tasks (2 tasks found)');
+    expect(resultsHeader).toHaveTextContent('Board View');
+  });
 });

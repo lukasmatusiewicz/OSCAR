@@ -663,5 +663,31 @@ describe('TaskCard', () => {
       fireEvent.click(screen.getByRole('button', { name: /confirm & save task/i }));
       expect(handleTaskUpdate).toHaveBeenCalledTimes(2);
     });
+
+    it('strips leading "Review: " prefix from Action Checklist items on manual tasks and prevents priority pill wrapping', () => {
+      const manualTask: TaskEntity = {
+        ...mockTask,
+        memoId: 'memo_manual_987654321',
+        status: 'PENDING',
+        provenance: 'DETERMINISTIC_FALLBACK',
+      };
+      const manualPayload: DecryptedTaskPayload = {
+        title: 'Rotate Backup Key',
+        summary: 'Confirm recovery passphrase is stored safely.',
+        subtasks: [{ title: 'Review: Rotate Backup Key', completed: false }],
+      };
+
+      render(<TaskCard task={manualTask} decryptedPayload={manualPayload} />);
+
+      expect(screen.getByText('Rotate Backup Key', { selector: 'li span' })).toBeInTheDocument();
+      expect(screen.queryByText(/Review:\s+Rotate Backup Key/)).not.toBeInTheDocument();
+
+      const priorityWrap = screen.getByTestId(`priority-selector-wrap-${manualTask.id}`);
+      expect(priorityWrap).toHaveStyle({
+        whiteSpace: 'nowrap',
+        wordBreak: 'normal',
+        overflowWrap: 'normal',
+      });
+    });
   });
 });

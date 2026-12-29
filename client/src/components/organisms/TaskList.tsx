@@ -20,6 +20,7 @@ export interface TaskListProps {
   categories?: readonly TaskCategoryItem[];
   resolveTaskCategoryId?: (task: Pick<TaskEntity, 'category' | 'tags'>) => string;
   resolveCategoryLabel?: (id: string) => string;
+  headerAction?: React.ReactNode;
   onStatusChange?: (taskId: string, newStatus: TaskStatus) => void;
   onPriorityChange?: (taskId: string, newPriority: TaskPriority) => void;
   onSubtaskToggle?: (taskId: string, subtaskIndex: number, completed: boolean) => void;
@@ -41,6 +42,7 @@ export const TaskList: React.FC<TaskListProps> = ({
   categories,
   resolveTaskCategoryId,
   resolveCategoryLabel,
+  headerAction,
   onStatusChange,
   onPriorityChange,
   onSubtaskToggle,
@@ -99,7 +101,6 @@ export const TaskList: React.FC<TaskListProps> = ({
 
   const statuses: (TaskStatus | 'ALL')[] = [
     'ALL',
-    'DRAFT',
     'PENDING',
     'IN_PROGRESS',
     'COMPLETED',
@@ -259,10 +260,13 @@ export const TaskList: React.FC<TaskListProps> = ({
 
       {/* Results Header */}
       <div
+        data-testid="tasks-results-header"
         style={{
           display: 'flex',
           justifyContent: 'space-between',
           alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '0.5rem',
           padding: '0 0.25rem',
         }}
       >
@@ -271,6 +275,7 @@ export const TaskList: React.FC<TaskListProps> = ({
         >
           Tasks ({filteredTasks.length} {filteredTasks.length === 1 ? 'task' : 'tasks'} found)
         </h3>
+        {headerAction}
       </div>
 
       {/* Task Cards List or Empty State */}

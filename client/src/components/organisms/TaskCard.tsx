@@ -49,6 +49,12 @@ const DEFAULT_TASK_CATEGORY_OPTIONS: { value: TaskCategory; label: string }[] = 
   { value: 'OTHER', label: '📌 Other' },
 ];
 
+function formatChecklistTitle(title: string, isManualTask: boolean): string {
+  if (!isManualTask) return title;
+  const stripped = title.replace(/^Review:\s+/i, '');
+  return stripped.length > 0 ? stripped : title;
+}
+
 export const TaskCard: React.FC<TaskCardProps> = ({
   task,
   decryptedPayload,
@@ -245,11 +251,22 @@ export const TaskCard: React.FC<TaskCardProps> = ({
             categoryId={resolvedCategoryId}
             labelOverride={resolvedCategoryLabel}
           />
-          <PrioritySelector
-            value={task.priority}
-            onChange={(p) => onPriorityChange?.(task.id, p)}
-            readOnly={false}
-          />
+          <div
+            data-testid={`priority-selector-wrap-${task.id}`}
+            style={{
+              whiteSpace: 'nowrap',
+              wordBreak: 'normal',
+              overflowWrap: 'normal',
+              flexShrink: 0,
+              maxWidth: '100%',
+            }}
+          >
+            <PrioritySelector
+              value={task.priority}
+              onChange={(p) => onPriorityChange?.(task.id, p)}
+              readOnly={false}
+            />
+          </div>
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.375rem', flexWrap: 'wrap' }}>
@@ -809,43 +826,48 @@ export const TaskCard: React.FC<TaskCardProps> = ({
                     width: '100%',
                   }}
                 >
-                  {decryptedPayload.subtasks.map((subtask, index) => (
-                    <li
-                      key={`${task.id}-subtask-${index}`}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '0.5rem',
-                        fontSize: '0.8125rem',
-                        color: subtask.completed ? 'var(--oscar-text-muted)' : 'var(--oscar-text)',
-                        textDecoration: subtask.completed ? 'line-through' : 'none',
-                        minWidth: 0,
-                        wordBreak: 'break-word',
-                        overflowWrap: 'anywhere',
-                      }}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={subtask.completed}
-                        onChange={(e) => onSubtaskToggle?.(task.id, index, e.target.checked)}
-                        aria-label={subtask.title}
+                  {decryptedPayload.subtasks.map((subtask, index) => {
+                    const displayTitle = formatChecklistTitle(subtask.title, isManualTask);
+                    return (
+                      <li
+                        key={`${task.id}-subtask-${index}`}
                         style={{
-                          cursor: 'pointer',
-                          accentColor: 'var(--oscar-primary)',
-                          width: '1rem',
-                          height: '1rem',
-                          borderRadius: '4px',
-                          transition: 'all 0.15s ease',
-                          flexShrink: 0,
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '0.5rem',
+                          fontSize: '0.8125rem',
+                          color: subtask.completed
+                            ? 'var(--oscar-text-muted)'
+                            : 'var(--oscar-text)',
+                          textDecoration: subtask.completed ? 'line-through' : 'none',
+                          minWidth: 0,
+                          wordBreak: 'break-word',
+                          overflowWrap: 'anywhere',
                         }}
-                      />
-                      <span
-                        style={{ minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' }}
                       >
-                        {subtask.title}
-                      </span>
-                    </li>
-                  ))}
+                        <input
+                          type="checkbox"
+                          checked={subtask.completed}
+                          onChange={(e) => onSubtaskToggle?.(task.id, index, e.target.checked)}
+                          aria-label={displayTitle}
+                          style={{
+                            cursor: 'pointer',
+                            accentColor: 'var(--oscar-primary)',
+                            width: '1rem',
+                            height: '1rem',
+                            borderRadius: '4px',
+                            transition: 'all 0.15s ease',
+                            flexShrink: 0,
+                          }}
+                        />
+                        <span
+                          style={{ minWidth: 0, wordBreak: 'break-word', overflowWrap: 'anywhere' }}
+                        >
+                          {displayTitle}
+                        </span>
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
             )}

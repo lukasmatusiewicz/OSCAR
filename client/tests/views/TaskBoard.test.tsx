@@ -60,24 +60,30 @@ describe('TaskBoard View', () => {
     },
   };
 
-  it('distributes tasks into columns based on status', () => {
+  it('distributes tasks into Active Backlog, In Progress, and Done columns and hides obsolete Review (Drafts) column', () => {
     render(
       <TaskBoard
         tasks={mockTasks}
         decryptedPayloads={mockDecrypted}
         isDecrypted={true}
-      />
+        headerAction={<button type="button">List View</button>}
+      />,
     );
 
-    const reviewCol = screen.getByTestId('taskboard-column-draft');
+    expect(screen.queryByTestId('taskboard-column-draft')).not.toBeInTheDocument();
+    expect(screen.queryByText(/review \(drafts\)/i)).not.toBeInTheDocument();
+
     const backlogCol = screen.getByTestId('taskboard-column-pending');
     const inProgressCol = screen.getByTestId('taskboard-column-in_progress');
     const completedCol = screen.getByTestId('taskboard-column-completed');
 
-    expect(reviewCol).toHaveTextContent('Sprint Planning Refinement');
     expect(backlogCol).toHaveTextContent('Q4 Tax Filing Submission');
     expect(inProgressCol).toHaveTextContent('No tasks');
     expect(completedCol).toHaveTextContent('No tasks');
+
+    const resultsHeader = screen.getByTestId('tasks-results-header');
+    expect(resultsHeader).toHaveTextContent('Tasks (2 tasks found)');
+    expect(resultsHeader).toHaveTextContent('List View');
   });
 
   it('relays callbacks for status change, priority change, and subtask toggle', () => {
@@ -93,22 +99,27 @@ describe('TaskBoard View', () => {
         onStatusChange={handleStatusChange}
         onPriorityChange={handlePriorityChange}
         onSubtaskToggle={handleSubtaskToggle}
-      />
+      />,
     );
 
-    const confirmBtn = screen.getByRole('button', { name: /confirm task/i });
-    fireEvent.click(confirmBtn);
-    expect(handleStatusChange).toHaveBeenCalledWith('task_001_mock_id_1234567', 'PENDING');
+    const markDoneBtn = screen.getByRole('button', { name: /mark done/i });
+    fireEvent.click(markDoneBtn);
+    expect(handleStatusChange).toHaveBeenCalledWith('task_002_mock_id_1234567', 'COMPLETED');
 
-    const checkbox = screen.getByLabelText('Estimate story points');
+    const urgentRadio = screen.getByRole('radio', { name: /urgent/i });
+    fireEvent.click(urgentRadio);
+    expect(handlePriorityChange).toHaveBeenCalledWith('task_002_mock_id_1234567', 'URGENT');
+
+    const checkbox = screen.getByLabelText('Sign forms');
     fireEvent.click(checkbox);
-    expect(handleSubtaskToggle).toHaveBeenCalledWith('task_001_mock_id_1234567', 0, true);
+    expect(handleSubtaskToggle).toHaveBeenCalledWith('task_002_mock_id_1234567', 0, false);
   });
 
   it('forwards custom category resolution props to TaskCard', () => {
+    const workPendingTask: TaskEntity = { ...mockTasks[0], status: 'PENDING' };
     render(
       <TaskBoard
-        tasks={mockTasks}
+        tasks={[workPendingTask, mockTasks[1]]}
         decryptedPayloads={mockDecrypted}
         isDecrypted={true}
         resolveTaskCategoryId={(t) => (t.category === 'WORK' ? 'CUSTOM_WORK' : t.category)}
