@@ -29,11 +29,18 @@ function getAuthenticatedUid(deps?: DocumentIndexCacheDependencies): string {
   if (getApps().length === 0) {
     return 'local-dev-user';
   }
+  let uid: string | undefined;
   try {
-    return getAuth(getApp()).currentUser?.uid ?? 'local-dev-user';
-  } catch {
-    return 'local-dev-user';
+    uid = getAuth(getApp()).currentUser?.uid;
+  } catch (err) {
+    throw new Error('Authenticated Firebase user is required for document index access.', {
+      cause: err,
+    });
   }
+  if (!uid) {
+    throw new Error('Authenticated Firebase user is required for document index access.');
+  }
+  return uid;
 }
 
 function openIndexDatabase(idb: IDBFactory): Promise<IDBDatabase> {

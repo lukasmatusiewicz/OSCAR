@@ -30,6 +30,21 @@ function getAuthenticatedUid(): string | null {
   }
 }
 
+function isFirebaseAppInitialized(): boolean {
+  return getApps().length > 0;
+}
+
+function resolveUidOrThrow(context: string, localFallback: string): string {
+  if (isFirebaseStorageConfigured() || isFirebaseAppInitialized()) {
+    const uid = getAuthenticatedUid();
+    if (!uid) {
+      throw new Error(`Authenticated Firebase user is required for ${context}.`);
+    }
+    return uid;
+  }
+  return localFallback;
+}
+
 /**
  * Vault binary blob storage abstraction (v1.5c).
  * Uses direct resumable Firebase Cloud Storage transfers (`users/{uid}/vault/blobs/{docId}.enc`)
@@ -39,19 +54,21 @@ function getAuthenticatedUid(): string | null {
 export class VaultStorageService {
   /**
    * Computes the canonical encrypted blob storage path for a document.
+   * Fails closed when Firebase is configured/initialized and no user is authenticated.
    */
   public static getBlobPath(docId: string): string {
-    const uid = getAuthenticatedUid() ?? 'local';
+    const uid = resolveUidOrThrow('vault storage path', 'local');
     return `users/${uid}/vault/blobs/${docId}.enc`;
   }
 
   /**
    * Computes AES-256-GCM Additional Authenticated Data (AAD) binding an encrypted blob
    * to the active user UID and document ID (`oscar-blob-v1|<uid>|<docId>`).
+   * Fails closed when Firebase is configured/initialized and no user is authenticated.
    * Falls back to `'local-dev-user'` only in local dev / E2E environments without Firebase Auth.
    */
   public static getBlobAad(docId: string): Uint8Array {
-    const uid = getAuthenticatedUid() ?? 'local-dev-user';
+    const uid = resolveUidOrThrow('blob AAD', 'local-dev-user');
     return new TextEncoder().encode(`oscar-blob-v1|${uid}|${docId}`);
   }
 

@@ -2,6 +2,8 @@ import type { DocumentChunk } from '@oscar/shared';
 
 export const MAX_EPUB_ENTRY_BYTES = 10 * 1024 * 1024; // 10 MB per entry
 export const MAX_EPUB_TOTAL_BYTES = 50 * 1024 * 1024; // 50 MB total decompressed
+export const MAX_EPUB_COMPRESSED_BYTES = 25 * 1024 * 1024; // 25 MB total compressed archive
+export const MAX_EPUB_ENTRY_COUNT = 2_000; // Maximum ZIP archive entries
 const MAX_CHUNK_TEXT_LENGTH = 20_000;
 const MAX_CHUNK_ID_LENGTH = 120;
 const MAX_CHAPTER_TITLE_LENGTH = 300;
@@ -27,6 +29,10 @@ export interface EpubParseOptions {
   maxEntryBytes?: number;
   /** Override total decompressed byte cap (defaults to 50 MB). */
   maxTotalBytes?: number;
+  /** Override total compressed archive byte cap (defaults to 25 MB). */
+  maxCompressedBytes?: number;
+  /** Override maximum ZIP entry count cap (defaults to 2,000). */
+  maxEntryCount?: number;
 }
 
 export class EpubSecurityError extends Error {
@@ -212,9 +218,19 @@ export class EpubParserService {
   ): Promise<DocumentChunk[]> {
     const maxEntryBytes = options.maxEntryBytes ?? MAX_EPUB_ENTRY_BYTES;
     const maxTotalBytes = options.maxTotalBytes ?? MAX_EPUB_TOTAL_BYTES;
+    const maxCompressedBytes = options.maxCompressedBytes ?? MAX_EPUB_COMPRESSED_BYTES;
+    const maxEntryCount = options.maxEntryCount ?? MAX_EPUB_ENTRY_COUNT;
+
+    if (bytes.byteLength > maxCompressedBytes) {
+      throw new EpubSecurityError(
+        `EPUB archive exceeds compressed size limit (${bytes.byteLength} > ${maxCompressedBytes} bytes).`,
+      );
+    }
+
     const unzipFn = options.unzipFn ?? (await this.loadUnzipFn());
 
     let plannedTotalBytes = 0;
+    let plannedEntryCount = 0;
     let securityFailure: Error | null = null;
 
     const rawEntries = unzipFn(bytes, {
@@ -223,6 +239,13 @@ export class EpubParserService {
           validateArchivePath(file.name);
         } catch (err) {
           securityFailure = err instanceof Error ? err : new EpubSecurityError(String(err));
+          throw securityFailure;
+        }
+        plannedEntryCount += 1;
+        if (plannedEntryCount > maxEntryCount) {
+          securityFailure = new EpubSecurityError(
+            `EPUB archive exceeds maximum entry count (${plannedEntryCount} > ${maxEntryCount}).`,
+          );
           throw securityFailure;
         }
         const reportedSize = Math.max(file.originalSize ?? 0, file.size ?? 0);
@@ -248,9 +271,15 @@ export class EpubParserService {
     }
 
     // Post-decompression verification against spoofed zip headers
+    const rawEntryList = Object.entries(rawEntries);
+    if (rawEntryList.length > maxEntryCount) {
+      throw new EpubSecurityError(
+        `EPUB archive entry count exceeds limit (${rawEntryList.length} > ${maxEntryCount}).`,
+      );
+    }
     const entries = new Map<string, Uint8Array>();
     let actualTotalBytes = 0;
-    for (const [rawPath, content] of Object.entries(rawEntries)) {
+    for (const [rawPath, content] of rawEntryList) {
       const safePath = validateArchivePath(rawPath);
       if (content.byteLength > maxEntryBytes) {
         throw new EpubSecurityError(

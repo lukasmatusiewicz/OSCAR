@@ -527,7 +527,7 @@ describe('DocumentIndexCache', () => {
     expect(await DocumentIndexCache.listDocIds({ indexedDB: undefAllIdb })).toEqual([]);
   });
 
-  it('uses Firebase Auth UID when initialized and falls back when getAuth throws', () => {
+  it('uses Firebase Auth UID when initialized and fails closed when unauthenticated or getAuth throws', () => {
     mockGetApps.mockReturnValue([{}]);
     mockGetAuth.mockReturnValue({ currentUser: { uid: 'fb-uid-99' } });
 
@@ -536,18 +536,21 @@ describe('DocumentIndexCache', () => {
     );
 
     mockGetAuth.mockReturnValue({ currentUser: null });
-    expect(new TextDecoder().decode(DocumentIndexCache.getIndexAad(DOC_ID))).toBe(
-      `oscar-index-v1|local-dev-user|${DOC_ID}`,
+    expect(() => DocumentIndexCache.getIndexAad(DOC_ID)).toThrow(
+      /authenticated firebase user is required/i,
     );
 
     mockGetAuth.mockImplementation(() => {
       throw new Error('Auth not ready');
     });
-    expect(new TextDecoder().decode(DocumentIndexCache.getIndexAad(DOC_ID))).toBe(
-      `oscar-index-v1|local-dev-user|${DOC_ID}`,
+    expect(() => DocumentIndexCache.getIndexAad(DOC_ID)).toThrow(
+      /authenticated firebase user is required/i,
     );
 
     mockGetApps.mockReturnValue([]);
     mockGetAuth.mockReturnValue({ currentUser: null });
+    expect(new TextDecoder().decode(DocumentIndexCache.getIndexAad(DOC_ID))).toBe(
+      `oscar-index-v1|local-dev-user|${DOC_ID}`,
+    );
   });
 });

@@ -17,6 +17,7 @@ const PRF_SALT_BYTES = 32;
 const PBKDF2_SALT_BYTES = 16;
 const HKDF_INFO = 'oscar-vault-kek-v1';
 export const PBKDF2_MAX_ITERATIONS = 10_000_000;
+export const MIN_RECOVERY_PASSPHRASE_LENGTH = 12;
 
 export interface VaultKeyDependencies {
   crypto?: Crypto;
@@ -408,8 +409,10 @@ export class VaultKeyService {
     deps?: VaultKeyDependencies,
   ): Promise<Pbkdf2RecoveryKeySlot> {
     assertValidDek(dek);
-    if (!passphrase || passphrase.trim().length === 0) {
-      throw new Error('Recovery passphrase must not be empty');
+    if (!passphrase || passphrase.trim().length < MIN_RECOVERY_PASSPHRASE_LENGTH) {
+      throw new Error(
+        `Recovery passphrase must be at least ${MIN_RECOVERY_PASSPHRASE_LENGTH} characters long`,
+      );
     }
 
     const cryptoObj = getCrypto(deps);

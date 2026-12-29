@@ -151,6 +151,12 @@ describe('VaultStorageService', () => {
     it('throws when Firebase user is unauthenticated in Cloud Storage mode', async () => {
       vi.mocked(getAuth).mockReturnValue({ currentUser: null } as never);
 
+      expect(() => VaultStorageService.getBlobPath('doc_abc')).toThrow(
+        /authenticated firebase user is required/i,
+      );
+      expect(() => VaultStorageService.getBlobAad('doc_abc')).toThrow(
+        /authenticated firebase user is required/i,
+      );
       await expect(
         VaultStorageService.uploadBlob('doc_abc', new Uint8Array([1])),
       ).rejects.toThrow(/authenticated firebase user is required/i);

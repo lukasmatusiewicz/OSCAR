@@ -1,5 +1,7 @@
 import { VISION_MAX_IMAGE_BYTES, type DocumentChunk } from '@oscar/shared';
 
+export const MAX_PDF_PAGES = 500;
+export const MAX_PDF_CANVAS_DIMENSION = 4_096;
 const MAX_CHUNK_TEXT_LENGTH = 20_000;
 const MAX_CHUNK_ID_LENGTH = 120;
 const MAX_DOC_TITLE_LENGTH = 200;
@@ -56,7 +58,7 @@ export interface PdfJsModuleLike {
     paintInlineImageXObject: number;
     paintImageMaskXObject: number;
   };
-  getDocument: (src: { data: Uint8Array }) => PdfLoadingTaskLike;
+  getDocument: (src: { data: Uint8Array; isEvalSupported: boolean }) => PdfLoadingTaskLike;
 }
 
 export type PdfJsLoader = () => Promise<PdfJsModuleLike>;
@@ -66,6 +68,8 @@ export interface PdfParseOptions {
   documentTitle: string;
   /** Optional injectable pdfjs-dist loader for deterministic unit testing. */
   loader?: PdfJsLoader;
+  /** Override maximum allowed PDF page count (defaults to MAX_PDF_PAGES = 500). */
+  maxPages?: number;
 }
 
 export interface PdfRenderPageOptions {
@@ -75,6 +79,8 @@ export interface PdfRenderPageOptions {
   maxDecodedBytes?: number;
   /** Initial viewport scale factor (defaults to 1.5). */
   initialScale?: number;
+  /** Override maximum canvas width/height in pixels (defaults to MAX_PDF_CANVAS_DIMENSION = 4,096). */
+  maxCanvasDimension?: number;
   /** Optional canvas factory for deterministic unit testing. */
   createCanvas?: (w: number, h: number) => HTMLCanvasElement;
 }
@@ -189,13 +195,22 @@ export class PdfParserService {
   }
 
   public static async parse(bytes: Uint8Array, options: PdfParseOptions): Promise<DocumentChunk[]> {
+    const maxPages = options.maxPages ?? MAX_PDF_PAGES;
     const loader = options.loader ?? (() => this.defaultLoader());
     const pdfjs = await loader();
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(bytes),
+      isEvalSupported: false,
+    });
     let pdfDoc: PdfDocumentProxyLike | null = null;
 
     try {
       pdfDoc = await loadingTask.promise;
+      if (pdfDoc.numPages > maxPages) {
+        throw new Error(
+          `PDF exceeds maximum allowed page count (${pdfDoc.numPages} > ${maxPages}).`,
+        );
+      }
       const safeDocTitle =
         options.documentTitle.trim().slice(0, MAX_DOC_TITLE_LENGTH) || 'Untitled';
       const chunks: DocumentChunk[] = [];
@@ -261,6 +276,7 @@ export class PdfParserService {
 
     const maxDecodedBytes = options.maxDecodedBytes ?? VISION_MAX_IMAGE_BYTES;
     const initialScale = options.initialScale ?? DEFAULT_RENDER_INITIAL_SCALE;
+    const maxCanvasDimension = options.maxCanvasDimension ?? MAX_PDF_CANVAS_DIMENSION;
     const createCanvas =
       options.createCanvas ??
       ((w: number, h: number): HTMLCanvasElement => {
@@ -272,11 +288,19 @@ export class PdfParserService {
 
     const loader = options.loader ?? (() => this.defaultLoader());
     const pdfjs = await loader();
-    const loadingTask = pdfjs.getDocument({ data: new Uint8Array(bytes) });
+    const loadingTask = pdfjs.getDocument({
+      data: new Uint8Array(bytes),
+      isEvalSupported: false,
+    });
     let pdfDoc: PdfDocumentProxyLike | null = null;
 
     try {
       pdfDoc = await loadingTask.promise;
+      if (pdfDoc.numPages > MAX_PDF_PAGES) {
+        throw new Error(
+          `PDF exceeds maximum allowed page count (${pdfDoc.numPages} > ${MAX_PDF_PAGES}).`,
+        );
+      }
       if (pageNumber > pdfDoc.numPages) {
         throw new Error(
           `Page ${pageNumber} is out of bounds (document has ${pdfDoc.numPages} pages).`,
@@ -296,9 +320,21 @@ export class PdfParserService {
         imageMimeType: 'image/png' | 'image/jpeg';
         decodedBytes: number;
       }> => {
-        const viewport = page.getViewport!({ scale });
-        const width = Math.max(1, Math.round(viewport.width));
-        const height = Math.max(1, Math.round(viewport.height));
+        const rawViewport = page.getViewport!({ scale });
+        if (
+          !Number.isFinite(rawViewport.width) ||
+          !Number.isFinite(rawViewport.height) ||
+          rawViewport.width <= 0 ||
+          rawViewport.height <= 0
+        ) {
+          throw new Error('Invalid PDF page viewport dimensions.');
+        }
+        const longestEdge = Math.max(rawViewport.width, rawViewport.height);
+        const clampFactor = longestEdge > maxCanvasDimension ? maxCanvasDimension / longestEdge : 1;
+        const viewport =
+          clampFactor < 1 ? page.getViewport!({ scale: scale * clampFactor }) : rawViewport;
+        const width = Math.min(maxCanvasDimension, Math.max(1, Math.round(viewport.width)));
+        const height = Math.min(maxCanvasDimension, Math.max(1, Math.round(viewport.height)));
         const canvas = createCanvas(width, height);
         canvas.width = width;
         canvas.height = height;
