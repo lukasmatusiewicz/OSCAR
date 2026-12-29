@@ -87,6 +87,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
   const [hasRunSearch, setHasRunSearch] = useState(false);
 
   // Strict Grounded RAG state
+  const [aiQuestion, setAiQuestion] = useState('');
   const [isAskingRag, setIsAskingRag] = useState(false);
   const [ragResponse, setRagResponse] = useState<RagAskResponse | null>(null);
   const [ragError, setRagError] = useState<string | null>(null);
@@ -161,7 +162,6 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
 
       const collectedChunks: DocumentChunk[] = [];
       const failedDocs: string[] = [];
-      let ranked: ChunkSearchResult[] = [];
 
       try {
         for (let i = 0; i < targets.length; i++) {
@@ -220,7 +220,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
           }
         }
 
-        ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
+        const ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
           ...(scope !== 'ALL' ? { docId: scope } : {}),
           limit: 25,
         });
@@ -235,10 +235,6 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
         setIsSearching(false);
         setProgressText(null);
       }
-
-      if (searchMode === 'ai' && ranked.length > 0) {
-        await runGroundedRag(trimmedQuery, ranked);
-      }
     },
     [
       decryptDocumentBytes,
@@ -247,11 +243,21 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       isAskingRag,
       isSearching,
       query,
-      runGroundedRag,
       scope,
-      searchMode,
       searchableDocs,
     ],
+  );
+
+  const handleAskAi = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      const trimmedQuestion = aiQuestion.trim();
+      if (!hasActiveKey || isAskingRag || results.length === 0 || !trimmedQuestion) {
+        return;
+      }
+      await runGroundedRag(trimmedQuestion, results);
+    },
+    [aiQuestion, hasActiveKey, isAskingRag, results, runGroundedRag],
   );
 
   const handleClearRagAnswer = useCallback(() => {
@@ -314,6 +320,9 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     isAskingRag ||
     query.trim().length === 0 ||
     searchableDocs.length === 0;
+
+  const askAiDisabled =
+    !hasActiveKey || isAskingRag || results.length === 0 || aiQuestion.trim().length === 0;
 
   return (
     <section
@@ -507,38 +516,105 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             cursor: submitDisabled ? 'not-allowed' : 'pointer',
           }}
         >
-          {isSearching
-            ? 'Searching...'
-            : isAskingRag
-              ? 'Asking AI...'
-              : searchMode === 'ai'
-                ? 'Search & Ask AI'
-                : 'Index & Search'}
+          {isSearching ? 'Searching...' : 'Search'}
         </button>
       </form>
 
       {searchMode === 'ai' && (
-        <div
-          role="note"
-          data-testid="vault-ai-mode-disclosure"
-          style={{
-            padding: '0.65rem 0.85rem',
-            borderRadius: '8px',
-            backgroundColor: 'var(--oscar-surface-muted)',
-            border: '1px solid var(--oscar-border)',
-            fontSize: '0.78rem',
-            lineHeight: 1.45,
-            color: 'var(--oscar-text-muted)',
-          }}
-        >
-          <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> Submitting
-          runs local BM25 search first and sends only the top matched excerpts (max{' '}
-          {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the whole document) after Tier-1
-          PII masking with zero DB persistence. If no excerpts match, no AI request is made. On the{' '}
-          <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
-          use submitted prompts to improve its models, which is why OSCAR masks detected PII before
-          sending excerpts.
-        </div>
+        <>
+          <div
+            role="note"
+            data-testid="vault-ai-mode-disclosure"
+            style={{
+              padding: '0.65rem 0.85rem',
+              borderRadius: '8px',
+              backgroundColor: 'var(--oscar-surface-muted)',
+              border: '1px solid var(--oscar-border)',
+              fontSize: '0.78rem',
+              lineHeight: 1.45,
+              color: 'var(--oscar-text-muted)',
+            }}
+          >
+            <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> Run local
+            BM25 keyword search above first, then click{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> to send only the top
+            matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the whole
+            document) after Tier-1 PII masking with zero DB persistence. No AI request is made
+            automatically. On the{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
+            use submitted prompts to improve its models, which is why OSCAR masks detected PII
+            before sending excerpts.
+          </div>
+
+          <form
+            onSubmit={(e) => void handleAskAi(e)}
+            data-testid="vault-ai-question-form"
+            style={{
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '0.4rem',
+            }}
+          >
+            <label
+              htmlFor="vault-ai-question-input"
+              style={{
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                color: 'var(--oscar-text)',
+              }}
+            >
+              Question for AI
+            </label>
+            <div
+              style={{
+                display: 'flex',
+                flexWrap: 'wrap',
+                gap: '0.65rem',
+                alignItems: 'center',
+              }}
+            >
+              <input
+                id="vault-ai-question-input"
+                type="text"
+                data-testid="vault-ai-question-input"
+                value={aiQuestion}
+                onChange={(e) => setAiQuestion(e.target.value)}
+                disabled={!hasActiveKey || isAskingRag}
+                maxLength={RAG_MAX_QUESTION_LENGTH}
+                placeholder="Ask a question about the matched excerpts..."
+                style={{
+                  flex: '1 1 240px',
+                  padding: '0.5rem 0.75rem',
+                  borderRadius: '6px',
+                  border: '1px solid var(--oscar-border-strong)',
+                  backgroundColor: 'var(--oscar-surface)',
+                  color: 'var(--oscar-text)',
+                  fontSize: '0.84rem',
+                }}
+              />
+              <button
+                type="submit"
+                data-testid="vault-ask-rag-btn"
+                disabled={askAiDisabled}
+                className="oscar-btn"
+                style={{
+                  padding: '0.5rem 0.95rem',
+                  borderRadius: '6px',
+                  border: 'none',
+                  backgroundColor: askAiDisabled
+                    ? 'var(--oscar-surface-elevated)'
+                    : 'var(--oscar-primary)',
+                  color: askAiDisabled ? 'var(--oscar-text-muted)' : 'var(--oscar-primary-text)',
+                  fontSize: '0.84rem',
+                  fontWeight: 600,
+                  cursor: askAiDisabled ? 'not-allowed' : 'pointer',
+                }}
+              >
+                {isAskingRag ? 'Asking AI...' : 'Ask AI'}
+              </button>
+            </div>
+          </form>
+        </>
       )}
 
       {progressText && (
