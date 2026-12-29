@@ -1,6 +1,24 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+
+const { googleGenAIConstructorSpy } = vi.hoisted(() => ({
+  googleGenAIConstructorSpy: vi.fn(),
+}));
+
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    public readonly models = {
+      generateContent: vi.fn(),
+    };
+    constructor(options: unknown) {
+      googleGenAIConstructorSpy(options);
+    }
+  },
+}));
+
 import {
   GeminiOrchestrator,
+  DEFAULT_GEMINI_API_VERSION,
+  DEFAULT_GEMINI_MODEL,
   DEFAULT_MAX_OUTPUT_TOKENS,
   GenAiClientLike,
   sanitizeForPrompt,
@@ -45,6 +63,7 @@ describe('GeminiOrchestrator', () => {
   };
 
   beforeEach(() => {
+    googleGenAIConstructorSpy.mockClear();
     mockGenerateContent = vi.fn();
     mockGenAiClient = {
       models: {
@@ -135,7 +154,7 @@ describe('GeminiOrchestrator', () => {
       expect(mockGenerateContent).toHaveBeenCalledTimes(1);
       const callArgs = mockGenerateContent.mock.calls[0][0] as GenerateContentParams;
 
-      expect(callArgs.model).toBe('gemini-2.5-flash');
+      expect(callArgs.model).toBe('gemini-helium');
       expect(callArgs.contents).toBe(sanitizeForPrompt(memo));
       expect(callArgs.config.systemInstruction).toBe(SYSTEM_INSTRUCTION);
       expect(callArgs.config.responseMimeType).toBe('application/json');
@@ -143,7 +162,7 @@ describe('GeminiOrchestrator', () => {
       expect(callArgs.config.abortSignal).toBeDefined();
 
       expect(result.provenance).toBe('GEMINI_FLASH');
-      expect(result.modelVersion).toBe('gemini-2.5-flash');
+      expect(result.modelVersion).toBe('gemini-helium');
       expect(result.task).toEqual(validGeminiTask);
       expect(ExtractedTaskSchema.safeParse(result.task).success).toBe(true);
     });
@@ -269,11 +288,56 @@ describe('GeminiOrchestrator', () => {
       expect(result.task.priority).toBe('HIGH');
     });
 
-    it('should instantiate GoogleGenAI with API key when genAiClient is not injected', () => {
+    it('should instantiate GoogleGenAI with API key and v1beta apiVersion when genAiClient is not injected', () => {
       const orchestrator = new GeminiOrchestrator({
         apiKey: 'test-api-key',
       });
       expect(orchestrator).toBeDefined();
+      expect(DEFAULT_GEMINI_API_VERSION).toBe('v1beta');
+      expect(DEFAULT_GEMINI_MODEL).toBe('gemini-helium');
+      expect(googleGenAIConstructorSpy).toHaveBeenCalledTimes(1);
+      expect(googleGenAIConstructorSpy).toHaveBeenCalledWith({
+        apiKey: 'test-api-key',
+        apiVersion: 'v1beta',
+        httpOptions: { apiVersion: 'v1beta' },
+      });
+    });
+
+    it('should honor GEMINI_MODEL env override and constructor options.model precedence', async () => {
+      const prevModel = process.env.GEMINI_MODEL;
+      mockGenerateContent.mockResolvedValue({
+        text: JSON.stringify(validGeminiTask),
+      });
+
+      try {
+        process.env.GEMINI_MODEL = 'gemini-custom-env';
+        const envOrchestrator = new GeminiOrchestrator({
+          genAiClient: mockGenAiClient,
+          rateLimiter,
+        });
+        const envResult = await envOrchestrator.extractTask('Env model memo');
+        expect((mockGenerateContent.mock.calls[0][0] as GenerateContentParams).model).toBe(
+          'gemini-custom-env',
+        );
+        expect(envResult.modelVersion).toBe('gemini-custom-env');
+
+        const optOrchestrator = new GeminiOrchestrator({
+          genAiClient: mockGenAiClient,
+          rateLimiter,
+          model: 'gemini-custom-option',
+        });
+        const optResult = await optOrchestrator.extractTask('Option model memo');
+        expect((mockGenerateContent.mock.calls[1][0] as GenerateContentParams).model).toBe(
+          'gemini-custom-option',
+        );
+        expect(optResult.modelVersion).toBe('gemini-custom-option');
+      } finally {
+        if (prevModel !== undefined) {
+          process.env.GEMINI_MODEL = prevModel;
+        } else {
+          delete process.env.GEMINI_MODEL;
+        }
+      }
     });
 
     it('should fall back to fallback extractor when no API key is provided and genAiClient is missing', async () => {

@@ -1,6 +1,24 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+
+const { googleGenAIConstructorSpy } = vi.hoisted(() => ({
+  googleGenAIConstructorSpy: vi.fn(),
+}));
+
+vi.mock('@google/genai', () => ({
+  GoogleGenAI: class MockGoogleGenAI {
+    public readonly models = {
+      generateContent: vi.fn(),
+    };
+    constructor(options: unknown) {
+      googleGenAIConstructorSpy(options);
+    }
+  },
+}));
+
 import {
   AiUnavailableError,
+  DEFAULT_GEMINI_API_VERSION,
+  DEFAULT_GEMINI_MODEL,
   GEMINI_RAG_SCHEMA,
   GEMINI_VISION_SCHEMA,
   RagOrchestrator,
@@ -29,6 +47,7 @@ describe('RagOrchestrator', () => {
   const originalModel = process.env.GEMINI_MODEL;
 
   beforeEach(() => {
+    googleGenAIConstructorSpy.mockClear();
     delete process.env.GEMINI_API_KEY;
     delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
     delete process.env.GEMINI_MODEL;
@@ -359,7 +378,7 @@ describe('RagOrchestrator', () => {
     expect(result.answer).toBe('The page lists finance@example.com.');
     expect(result.documentTitle).toBe('Invoice <2026>');
     expect(result.pageNumber).toBe(4);
-    expect(result.modelId).toBe('gemini-2.5-flash');
+    expect(result.modelId).toBe('gemini-helium');
   });
 
   it('handles Vision requests without an optional question or answer', async () => {
@@ -383,6 +402,21 @@ describe('RagOrchestrator', () => {
     );
     expect(result.extractedText).toBe('Plain scanned text.');
     expect(result.answer).toBeUndefined();
+  });
+
+  it('instantiates GoogleGenAI with v1beta apiVersion and exports gemini-helium default model', () => {
+    const orchestrator = new RagOrchestrator({
+      apiKey: 'test-api-key',
+    });
+    expect(orchestrator).toBeDefined();
+    expect(DEFAULT_GEMINI_API_VERSION).toBe('v1beta');
+    expect(DEFAULT_GEMINI_MODEL).toBe('gemini-helium');
+    expect(googleGenAIConstructorSpy).toHaveBeenCalledTimes(1);
+    expect(googleGenAIConstructorSpy).toHaveBeenCalledWith({
+      apiKey: 'test-api-key',
+      apiVersion: 'v1beta',
+      httpOptions: { apiVersion: 'v1beta' },
+    });
   });
 
   it('supports GEMINI_MODEL env override and attaches safe model metadata to ApiError', async () => {

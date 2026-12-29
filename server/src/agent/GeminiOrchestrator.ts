@@ -71,7 +71,16 @@ export interface GenAiClientLike {
   };
 }
 
+export const DEFAULT_GEMINI_API_VERSION = 'v1beta';
+
+export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
+
 export const DEFAULT_MAX_OUTPUT_TOKENS = 2048;
+
+export function resolveGeminiModel(override?: string): string {
+  const candidate = override?.trim() || process.env.GEMINI_MODEL?.trim();
+  return candidate && candidate.length > 0 ? candidate : DEFAULT_GEMINI_MODEL;
+}
 
 function resolveMaxOutputTokens(override?: number): number {
   if (typeof override === 'number' && Number.isInteger(override) && override > 0) {
@@ -106,7 +115,7 @@ export class GeminiOrchestrator {
   private readonly maxOutputTokens: number;
 
   constructor(options: GeminiOrchestratorOptions = {}) {
-    this.model = options.model ?? 'gemini-2.5-flash';
+    this.model = resolveGeminiModel(options.model);
     this.rateLimiter = options.rateLimiter ?? new RateLimiter();
     this.maxOutputTokens = resolveMaxOutputTokens(options.maxOutputTokens);
 
@@ -115,7 +124,11 @@ export class GeminiOrchestrator {
     } else {
       const apiKey = options.apiKey ?? process.env.GEMINI_API_KEY;
       if (apiKey) {
-        this.client = new GoogleGenAI({ apiKey });
+        this.client = new GoogleGenAI({
+          apiKey,
+          apiVersion: DEFAULT_GEMINI_API_VERSION,
+          httpOptions: { apiVersion: DEFAULT_GEMINI_API_VERSION },
+        });
       }
     }
   }
