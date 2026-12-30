@@ -97,8 +97,6 @@ export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
     }),
   );
 
-  app.use(express.json({ limit: '64kb' }));
-
   const analyzer =
     options.analyzer ?? createNerAnalyzer({ confidenceThreshold: options.confidenceThreshold });
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
@@ -113,22 +111,29 @@ export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
   // Public health probe
   app.use('/api', createHealthRouter());
 
-  // Default-deny protected NER analysis route
-  app.post('/api/ner/analyze', apiRateLimiter, authMiddleware, uidRateLimiter, async (req, res) => {
-    const parsedRequest = NerWorkerRequestSchema.parse(req.body);
-    const rawResult = await analyzer.analyze(parsedRequest.text);
-    const validatedResponse = NerWorkerResponseSchema.parse(rawResult);
+  // Default-deny protected NER analysis route (rate-limit and auth before JSON body parsing)
+  app.post(
+    '/api/ner/analyze',
+    apiRateLimiter,
+    authMiddleware,
+    uidRateLimiter,
+    express.json({ limit: '64kb' }),
+    async (req, res) => {
+      const parsedRequest = NerWorkerRequestSchema.parse(req.body);
+      const rawResult = await analyzer.analyze(parsedRequest.text);
+      const validatedResponse = NerWorkerResponseSchema.parse(rawResult);
 
-    logger.info('NerWorker', 'NER analysis completed', {
-      statusCode: 200,
-      durationMs: validatedResponse.durationMs,
-      entityCount: validatedResponse.entities.length,
-      labelCounts: countLabels(validatedResponse.entities),
-      modelId: validatedResponse.modelId,
-    });
+      logger.info('NerWorker', 'NER analysis completed', {
+        statusCode: 200,
+        durationMs: validatedResponse.durationMs,
+        entityCount: validatedResponse.entities.length,
+        labelCounts: countLabels(validatedResponse.entities),
+        modelId: validatedResponse.modelId,
+      });
 
-    res.status(200).json(validatedResponse);
-  });
+      res.status(200).json(validatedResponse);
+    },
+  );
 
   app.use(errorHandler);
 

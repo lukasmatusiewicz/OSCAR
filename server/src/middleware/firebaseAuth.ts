@@ -19,7 +19,10 @@ export interface DecodedIdTokenLike {
   uid: string;
 }
 
-export type VerifyIdTokenFn = (token: string) => Promise<DecodedIdTokenLike>;
+export type VerifyIdTokenFn = (
+  token: string,
+  checkRevoked?: boolean,
+) => Promise<DecodedIdTokenLike>;
 
 export interface FirebaseAuthOptions {
   allowedUid?: string;
@@ -48,8 +51,8 @@ function getAdminApp(): App {
   return projectId ? initializeApp({ projectId }) : initializeApp();
 }
 
-const defaultVerifyIdToken: VerifyIdTokenFn = async (token: string) => {
-  const decoded = await getAuth(getAdminApp()).verifyIdToken(token);
+const defaultVerifyIdToken: VerifyIdTokenFn = async (token: string, checkRevoked = true) => {
+  const decoded = await getAuth(getAdminApp()).verifyIdToken(token, checkRevoked);
   return { uid: decoded.uid };
 };
 
@@ -125,7 +128,7 @@ export function createFirebaseAuthMiddleware(options: FirebaseAuthOptions = {}):
 
     let decoded: DecodedIdTokenLike;
     try {
-      decoded = await verifyIdToken(token);
+      decoded = await verifyIdToken(token, true);
     } catch (err: unknown) {
       const errorName = err instanceof Error ? err.name : 'UnknownError';
       logger.warn('Auth', 'Firebase ID token verification failed', {

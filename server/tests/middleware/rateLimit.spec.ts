@@ -169,4 +169,30 @@ describe('API Rate Limiting Middleware', () => {
       message: 'Too many requests, please try again later.',
     });
   });
+
+  it('returns 429 before JSON body parsing when limit is exceeded with malformed JSON', async () => {
+    const authSpy = vi.fn((_req: Request, _res: Response, next: NextFunction) => {
+      next();
+    });
+
+    const app = createApp({
+      taskStore,
+      authMiddleware: authSpy,
+      rateLimit: { windowMs: 60_000, limit: 1 },
+    });
+
+    const res1 = await inProcessApp(app).get('/api/tasks');
+    expect(res1.status).toBe(200);
+
+    const res2 = await inProcessApp(app)
+      .post('/api/memos')
+      .set('content-type', 'application/json')
+      .send('{invalid-json');
+    expect(res2.status).toBe(429);
+    expect(res2.body).toEqual({
+      error: 'RATE_LIMIT_EXCEEDED',
+      message: 'Too many requests, please try again later.',
+    });
+    expect(authSpy).toHaveBeenCalledTimes(1);
+  });
 });

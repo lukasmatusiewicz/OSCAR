@@ -303,6 +303,14 @@ describe('createNerWorkerApp', () => {
       .send({ text: 'Second call' });
     expect(second.status).toBe(429);
     expect(second.body.error).toBe('RATE_LIMIT_EXCEEDED');
+
+    // Verify 429 triggers before JSON body parsing on malformed JSON
+    const malformed = await request(app)
+      .post('/api/ner/analyze')
+      .set('Content-Type', 'application/json')
+      .send('{invalid-json');
+    expect(malformed.status).toBe(429);
+    expect(malformed.body.error).toBe('RATE_LIMIT_EXCEEDED');
   });
 
   it('returns 400 for empty or oversized request payloads', async () => {

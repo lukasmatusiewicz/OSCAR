@@ -322,24 +322,134 @@ describe('RagOrchestrator', () => {
 
   it('clamps overlong rehydrated quotes and reads GEMINI_MAX_OUTPUT_TOKENS from env', async () => {
     process.env.GEMINI_MAX_OUTPUT_TOKENS = '512';
+    const longQuote = 'q'.repeat(700);
     const { client, generateContent } = createMockClient(
       JSON.stringify({
         answer: 'x'.repeat(4500),
         grounded: true,
         refused: false,
-        citations: [{ chunkId: 'c1', quote: 'q'.repeat(700) }],
+        citations: [{ chunkId: 'c1', quote: longQuote }],
       }),
     );
 
     const orchestrator = new RagOrchestrator({ genAiClient: client });
     const result = await orchestrator.askGrounded({
       question: 'Long answer?',
-      chunks: [{ chunkId: 'c1', documentTitle: 'Doc', paragraphIndex: 0, text: 'Text.' }],
+      chunks: [{ chunkId: 'c1', documentTitle: 'Doc', paragraphIndex: 0, text: longQuote }],
     });
 
     expect(generateContent.mock.calls[0][0].config.maxOutputTokens).toBe(512);
     expect(result.answer.length).toBe(4000);
     expect(result.citations[0].quote.length).toBe(600);
+  });
+
+  it('matches quotes with differing whitespace and casing', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'The notice period is 30 days.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'NOTICE   PERIOD\t is 30 days' }],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'What is the notice period?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Contract',
+          paragraphIndex: 0,
+          text: 'Termination requires a written notice\n  period is  30 days in advance.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.refused).toBe(false);
+    expect(result.citations).toHaveLength(1);
+    expect(result.citations[0].chunkId).toBe('c1');
+  });
+
+  it('drops fabricated and cross-chunk quotes when another citation is valid', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'Payment is due within 14 days.',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'Completely fabricated sentence not in any chunk.' },
+          { chunkId: 'c1', quote: 'Late fee is 5 percent.' },
+          { chunkId: 'c1', quote: 'Payment is due within 14 days.' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'When is payment due?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Invoice',
+          paragraphIndex: 0,
+          text: 'Invoice terms: Payment is due within 14 days.',
+        },
+        {
+          chunkId: 'c2',
+          documentTitle: 'Invoice',
+          paragraphIndex: 1,
+          text: 'Penalties: Late fee is 5 percent.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.refused).toBe(false);
+    expect(result.citations).toHaveLength(1);
+    expect(result.citations[0]).toMatchObject({
+      chunkId: 'c1',
+      quote: 'Payment is due within 14 days.',
+    });
+  });
+
+  it('downgrades to refusal when all citation quotes fail substring verification', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'The warranty lasts 10 years.',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'The warranty lasts 10 years.' },
+          { chunkId: 'c1', quote: 'Covered worldwide.' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'How long is the warranty?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Terms',
+          paragraphIndex: 0,
+          text: 'The standard warranty lasts 2 years.',
+        },
+        {
+          chunkId: 'c2',
+          documentTitle: 'Terms',
+          paragraphIndex: 1,
+          text: 'Covered worldwide.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(false);
+    expect(result.refused).toBe(true);
+    expect(result.citations).toEqual([]);
+    expect(result.answer).toBe('Not found in the selected excerpts.');
   });
 
   it('sends single-page inlineData to Gemini Vision, masks optional question PII, and rehydrates output', async () => {
