@@ -925,4 +925,254 @@ describe('VaultSearchPanel', () => {
       expect(ragSpy.mock.calls[0][0].chunks[0].chapterTitle).toBe('Safety Chapter');
     });
   });
+
+  describe('Direct Ask AI on selected document', () => {
+    it('enables Ask AI when scope !== ALL and question is non-empty without prior Search, keeps disabled for ALL, and makes zero automatic AI calls', async () => {
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag');
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      const disclosure = screen.getByTestId('vault-ai-mode-disclosure');
+      expect(disclosure).toHaveTextContent(/select a specific document and click/i);
+
+      const askBtn = screen.getByTestId('vault-ask-rag-btn');
+      const questionInput = screen.getByTestId('vault-ai-question-input');
+      const scopeSelect = screen.getByTestId('vault-content-search-scope');
+
+      // With scope === 'ALL' and no prior Search, Ask AI stays disabled even with a question
+      fireEvent.change(questionInput, { target: { value: 'Summarize this document' } });
+      expect(askBtn).toBeDisabled();
+
+      // Selecting a specific document enables Ask AI immediately without prior Search
+      fireEvent.change(scopeSelect, { target: { value: DOC_PDF_ID } });
+      expect(askBtn).toBeEnabled();
+
+      // Clearing the question disables Ask AI again
+      fireEvent.change(questionInput, { target: { value: '   ' } });
+      expect(askBtn).toBeDisabled();
+
+      // Zero automatic AI calls before explicit submit
+      expect(ragSpy).not.toHaveBeenCalled();
+    });
+
+    it('indexes and ranks selected document on direct Ask AI submit and calls askGroundedRag', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue(null);
+      const putSpy = vi.spyOn(DocumentIndexCache, 'put').mockResolvedValue(undefined);
+      const decryptBytes = vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]));
+      vi.spyOn(PdfParserService, 'parse').mockResolvedValue([
+        {
+          id: `${DOC_PDF_ID}:pg1:p0`,
+          docId: DOC_PDF_ID,
+          documentTitle: 'Audit Report',
+          pageNumber: 1,
+          paragraphIndex: 0,
+          text: 'General introduction and background notes.',
+          hasImages: false,
+        },
+        {
+          id: `${DOC_PDF_ID}:pg2:p0`,
+          docId: DOC_PDF_ID,
+          documentTitle: 'Audit Report',
+          pageNumber: 2,
+          paragraphIndex: 0,
+          text: 'Compliance deadline is March 31 for all teams.',
+          hasImages: false,
+        },
+      ]);
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag').mockResolvedValue({
+        answer: 'The compliance deadline is March 31.',
+        grounded: true,
+        refused: false,
+        citations: [],
+        modelId: 'gemini-2.5-flash',
+        durationMs: 120,
+        provenance: 'GEMINI_FLASH',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={decryptBytes}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_PDF_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'When is the compliance deadline?' },
+      });
+      expect(ragSpy).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
+      });
+
+      expect(decryptBytes).toHaveBeenCalledTimes(1);
+      expect(decryptBytes).toHaveBeenCalledWith(DOC_PDF_ID);
+      expect(putSpy).toHaveBeenCalledTimes(1);
+      expect(ragSpy).toHaveBeenCalledTimes(1);
+      expect(ragSpy.mock.calls[0][0].question).toBe('When is the compliance deadline?');
+      // BM25 ranked the matching compliance chunk into the sent excerpts
+      expect(ragSpy.mock.calls[0][0].chunks[0].chunkId).toBe(`${DOC_PDF_ID}:pg2:p0`);
+    });
+
+    it('falls back to the first 5 chunks when BM25 yields zero keyword matches on direct Ask AI', async () => {
+      const sevenChunks = Array.from({ length: 7 }, (_, i) => ({
+        id: `${DOC_PDF_ID}:pg${i + 1}:p0`,
+        docId: DOC_PDF_ID,
+        documentTitle: 'Audit Report',
+        pageNumber: i + 1,
+        paragraphIndex: i,
+        text: `Quarterly financial observation number ${i + 1}.`,
+        hasImages: false,
+      }));
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: sevenChunks,
+      });
+      const decryptBytes = vi.fn();
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag').mockResolvedValue({
+        answer: 'Summary of the first five sections.',
+        grounded: true,
+        refused: false,
+        citations: [],
+        modelId: 'gemini-2.5-flash',
+        durationMs: 140,
+        provenance: 'GEMINI_FLASH',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={decryptBytes}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_PDF_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'Summarize zzzznomatch' },
+      });
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
+      });
+
+      // Used fresh cached index without decrypting bytes
+      expect(decryptBytes).not.toHaveBeenCalled();
+      expect(ragSpy).toHaveBeenCalledTimes(1);
+      const sentChunks = ragSpy.mock.calls[0][0].chunks;
+      expect(sentChunks).toHaveLength(5);
+      expect(sentChunks.map((c) => c.chunkId)).toEqual(sevenChunks.slice(0, 5).map((c) => c.id));
+    });
+
+    it('re-indexes when existing results are from a different document than selected scope', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockImplementation(async (docId: string) => {
+        if (docId === DOC_EPUB_ID) {
+          return {
+            docId: DOC_EPUB_ID,
+            version: 1,
+            updatedAt: '2026-12-27T10:00:00.000Z',
+            chunks: [
+              {
+                id: `${DOC_EPUB_ID}:ch0:p0`,
+                docId: DOC_EPUB_ID,
+                documentTitle: 'Field Guide',
+                chapterTitle: 'Intro',
+                paragraphIndex: 0,
+                text: 'Guide topic overview.',
+                hasImages: false,
+              },
+            ],
+          };
+        }
+        return {
+          docId: DOC_PDF_ID,
+          version: 1,
+          updatedAt: '2026-12-27T11:00:00.000Z',
+          chunks: [
+            {
+              id: `${DOC_PDF_ID}:pg1:p0`,
+              docId: DOC_PDF_ID,
+              documentTitle: 'Audit Report',
+              pageNumber: 1,
+              paragraphIndex: 0,
+              text: 'Audit revenue summary.',
+              hasImages: false,
+            },
+          ],
+        };
+      });
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag').mockResolvedValue({
+        answer: 'Audit answer.',
+        grounded: true,
+        refused: false,
+        citations: [],
+        modelId: 'gemini-2.5-flash',
+        durationMs: 95,
+        provenance: 'GEMINI_FLASH',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      // Search EPUB first
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_EPUB_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'guide' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      // Switch to AI mode and select PDF without re-running Search
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_PDF_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'What is the revenue?' },
+      });
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
+      });
+      expect(ragSpy.mock.calls[0][0].chunks[0].chunkId).toBe(`${DOC_PDF_ID}:pg1:p0`);
+    });
+  });
 });

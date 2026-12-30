@@ -135,6 +135,74 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     [hasActiveKey],
   );
 
+  const indexDocuments = useCallback(
+    async (
+      targets: EncryptedDocumentEntity[],
+    ): Promise<{ collectedChunks: DocumentChunk[]; failedDocs: string[] }> => {
+      const collectedChunks: DocumentChunk[] = [];
+      const failedDocs: string[] = [];
+
+      for (let i = 0; i < targets.length; i++) {
+        const doc = targets[i];
+        const meta = decryptedMetadata[doc.id];
+        if (!meta) continue;
+
+        setProgressText(`Checking index ${i + 1}/${targets.length}: ${meta.title}...`);
+
+        let cached: DocumentIndex | null = null;
+        try {
+          cached = await DocumentIndexCache.get(doc.id);
+        } catch {
+          cached = null;
+        }
+
+        if (isFreshIndex(cached, doc.updatedAt)) {
+          collectedChunks.push(...cached.chunks);
+          continue;
+        }
+
+        try {
+          setProgressText(`Decrypting & indexing ${i + 1}/${targets.length}: ${meta.title}...`);
+          const bytes = await decryptDocumentBytes(doc.id);
+          const isEpub =
+            meta.mimeType === 'application/epub+zip' ||
+            meta.fileName.toLowerCase().endsWith('.epub');
+
+          const chunks = isEpub
+            ? await EpubParserService.parse(bytes, {
+                docId: doc.id,
+                documentTitle: meta.title,
+              })
+            : await PdfParserService.parse(bytes, {
+                docId: doc.id,
+                documentTitle: meta.title,
+              });
+
+          const indexRecord: DocumentIndex = {
+            docId: doc.id,
+            version: 1,
+            updatedAt: doc.updatedAt,
+            chunks,
+          };
+
+          try {
+            await DocumentIndexCache.put(indexRecord);
+          } catch {
+            // Cache write failure should not block in-RAM search results.
+          }
+
+          collectedChunks.push(...chunks);
+        } catch (docErr: unknown) {
+          const msg = docErr instanceof Error ? docErr.message : 'Failed to parse document';
+          failedDocs.push(`${meta.title}: ${msg}`);
+        }
+      }
+
+      return { collectedChunks, failedDocs };
+    },
+    [decryptDocumentBytes, decryptedMetadata],
+  );
+
   const handleIndexAndSearch = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
@@ -160,65 +228,8 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       setError(null);
       setHasRunSearch(true);
 
-      const collectedChunks: DocumentChunk[] = [];
-      const failedDocs: string[] = [];
-
       try {
-        for (let i = 0; i < targets.length; i++) {
-          const doc = targets[i];
-          const meta = decryptedMetadata[doc.id];
-          if (!meta) continue;
-
-          setProgressText(`Checking index ${i + 1}/${targets.length}: ${meta.title}...`);
-
-          let cached: DocumentIndex | null = null;
-          try {
-            cached = await DocumentIndexCache.get(doc.id);
-          } catch {
-            cached = null;
-          }
-
-          if (isFreshIndex(cached, doc.updatedAt)) {
-            collectedChunks.push(...cached.chunks);
-            continue;
-          }
-
-          try {
-            setProgressText(`Decrypting & indexing ${i + 1}/${targets.length}: ${meta.title}...`);
-            const bytes = await decryptDocumentBytes(doc.id);
-            const isEpub =
-              meta.mimeType === 'application/epub+zip' ||
-              meta.fileName.toLowerCase().endsWith('.epub');
-
-            const chunks = isEpub
-              ? await EpubParserService.parse(bytes, {
-                  docId: doc.id,
-                  documentTitle: meta.title,
-                })
-              : await PdfParserService.parse(bytes, {
-                  docId: doc.id,
-                  documentTitle: meta.title,
-                });
-
-            const indexRecord: DocumentIndex = {
-              docId: doc.id,
-              version: 1,
-              updatedAt: doc.updatedAt,
-              chunks,
-            };
-
-            try {
-              await DocumentIndexCache.put(indexRecord);
-            } catch {
-              // Cache write failure should not block in-RAM search results.
-            }
-
-            collectedChunks.push(...chunks);
-          } catch (docErr: unknown) {
-            const msg = docErr instanceof Error ? docErr.message : 'Failed to parse document';
-            failedDocs.push(`${meta.title}: ${msg}`);
-          }
-        }
+        const { collectedChunks, failedDocs } = await indexDocuments(targets);
 
         const ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
           ...(scope !== 'ALL' ? { docId: scope } : {}),
@@ -236,28 +247,89 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
         setProgressText(null);
       }
     },
-    [
-      decryptDocumentBytes,
-      decryptedMetadata,
-      hasActiveKey,
-      isAskingRag,
-      isSearching,
-      query,
-      scope,
-      searchableDocs,
-    ],
+    [hasActiveKey, indexDocuments, isAskingRag, isSearching, query, scope, searchableDocs],
   );
 
   const handleAskAi = useCallback(
     async (e: React.FormEvent) => {
       e.preventDefault();
       const trimmedQuestion = aiQuestion.trim();
-      if (!hasActiveKey || isAskingRag || results.length === 0 || !trimmedQuestion) {
+      if (!hasActiveKey || isAskingRag || isSearching || !trimmedQuestion) {
         return;
       }
-      await runGroundedRag(trimmedQuestion, results);
+
+      if (scope === 'ALL') {
+        if (results.length === 0) {
+          return;
+        }
+        await runGroundedRag(trimmedQuestion, results);
+        return;
+      }
+
+      const resultsForScope = results.filter((r) => r.chunk.docId === scope);
+      if (resultsForScope.length > 0) {
+        await runGroundedRag(trimmedQuestion, resultsForScope);
+        return;
+      }
+
+      const targets = searchableDocs.filter((doc) => doc.id === scope);
+      if (targets.length === 0) {
+        return;
+      }
+
+      setIsSearching(true);
+      setError(null);
+      setRagError(null);
+      setRagResponse(null);
+
+      let collectedChunks: DocumentChunk[] = [];
+      let failedDocs: string[] = [];
+      try {
+        const indexed = await indexDocuments(targets);
+        collectedChunks = indexed.collectedChunks;
+        failedDocs = indexed.failedDocs;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Local document search failed.');
+        return;
+      } finally {
+        setIsSearching(false);
+        setProgressText(null);
+      }
+
+      if (failedDocs.length > 0) {
+        setError(`Some documents could not be indexed: ${failedDocs.join(' | ')}`);
+      }
+      if (collectedChunks.length === 0) {
+        return;
+      }
+
+      const ranked = searchChunksBm25(collectedChunks, trimmedQuestion, {
+        docId: scope,
+        limit: MAX_RAG_EXCERPTS,
+      });
+      const selectedResults: ChunkSearchResult[] =
+        ranked.length > 0
+          ? ranked
+          : collectedChunks.slice(0, MAX_RAG_EXCERPTS).map((chunk) => ({
+              chunk,
+              score: 0,
+              snippet: chunk.text.slice(0, 240),
+              matchedTerms: [],
+            }));
+
+      await runGroundedRag(trimmedQuestion, selectedResults);
     },
-    [aiQuestion, hasActiveKey, isAskingRag, results, runGroundedRag],
+    [
+      aiQuestion,
+      hasActiveKey,
+      indexDocuments,
+      isAskingRag,
+      isSearching,
+      results,
+      runGroundedRag,
+      scope,
+      searchableDocs,
+    ],
   );
 
   const handleClearRagAnswer = useCallback(() => {
@@ -322,7 +394,11 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     searchableDocs.length === 0;
 
   const askAiDisabled =
-    !hasActiveKey || isAskingRag || results.length === 0 || aiQuestion.trim().length === 0;
+    !hasActiveKey ||
+    isAskingRag ||
+    isSearching ||
+    aiQuestion.trim().length === 0 ||
+    (scope === 'ALL' && results.length === 0);
 
   return (
     <section
@@ -536,10 +612,10 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             }}
           >
             <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> Run local
-            BM25 keyword search above first, then click{' '}
-            <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> to send only the top
-            matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the whole
-            document) after Tier-1 PII masking with zero DB persistence. No AI request is made
+            BM25 keyword search above first (or select a specific document and click{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> directly) to send only
+            the top matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the
+            whole document) after Tier-1 PII masking with zero DB persistence. No AI request is made
             automatically. On the{' '}
             <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
             use submitted prompts to improve its models, which is why OSCAR masks detected PII
