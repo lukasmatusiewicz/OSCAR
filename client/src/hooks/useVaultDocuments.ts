@@ -10,7 +10,11 @@ import {
 } from '@oscar/shared';
 import { ClientCryptoService } from '../services/ClientCryptoService';
 import { gatewayClient, GatewayError } from '../services/GatewayClient';
-import { OfflineUploadQueue, type PendingVaultUpload } from '../services/OfflineUploadQueue';
+import {
+  OfflineUploadQueue,
+  toSafeUploadErrorCode,
+  type PendingVaultUpload,
+} from '../services/OfflineUploadQueue';
 import { DocumentIndexCache } from '../services/DocumentIndexCache';
 import { VaultStorageService } from '../services/VaultStorageService';
 import { logger } from '../utils/logger';
@@ -201,16 +205,17 @@ export function useVaultDocuments(hasActiveKey: boolean) {
         await OfflineUploadQueue.remove(entry.id);
         return true;
       } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'Failed to sync queued upload.';
-        logger.warn('useVaultDocuments', `Pending upload sync failed for ${entry.id}: ${msg}`);
+        const errorCode = toSafeUploadErrorCode(err);
+        logger.warn(
+          'useVaultDocuments',
+          `Pending upload sync failed for ${entry.id}: ${errorCode}`,
+        );
         try {
-          await OfflineUploadQueue.updateFailure(entry.id, msg);
+          await OfflineUploadQueue.updateFailure(entry.id, errorCode);
         } catch (queueErr: unknown) {
           logger.warn(
             'useVaultDocuments',
-            `Failed to persist retry failure for ${entry.id}: ${
-              queueErr instanceof Error ? queueErr.message : String(queueErr)
-            }`,
+            `Failed to persist retry failure for ${entry.id}: ${toSafeUploadErrorCode(queueErr)}`,
           );
         }
         return false;
@@ -496,7 +501,7 @@ export function useVaultDocuments(hasActiveKey: boolean) {
             encryptedBytes: encryptedBytesForQueue,
             createdAt: createdAtIso,
             retryCount: 0,
-            lastError: err instanceof Error ? err.message : 'Network unavailable',
+            lastError: toSafeUploadErrorCode(err),
           };
           try {
             await OfflineUploadQueue.enqueue(entry);

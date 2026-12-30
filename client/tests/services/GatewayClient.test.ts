@@ -88,7 +88,8 @@ describe('GatewayClient', () => {
         json: async () => sampleMemoResponse,
       });
 
-      const rawDekB64 = ClientCryptoService.exportKeyForHeader();
+      const rawDek = ClientCryptoService.getSessionKey();
+      const rawDekB64 = rawDek ? Buffer.from(rawDek).toString('base64') : '';
       const expectedSubkeyB64 = await ClientCryptoService.exportTaskSubkeyForHeader();
 
       const response = await client.submitMemo('Review budget with team');
@@ -157,9 +158,9 @@ describe('GatewayClient', () => {
       expect(init.headers[HEADER_ENCRYPTION_KEY]).toBe(
         await ClientCryptoService.exportTaskSubkeyForHeader(),
       );
-      expect(init.headers[HEADER_ENCRYPTION_KEY]).not.toBe(
-        ClientCryptoService.exportKeyForHeader(),
-      );
+      const rawDek = ClientCryptoService.getSessionKey();
+      const rawDekB64 = rawDek ? Buffer.from(rawDek).toString('base64') : '';
+      expect(init.headers[HEADER_ENCRYPTION_KEY]).not.toBe(rawDekB64);
     });
 
     it('throws GatewayError when server responds with 500 error', async () => {

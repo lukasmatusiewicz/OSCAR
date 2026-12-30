@@ -192,7 +192,7 @@ describe('VaultView', () => {
       encryptedBytes,
       createdAt,
       retryCount: 1,
-      lastError: 'Network unreachable',
+      lastError: 'NETWORK_ERROR',
     };
 
     const queue = new Map<string, PendingVaultUpload>([[docId, entry]]);
@@ -210,7 +210,7 @@ describe('VaultView', () => {
         expect(screen.getByTestId('offline-upload-queue')).toBeInTheDocument();
         expect(screen.getByText('Queued Audit PDF')).toBeInTheDocument();
       });
-      expect(screen.getByText(/Retries: 1 • Last error: Network unreachable/i)).toBeInTheDocument();
+      expect(screen.getByText(/Retries: 1 • Last error: NETWORK_ERROR/i)).toBeInTheDocument();
       expect(screen.getByRole('button', { name: /retry sync/i })).toBeEnabled();
 
       // Click Retry Sync triggers gateway upload

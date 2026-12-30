@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { OfflineUploadQueue, type PendingVaultUpload } from '../../src/services/OfflineUploadQueue';
+import {
+  OfflineUploadQueue,
+  toSafeUploadErrorCode,
+  type PendingVaultUpload,
+} from '../../src/services/OfflineUploadQueue';
 import { ClientCryptoService } from '../../src/services/ClientCryptoService';
 import { VaultStorageService } from '../../src/services/VaultStorageService';
 import { logger } from '../../src/utils/logger';
@@ -253,12 +257,18 @@ describe('OfflineUploadQueue', () => {
     const listed = await OfflineUploadQueue.list({ indexedDB: mock.idb });
     expect(listed.map((e) => e.id)).toEqual([entryOld.id, entryNew.id]);
 
-    // updateFailure increments retryCount and records lastError
-    const updated = await OfflineUploadQueue.updateFailure(entryOld.id, 'Network timeout', {
-      indexedDB: mock.idb,
-    });
+    // updateFailure increments retryCount and stores a safe short error code (never raw message)
+    const updated = await OfflineUploadQueue.updateFailure(
+      entryOld.id,
+      'Network timeout for secret-file.pdf token=abc',
+      {
+        indexedDB: mock.idb,
+      },
+    );
     expect(updated?.retryCount).toBe(1);
-    expect(updated?.lastError).toBe('Network timeout');
+    expect(updated?.lastError).toBe('TIMEOUT');
+    expect(updated?.lastError).not.toContain('secret-file.pdf');
+    expect(updated?.lastError).not.toContain('token=abc');
 
     // updateFailure on missing entry returns null and logs warning
     const warnSpy = vi.spyOn(logger, 'warn').mockImplementation(() => undefined);
@@ -367,13 +377,22 @@ describe('OfflineUploadQueue', () => {
       OfflineUploadQueue.updateFailure(entry.id, 'err', { indexedDB: updateFailOpen.idb }),
     ).rejects.toThrow(/Open failed/i);
 
-    // Enqueue with explicit lastError preserves it
+    // Enqueue with explicit raw lastError sanitizes it to a safe code (never storing raw text)
     const withErr = createMockIndexedDB();
     await OfflineUploadQueue.enqueue(
-      { ...entry, lastError: 'Initial failure' },
+      { ...entry, lastError: 'Initial failure with sensitive details' },
       { indexedDB: withErr.idb },
     );
-    expect(withErr.store.get(entry.id)?.lastError).toBe('Initial failure');
+    expect(withErr.store.get(entry.id)?.lastError).toBe('SYNC_FAILED');
+    expect(withErr.store.get(entry.id)?.lastError).not.toContain('sensitive details');
+
+    // Enqueue with an already-safe error code preserves it
+    const withSafeCode = createMockIndexedDB();
+    await OfflineUploadQueue.enqueue(
+      { ...entry, lastError: 'NETWORK_ERROR' },
+      { indexedDB: withSafeCode.idb },
+    );
+    expect(withSafeCode.store.get(entry.id)?.lastError).toBe('NETWORK_ERROR');
 
     // Read transaction tx.onerror / tx.onabort and null error fallbacks
     const makeCustomIdb = (
@@ -502,6 +521,43 @@ describe('OfflineUploadQueue', () => {
 
     expect(errorSpy).toHaveBeenCalled();
     expect(warnSpy).toHaveBeenCalled();
+  });
+
+  it('maps arbitrary errors to safe short upload error codes without leaking raw messages', () => {
+    expect(toSafeUploadErrorCode('NETWORK_ERROR')).toBe('NETWORK_ERROR');
+    expect(toSafeUploadErrorCode('AUTH_ERROR')).toBe('AUTH_ERROR');
+    expect(toSafeUploadErrorCode('TIMEOUT')).toBe('TIMEOUT');
+    expect(toSafeUploadErrorCode('QUOTA_EXCEEDED')).toBe('QUOTA_EXCEEDED');
+    expect(toSafeUploadErrorCode('HTTP_4XX')).toBe('HTTP_4XX');
+    expect(toSafeUploadErrorCode('HTTP_5XX')).toBe('HTTP_5XX');
+    expect(toSafeUploadErrorCode('SYNC_FAILED')).toBe('SYNC_FAILED');
+
+    expect(toSafeUploadErrorCode({ status: 0 })).toBe('NETWORK_ERROR');
+    expect(toSafeUploadErrorCode({ status: 401 })).toBe('AUTH_ERROR');
+    expect(toSafeUploadErrorCode({ status: 403 })).toBe('AUTH_ERROR');
+    expect(toSafeUploadErrorCode({ status: 408 })).toBe('TIMEOUT');
+    expect(toSafeUploadErrorCode({ status: 504 })).toBe('TIMEOUT');
+    expect(toSafeUploadErrorCode({ status: 422 })).toBe('HTTP_4XX');
+    expect(toSafeUploadErrorCode({ status: 503 })).toBe('HTTP_5XX');
+
+    const quotaErr = new Error('Storage limit exceeded');
+    quotaErr.name = 'QuotaExceededError';
+    expect(toSafeUploadErrorCode(quotaErr)).toBe('QUOTA_EXCEEDED');
+    expect(toSafeUploadErrorCode({ code: 'QuotaExceededError' })).toBe('QUOTA_EXCEEDED');
+    expect(toSafeUploadErrorCode(new Error('IDB quota hit'))).toBe('QUOTA_EXCEEDED');
+
+    const abortErr = new Error('aborted');
+    abortErr.name = 'AbortError';
+    expect(toSafeUploadErrorCode(abortErr)).toBe('TIMEOUT');
+    expect(toSafeUploadErrorCode(new TypeError('Failed to fetch'))).toBe('NETWORK_ERROR');
+    expect(toSafeUploadErrorCode(new Error('Invalid bearer token'))).toBe('AUTH_ERROR');
+    expect(toSafeUploadErrorCode(new Error('Server responded 502'))).toBe('HTTP_5XX');
+    expect(toSafeUploadErrorCode(new Error('Bad payload 400'))).toBe('HTTP_4XX');
+    expect(toSafeUploadErrorCode(new Error('Unexpected private path /secret/doc.pdf'))).toBe(
+      'SYNC_FAILED',
+    );
+    expect(toSafeUploadErrorCode(42)).toBe('SYNC_FAILED');
+    expect(toSafeUploadErrorCode({ code: 'network-down' })).toBe('NETWORK_ERROR');
   });
 
   it('reports clearly when IndexedDB is unavailable', async () => {

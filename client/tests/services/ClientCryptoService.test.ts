@@ -89,14 +89,9 @@ describe('ClientCryptoService', () => {
       expect(ClientCryptoService.getSessionKey()).toBeNull();
     });
 
-    it('exportKeyForHeader returns Base64 key string or throws NoActiveKeyError', () => {
-      expect(() => ClientCryptoService.exportKeyForHeader()).toThrow(NoActiveKeyError);
-
-      const key = ClientCryptoService.initializeSessionKey();
-      const headerVal = ClientCryptoService.exportKeyForHeader();
-      expect(typeof headerVal).toBe('string');
-      expect(Buffer.from(headerVal, 'base64').byteLength).toBe(32);
-      expect(Array.from(Buffer.from(headerVal, 'base64'))).toEqual(Array.from(key));
+    it('does not expose deprecated exportKeyForHeader method', () => {
+      expect('exportKeyForHeader' in ClientCryptoService).toBe(false);
+      expect('exportKeyForHeader' in clientCryptoService).toBe(false);
     });
   });
 
@@ -133,7 +128,7 @@ describe('ClientCryptoService', () => {
   describe('HKDF Domain-Separated Task Subkey', () => {
     it('derives a deterministic 32-byte task subkey distinct from the raw DEK', async () => {
       const dek = ClientCryptoService.initializeSessionKey();
-      const rawDekB64 = ClientCryptoService.exportKeyForHeader();
+      const rawDekB64 = Buffer.from(dek).toString('base64');
 
       const subkeyA = await ClientCryptoService.deriveTaskSubkey();
       const subkeyB = await ClientCryptoService.deriveTaskSubkey(dek);
@@ -281,15 +276,15 @@ describe('ClientCryptoService', () => {
       clientCryptoService.initializeSessionKey();
       expect(clientCryptoService.hasSessionKey()).toBe(true);
       expect(clientCryptoService.getSessionKey()?.byteLength).toBe(32);
-      expect(clientCryptoService.exportKeyForHeader()).toBeTruthy();
 
       const enc = await clientCryptoService.encrypt({ msg: 'hello' });
       const dec = await clientCryptoService.decrypt<{ msg: string }>(enc);
       expect(dec.msg).toBe('hello');
 
       const raw = new TextEncoder().encode('%PDF-1.4 binary-bridge');
-      const encBytes = await clientCryptoService.encryptBytes(raw);
-      const decBytes = await clientCryptoService.decryptBytes(encBytes);
+      const aad = new TextEncoder().encode('oscar-blob-v1|uid-bridge|doc_bridge01234567');
+      const encBytes = await clientCryptoService.encryptBytes(raw, undefined, aad);
+      const decBytes = await clientCryptoService.decryptBytes(encBytes, undefined, aad);
       expect(Array.from(decBytes)).toEqual(Array.from(raw));
 
       clientCryptoService.logout();
@@ -298,63 +293,99 @@ describe('ClientCryptoService', () => {
   });
 
   describe('Binary E2EE (encryptBytes & decryptBytes)', () => {
-    it('packs [12-byte IV | ciphertext + 16-byte tag] and roundtrips binary payloads', async () => {
+    const TEST_AAD = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_1234567890abcdef');
+
+    it('throws when additionalData is missing or empty on encryptBytes and decryptBytes', async () => {
+      ClientCryptoService.initializeSessionKey();
+      const plain = new Uint8Array([1, 2, 3, 4]);
+      const emptyAad = new Uint8Array(0);
+
+      await expect(
+        ClientCryptoService.encryptBytes(plain, undefined, emptyAad),
+      ).rejects.toThrow(/additionalData/i);
+      await expect(
+        ClientCryptoService.encryptBytes(
+          plain,
+          undefined,
+          undefined as unknown as Uint8Array,
+        ),
+      ).rejects.toThrow(/additionalData/i);
+
+      await expect(
+        ClientCryptoService.decryptBytes(new Uint8Array(40), undefined, emptyAad),
+      ).rejects.toThrow(DecryptionError);
+      await expect(
+        ClientCryptoService.decryptBytes(
+          new Uint8Array(40),
+          undefined,
+          undefined as unknown as Uint8Array,
+        ),
+      ).rejects.toThrow(DecryptionError);
+    });
+
+    it('packs [0x02 | 12-byte IV | ciphertext + 16-byte tag] and roundtrips binary payloads', async () => {
       ClientCryptoService.initializeSessionKey();
       const plainBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a]);
-      const packed = await ClientCryptoService.encryptBytes(plainBytes);
+      const packed = await ClientCryptoService.encryptBytes(plainBytes, undefined, TEST_AAD);
 
-      // 12B IV + plainBytes.length + 16B GCM authTag
-      expect(packed.byteLength).toBe(12 + plainBytes.byteLength + 16);
+      expect(packed[0]).toBe(0x02);
+      // 1B version + 12B IV + plainBytes.length + 16B GCM authTag
+      expect(packed.byteLength).toBe(1 + 12 + plainBytes.byteLength + 16);
 
-      const decrypted = await ClientCryptoService.decryptBytes(packed);
+      const decrypted = await ClientCryptoService.decryptBytes(packed, undefined, TEST_AAD);
       expect(decrypted).toEqual(plainBytes);
     });
 
     it('throws NoActiveKeyError when encrypting or decrypting bytes without an active key', async () => {
       expect(ClientCryptoService.hasSessionKey()).toBe(false);
-      await expect(ClientCryptoService.encryptBytes(new Uint8Array([1, 2, 3]))).rejects.toThrow(
-        NoActiveKeyError,
-      );
-      await expect(ClientCryptoService.decryptBytes(new Uint8Array(32))).rejects.toThrow(
-        NoActiveKeyError,
-      );
+      await expect(
+        ClientCryptoService.encryptBytes(new Uint8Array([1, 2, 3]), undefined, TEST_AAD),
+      ).rejects.toThrow(NoActiveKeyError);
+      await expect(
+        ClientCryptoService.decryptBytes(new Uint8Array(32), undefined, TEST_AAD),
+      ).rejects.toThrow(NoActiveKeyError);
     });
 
-    it('throws DecryptionError when binary payload is shorter than IV + authTag (28 bytes)', async () => {
+    it('throws DecryptionError when binary payload is shorter than version + IV + authTag (29 bytes)', async () => {
       ClientCryptoService.initializeSessionKey();
-      await expect(ClientCryptoService.decryptBytes(new Uint8Array(27))).rejects.toThrow(
-        DecryptionError,
-      );
+      await expect(
+        ClientCryptoService.decryptBytes(new Uint8Array(28), undefined, TEST_AAD),
+      ).rejects.toThrow(DecryptionError);
     });
 
     it('throws DecryptionError when binary ciphertext or authTag is tampered', async () => {
       ClientCryptoService.initializeSessionKey();
-      const packed = await ClientCryptoService.encryptBytes(new Uint8Array([10, 20, 30, 40]));
+      const packed = await ClientCryptoService.encryptBytes(
+        new Uint8Array([10, 20, 30, 40]),
+        undefined,
+        TEST_AAD,
+      );
       const tampered = new Uint8Array(packed);
       tampered[tampered.byteLength - 1] ^= 0xff;
 
-      await expect(ClientCryptoService.decryptBytes(tampered)).rejects.toThrow(DecryptionError);
+      await expect(
+        ClientCryptoService.decryptBytes(tampered, undefined, TEST_AAD),
+      ).rejects.toThrow(DecryptionError);
     });
 
     it('supports explicit key parameter for encryptBytes and decryptBytes', async () => {
       const customKey = ClientCryptoService.generateKey();
       const plain = new Uint8Array([5, 6, 7, 8]);
-      const packed = await ClientCryptoService.encryptBytes(plain, customKey);
-      const dec = await ClientCryptoService.decryptBytes(packed, customKey);
+      const packed = await ClientCryptoService.encryptBytes(plain, customKey, TEST_AAD);
+      const dec = await ClientCryptoService.decryptBytes(packed, customKey, TEST_AAD);
       expect(Array.from(dec)).toEqual(Array.from(plain));
     });
 
-    it('emits versioned 0x02 blobs when AAD is provided and enforces matching AAD on decrypt', async () => {
+    it('emits versioned 0x02 blobs and enforces matching AAD on decrypt', async () => {
       ClientCryptoService.initializeSessionKey();
       const plain = new TextEncoder().encode('%PDF-1.7 aad-bound-content');
-      const aad = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_1234567890abcdef');
 
-      const packed = await ClientCryptoService.encryptBytes(plain, undefined, aad);
+      const packed = await ClientCryptoService.encryptBytes(plain, undefined, TEST_AAD);
       expect(packed[0]).toBe(0x02);
       // 1B version + 12B IV + plain.length + 16B GCM authTag
       expect(packed.byteLength).toBe(1 + 12 + plain.byteLength + 16);
 
-      const decrypted = await ClientCryptoService.decryptBytes(packed, undefined, aad);
+      const decrypted = await ClientCryptoService.decryptBytes(packed, undefined, TEST_AAD);
       expect(Array.from(decrypted)).toEqual(Array.from(plain));
 
       // Mismatched UID fails with DecryptionError
@@ -370,28 +401,27 @@ describe('ClientCryptoService', () => {
       ).rejects.toThrow(DecryptionError);
 
       // Omitting AAD on a 0x02 blob fails with DecryptionError
-      await expect(ClientCryptoService.decryptBytes(packed)).rejects.toThrow(DecryptionError);
+      await expect(
+        ClientCryptoService.decryptBytes(packed, undefined, undefined as unknown as Uint8Array),
+      ).rejects.toThrow(DecryptionError);
 
       // Instance bridge forwards AAD
-      const bridgeEnc = await clientCryptoService.encryptBytes(plain, undefined, aad);
+      const bridgeEnc = await clientCryptoService.encryptBytes(plain, undefined, TEST_AAD);
       expect(bridgeEnc[0]).toBe(0x02);
-      const bridgeDec = await clientCryptoService.decryptBytes(bridgeEnc, undefined, aad);
+      const bridgeDec = await clientCryptoService.decryptBytes(bridgeEnc, undefined, TEST_AAD);
       expect(Array.from(bridgeDec)).toEqual(Array.from(plain));
     });
 
-    it('rejects AAD-bound decryption when version byte is not 0x02 or payload is too short', async () => {
+    it('rejects decryption when version byte is not 0x02', async () => {
       ClientCryptoService.initializeSessionKey();
-      const aad = new TextEncoder().encode('oscar-blob-v1|uid-alice|doc_1234567890abcdef');
-
+      const packed = await ClientCryptoService.encryptBytes(
+        new Uint8Array([1, 2, 3, 4]),
+        undefined,
+        TEST_AAD,
+      );
+      packed[0] = 0x01;
       await expect(
-        ClientCryptoService.decryptBytes(new Uint8Array(28), undefined, aad),
-      ).rejects.toThrow(DecryptionError);
-
-      const legacyPacked = await ClientCryptoService.encryptBytes(new Uint8Array([1, 2, 3, 4]));
-      // Ensure version byte is not accidentally 0x02
-      legacyPacked[0] = 0x01;
-      await expect(
-        ClientCryptoService.decryptBytes(legacyPacked, undefined, aad),
+        ClientCryptoService.decryptBytes(packed, undefined, TEST_AAD),
       ).rejects.toThrow(DecryptionError);
     });
   });

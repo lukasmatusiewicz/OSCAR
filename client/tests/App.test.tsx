@@ -265,7 +265,8 @@ describe('App Root Component', () => {
 
     vi.spyOn(gatewayClient, 'fetchTasks').mockImplementation(async () => {
       expect(ClientCryptoService.hasSessionKey()).toBe(true);
-      expect(ClientCryptoService.exportKeyForHeader()).not.toBe(
+      const currentKey = ClientCryptoService.getSessionKey();
+      expect(currentKey ? Buffer.from(currentKey).toString('base64') : '').not.toBe(
         Buffer.from(initialKey).toString('base64'),
       );
       return [persistedTask];
