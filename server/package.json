@@ -9,6 +9,7 @@
     "start": "tsx --env-file=.env src/index.ts",
     "dev": "tsx --env-file=.env src/index.ts",
     "build": "tsc --noEmit",
+    "build:dist": "tsc -p tsconfig.build.json",
     "test": "vitest run",
     "test:coverage": "vitest run --coverage",
     "test:e2e": "vitest run tests/e2e",
