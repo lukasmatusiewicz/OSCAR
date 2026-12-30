@@ -111,14 +111,6 @@ export function createApp(options: AppOptions = {}): Express {
     }),
   );
 
-  const defaultJsonParser = express.json();
-  app.use((req, res, next) => {
-    if (req.method === 'POST' && req.path === '/api/rag/vision-page') {
-      return next();
-    }
-    return defaultJsonParser(req, res, next);
-  });
-
   // Live request logging middleware
   app.use((req, res, next) => {
     const start = Date.now();
@@ -157,14 +149,26 @@ export function createApp(options: AppOptions = {}): Express {
       options.verifyIdToken ? { verifyIdToken: options.verifyIdToken } : undefined,
     );
 
-  // Public API routers
+  // Public health probe (excluded from rate limiting and JSON body parsing)
   app.use('/api', createHealthRouter());
+
+  // Enforce IP rate limiting BEFORE JSON body parsing to drop unauthenticated floods early
+  app.use('/api', apiRateLimiter);
+
+  const defaultJsonParser = express.json();
+  app.use((req, res, next) => {
+    if (req.method === 'POST' && req.path === '/api/rag/vision-page') {
+      return next();
+    }
+    return defaultJsonParser(req, res, next);
+  });
+
   if (!isProd) {
-    app.use('/api/docs', apiRateLimiter, createDocsRouter({ specPath: options.specPath }));
+    app.use('/api/docs', createDocsRouter({ specPath: options.specPath }));
   }
 
-  // Default-deny protected API boundary (IP rate-limit -> Firebase Auth -> UID rate-limit)
-  app.use('/api', apiRateLimiter, authMiddleware, uidRateLimiter);
+  // Default-deny protected API boundary (Firebase Auth -> UID rate-limit)
+  app.use('/api', authMiddleware, uidRateLimiter);
   app.use('/api', createMemoRouter({ orchestrator, taskStore: store }));
   app.use('/api', createTaskRouter({ taskStore: store }));
   app.use('/api', createVaultKeysRouter({ vaultKeyStore }));

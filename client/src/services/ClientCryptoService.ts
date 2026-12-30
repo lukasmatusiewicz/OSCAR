@@ -187,17 +187,6 @@ export class ClientCryptoService {
   }
 
   /**
-   * @deprecated Exports the raw Vault DEK in Base64 format. Never transmit the raw Vault DEK
-   * to the server; use `exportTaskSubkeyForHeader()` instead.
-   */
-  public static exportKeyForHeader(): string {
-    if (!this.KEY_STORE || !this.hasSessionKey()) {
-      throw new NoActiveKeyError();
-    }
-    return toBase64(this.KEY_STORE);
-  }
-
-  /**
    * Derives a domain-separated 256-bit task subkey from the Vault DEK using HKDF-SHA-256.
    * Ensures the raw Vault DEK is never transmitted to gateway memo/task endpoints.
    */
@@ -392,18 +381,21 @@ export class ClientCryptoService {
   }
 
   /**
-   * Encrypts raw binary bytes using AES-256-GCM.
-   * - When `additionalData` is provided, emits versioned format
-   *   `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]` bound to `additionalData` (AAD).
-   * - When `additionalData` is omitted, emits legacy unversioned format
-   *   `[12-byte IV | ciphertext + 16-byte authTag]`.
+   * Encrypts raw binary bytes using AES-256-GCM bound to mandatory `additionalData` (AAD).
+   * Always emits versioned format `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]`.
    * Uses KEY_STORE if key is not passed.
    */
   public static async encryptBytes(
     plainBytes: Uint8Array,
-    key?: Uint8Array | string,
-    additionalData?: Uint8Array,
+    key: Uint8Array | string | undefined,
+    additionalData: Uint8Array,
   ): Promise<Uint8Array> {
+    if (!ArrayBuffer.isView(additionalData) || additionalData.byteLength === 0) {
+      throw new Error(
+        'Additional authenticated data (additionalData) is required for binary encryption',
+      );
+    }
+
     const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
     if (!rawKey || (!key && !this.hasSessionKey())) {
       throw new NoActiveKeyError();
@@ -418,9 +410,7 @@ export class ClientCryptoService {
       name: this.ALGORITHM,
       iv: iv as unknown as BufferSource,
       tagLength: this.TAG_LENGTH_BITS,
-      ...(additionalData !== undefined
-        ? { additionalData: additionalData as unknown as BufferSource }
-        : {}),
+      additionalData: additionalData as unknown as BufferSource,
     };
     const encryptedBuffer = await cryptoObj.subtle.encrypt(
       algorithm,
@@ -429,42 +419,36 @@ export class ClientCryptoService {
     );
 
     const cipherAndTag = new Uint8Array(encryptedBuffer);
-    if (additionalData !== undefined) {
-      const packed = new Uint8Array(1 + this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
-      packed[0] = this.BINARY_FORMAT_VERSION_AAD;
-      packed.set(iv, 1);
-      packed.set(cipherAndTag, 1 + this.IV_LENGTH_BYTES);
-      return packed;
-    }
-
-    const packed = new Uint8Array(this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
-    packed.set(iv, 0);
-    packed.set(cipherAndTag, this.IV_LENGTH_BYTES);
+    const packed = new Uint8Array(1 + this.IV_LENGTH_BYTES + cipherAndTag.byteLength);
+    packed[0] = this.BINARY_FORMAT_VERSION_AAD;
+    packed.set(iv, 1);
+    packed.set(cipherAndTag, 1 + this.IV_LENGTH_BYTES);
     return packed;
   }
 
   /**
-   * Decrypts a packed binary AES-256-GCM payload.
-   * - When `additionalData` is provided, expects versioned format
-   *   `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]` and requires matching AAD
-   *   (mismatched `uid` or `docId` fails with `DecryptionError`).
-   * - When `additionalData` is omitted, decrypts legacy unversioned
-   *   `[12-byte IV | ciphertext + 16-byte authTag]` payloads (0x02 blobs fail with `DecryptionError`).
+   * Decrypts a versioned binary AES-256-GCM payload `[0x02 | 12-byte IV | ciphertext + 16-byte authTag]`
+   * bound to mandatory `additionalData` (AAD). Mismatched or missing AAD fails with `DecryptionError`.
    * Uses KEY_STORE if key is not passed.
    */
   public static async decryptBytes(
     encryptedBytes: Uint8Array,
-    key?: Uint8Array | string,
-    additionalData?: Uint8Array,
+    key: Uint8Array | string | undefined,
+    additionalData: Uint8Array,
   ): Promise<Uint8Array> {
+    if (!ArrayBuffer.isView(additionalData) || additionalData.byteLength === 0) {
+      throw new DecryptionError(
+        'Additional authenticated data (additionalData) is required for binary decryption',
+      );
+    }
+
     const rawKey = key ? this.normalizeKey(key) : this.KEY_STORE;
     if (!rawKey || (!key && !this.hasSessionKey())) {
       throw new NoActiveKeyError();
     }
 
     const tagLengthBytes = this.TAG_LENGTH_BITS / 8;
-    const isAadBound = additionalData !== undefined;
-    const headerOffset = isAadBound ? 1 : 0;
+    const headerOffset = 1;
     const minLength = headerOffset + this.IV_LENGTH_BYTES + tagLengthBytes;
     if (encryptedBytes.byteLength < minLength) {
       throw new DecryptionError(
@@ -472,7 +456,7 @@ export class ClientCryptoService {
       );
     }
 
-    if (isAadBound && encryptedBytes[0] !== this.BINARY_FORMAT_VERSION_AAD) {
+    if (encryptedBytes[0] !== this.BINARY_FORMAT_VERSION_AAD) {
       throw new DecryptionError(
         `Unsupported AAD-bound binary payload version: expected 0x0${this.BINARY_FORMAT_VERSION_AAD}`,
       );
@@ -488,7 +472,7 @@ export class ClientCryptoService {
       name: this.ALGORITHM,
       iv: iv as unknown as BufferSource,
       tagLength: this.TAG_LENGTH_BITS,
-      ...(isAadBound ? { additionalData: additionalData as unknown as BufferSource } : {}),
+      additionalData: additionalData as unknown as BufferSource,
     };
 
     try {
@@ -520,10 +504,6 @@ export class ClientCryptoService {
     return ClientCryptoService.getSessionKey();
   }
 
-  public exportKeyForHeader(): string {
-    return ClientCryptoService.exportKeyForHeader();
-  }
-
   public async deriveTaskSubkey(dek?: Uint8Array | string): Promise<Uint8Array> {
     return ClientCryptoService.deriveTaskSubkey(dek);
   }
@@ -553,16 +533,16 @@ export class ClientCryptoService {
 
   public async encryptBytes(
     plainBytes: Uint8Array,
-    key?: Uint8Array | string,
-    additionalData?: Uint8Array,
+    key: Uint8Array | string | undefined,
+    additionalData: Uint8Array,
   ): Promise<Uint8Array> {
     return ClientCryptoService.encryptBytes(plainBytes, key, additionalData);
   }
 
   public async decryptBytes(
     encryptedBytes: Uint8Array,
-    key?: Uint8Array | string,
-    additionalData?: Uint8Array,
+    key: Uint8Array | string | undefined,
+    additionalData: Uint8Array,
   ): Promise<Uint8Array> {
     return ClientCryptoService.decryptBytes(encryptedBytes, key, additionalData);
   }

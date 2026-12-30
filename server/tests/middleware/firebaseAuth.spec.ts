@@ -284,7 +284,7 @@ describe('firebaseAuth Middleware', () => {
 
       await middleware(req, res, next);
 
-      expect(verifyMock).toHaveBeenCalledWith('secret-expired-token');
+      expect(verifyMock).toHaveBeenCalledWith('secret-expired-token', true);
       expect(next).not.toHaveBeenCalled();
       expect(state.statusCode).toBe(401);
       expect(state.body).toEqual({
@@ -354,9 +354,34 @@ describe('firebaseAuth Middleware', () => {
 
       await middleware(req, res, next);
 
-      expect(verifyMock).toHaveBeenCalledWith('valid-owner-token');
+      expect(verifyMock).toHaveBeenCalledWith('valid-owner-token', true);
       expect(res.locals.userUid).toBe('owner-uid-123');
       expect(next).toHaveBeenCalledTimes(1);
+    });
+
+    it('rejects revoked tokens with 401 UNAUTHORIZED and passes checkRevoked=true to default verifier', async () => {
+      process.env.ALLOWED_USER_UID = 'owner-uid-123';
+      process.env.FIREBASE_PROJECT_ID = 'oscar-test-proj';
+      const revokedError = Object.assign(new Error('Firebase ID token has been revoked'), {
+        code: 'auth/id-token-revoked',
+      });
+      mockVerifyIdToken.mockRejectedValueOnce(revokedError);
+
+      const middleware = createFirebaseAuthMiddleware();
+      const { req, res, next, state } = createMockReqRes({
+        authorization: 'Bearer revoked-token',
+      });
+
+      await middleware(req, res, next);
+
+      expect(mockVerifyIdToken).toHaveBeenCalledWith('revoked-token', true);
+      expect(next).not.toHaveBeenCalled();
+      expect(state.statusCode).toBe(401);
+      expect(state.body).toEqual({
+        error: 'Unauthorized',
+        code: 'UNAUTHORIZED',
+        message: 'Invalid or expired authentication token',
+      });
     });
   });
 

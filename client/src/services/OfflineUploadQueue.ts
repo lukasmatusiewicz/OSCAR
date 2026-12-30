@@ -103,8 +103,89 @@ function runReadTransaction<T>(
   });
 }
 
-function formatError(err: unknown): string {
-  return err instanceof Error ? err.message : String(err);
+const SAFE_UPLOAD_ERROR_CODES = new Set<string>([
+  'NETWORK_ERROR',
+  'AUTH_ERROR',
+  'TIMEOUT',
+  'QUOTA_EXCEEDED',
+  'HTTP_4XX',
+  'HTTP_5XX',
+  'SYNC_FAILED',
+]);
+
+function classifyErrorText(text: string): string | null {
+  if (/quota/i.test(text)) {
+    return 'QUOTA_EXCEEDED';
+  }
+  if (/timeout|timed out|abort/i.test(text)) {
+    return 'TIMEOUT';
+  }
+  if (/unauthoriz|forbidden|auth|token|permission|\b401\b|\b403\b/i.test(text)) {
+    return 'AUTH_ERROR';
+  }
+  if (
+    /failed to fetch|network|load failed|offline|err_internet_disconnected|unreachable/i.test(text)
+  ) {
+    return 'NETWORK_ERROR';
+  }
+  if (/\b5\d\d\b/.test(text)) {
+    return 'HTTP_5XX';
+  }
+  if (/\b4\d\d\b/.test(text)) {
+    return 'HTTP_4XX';
+  }
+  return null;
+}
+
+/**
+ * Maps an arbitrary upload/sync error into a safe, bounded short error code.
+ * Raw error message strings are never persisted to IndexedDB or logged.
+ */
+export function toSafeUploadErrorCode(err: unknown): string {
+  if (typeof err === 'string') {
+    if (SAFE_UPLOAD_ERROR_CODES.has(err)) {
+      return err;
+    }
+    return classifyErrorText(err) ?? 'SYNC_FAILED';
+  }
+
+  if (typeof err === 'object' && err !== null) {
+    const status = (err as { status?: unknown }).status;
+    if (typeof status === 'number') {
+      if (status === 0) return 'NETWORK_ERROR';
+      if (status === 401 || status === 403) return 'AUTH_ERROR';
+      if (status === 408 || status === 504) return 'TIMEOUT';
+      if (status >= 400 && status < 500) return 'HTTP_4XX';
+      if (status >= 500 && status < 600) return 'HTTP_5XX';
+    }
+
+    const name = (err as { name?: unknown }).name;
+    const code = (err as { code?: unknown }).code;
+    if (name === 'QuotaExceededError' || code === 'QuotaExceededError') {
+      return 'QUOTA_EXCEEDED';
+    }
+    if (name === 'AbortError' || name === 'TimeoutError') {
+      return 'TIMEOUT';
+    }
+    if (typeof code === 'string') {
+      const codeMatch = classifyErrorText(code);
+      if (codeMatch) return codeMatch;
+    }
+  }
+
+  if (err instanceof TypeError) {
+    return 'NETWORK_ERROR';
+  }
+
+  if (err instanceof Error) {
+    return classifyErrorText(err.message) ?? 'SYNC_FAILED';
+  }
+
+  return 'SYNC_FAILED';
+}
+
+function sanitizeUploadErrorCode(value: string): string {
+  return SAFE_UPLOAD_ERROR_CODES.has(value) ? value : toSafeUploadErrorCode(value);
 }
 
 /**
@@ -138,7 +219,9 @@ export class OfflineUploadQueue {
         encryptedBytes: entry.encryptedBytes,
         createdAt: entry.createdAt,
         retryCount: entry.retryCount,
-        ...(entry.lastError !== undefined ? { lastError: entry.lastError } : {}),
+        ...(entry.lastError !== undefined
+          ? { lastError: sanitizeUploadErrorCode(entry.lastError) }
+          : {}),
       };
       await runWriteTransaction(db, 'Failed to write pending upload record', (store) =>
         store.put(record),
@@ -149,7 +232,7 @@ export class OfflineUploadQueue {
     } catch (err: unknown) {
       logger.error('OfflineUploadQueue', 'Failed to enqueue encrypted vault upload', {
         id: entry.id,
-        error: formatError(err),
+        errorCode: toSafeUploadErrorCode(err),
       });
       throw err;
     } finally {
@@ -179,7 +262,7 @@ export class OfflineUploadQueue {
       return [...records].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
     } catch (err: unknown) {
       logger.warn('OfflineUploadQueue', 'Failed to list offline upload queue', {
-        error: formatError(err),
+        errorCode: toSafeUploadErrorCode(err),
       });
       throw err;
     } finally {
@@ -210,7 +293,7 @@ export class OfflineUploadQueue {
     } catch (err: unknown) {
       logger.warn('OfflineUploadQueue', 'Failed to remove upload from offline queue', {
         id,
-        error: formatError(err),
+        errorCode: toSafeUploadErrorCode(err),
       });
       throw err;
     } finally {
@@ -249,10 +332,11 @@ export class OfflineUploadQueue {
         logger.warn('OfflineUploadQueue', 'Attempted to update missing queued upload', { id });
         return null;
       }
+      const safeErrorCode = sanitizeUploadErrorCode(message);
       const updated: PendingVaultUpload = {
         ...existing,
         retryCount: existing.retryCount + 1,
-        lastError: message,
+        lastError: safeErrorCode,
       };
       await runWriteTransaction(db, 'Failed to write pending upload record', (store) =>
         store.put(updated),
@@ -260,13 +344,13 @@ export class OfflineUploadQueue {
       logger.warn('OfflineUploadQueue', 'Updated failure status for queued upload', {
         id,
         retryCount: updated.retryCount,
-        lastError: message,
+        lastError: safeErrorCode,
       });
       return updated;
     } catch (err: unknown) {
       logger.error('OfflineUploadQueue', 'Failed to update failure status for queued upload', {
         id,
-        error: formatError(err),
+        errorCode: toSafeUploadErrorCode(err),
       });
       throw err;
     } finally {
@@ -294,7 +378,7 @@ export class OfflineUploadQueue {
       logger.info('OfflineUploadQueue', 'Cleared offline upload queue');
     } catch (err: unknown) {
       logger.error('OfflineUploadQueue', 'Failed to clear offline upload queue', {
-        error: formatError(err),
+        errorCode: toSafeUploadErrorCode(err),
       });
       throw err;
     } finally {

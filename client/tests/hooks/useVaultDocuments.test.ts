@@ -424,7 +424,8 @@ describe('useVaultDocuments', () => {
       await waitFor(() => {
         expect(result.current.pendingUploads[0]?.retryCount).toBe(1);
       });
-      expect(result.current.pendingUploads[0]?.lastError).toBe('Temporary storage outage');
+      expect(result.current.pendingUploads[0]?.lastError).toBe('SYNC_FAILED');
+      expect(result.current.pendingUploads[0]?.lastError).not.toContain('Temporary storage outage');
 
       // Manual retry succeeds -> removes entry strictly after BOTH create & blob upload succeed
       createSpy.mockClear();

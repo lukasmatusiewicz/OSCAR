@@ -139,6 +139,13 @@ function clampString(value: string, maxLength: number): string {
 }
 
 /**
+ * Normalizes text for linear-time case- and whitespace-insensitive substring matching.
+ */
+function normalizeForQuoteMatch(text: string): string {
+  return text.toLowerCase().replace(/\s+/g, ' ').trim();
+}
+
+/**
  * Masks multiple text segments independently via PrivacyGuard.mask while remapping
  * tokens into a single collision-free global token map. Identical PII values
  * across segments share the same synthetic token; distinct values never collide.
@@ -292,6 +299,7 @@ export class RagOrchestrator {
 
     const parsed = JSON.parse(rawText) as RawGeminiRagPayload;
     const chunkById = new Map(request.chunks.map((c) => [c.chunkId, c]));
+    const normalizedChunkTextById = new Map<string, string>();
 
     const validCitations: RagCitation[] = [];
     if (Array.isArray(parsed.citations)) {
@@ -308,7 +316,16 @@ export class RagOrchestrator {
           continue;
         }
         const rehydratedQuote = PrivacyGuard.rehydrate(rawCit.quote, tokenMap).trim();
-        if (rehydratedQuote.length === 0) {
+        const normalizedQuote = normalizeForQuoteMatch(rehydratedQuote);
+        if (normalizedQuote.length === 0) {
+          continue;
+        }
+        let normalizedSource = normalizedChunkTextById.get(sourceChunk.chunkId);
+        if (normalizedSource === undefined) {
+          normalizedSource = normalizeForQuoteMatch(sourceChunk.text);
+          normalizedChunkTextById.set(sourceChunk.chunkId, normalizedSource);
+        }
+        if (!normalizedSource.includes(normalizedQuote)) {
           continue;
         }
         validCitations.push({
