@@ -15,14 +15,22 @@ vi.mock('@google/genai', () => ({
   },
 }));
 
+import { RAG_MAX_CHUNKS } from '@oscar/shared';
 import {
   AiUnavailableError,
+  AiUpstreamPayloadError,
   DEFAULT_GEMINI_API_VERSION,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_REFUSAL_ANSWER,
   GEMINI_RAG_SCHEMA,
   GEMINI_VISION_SCHEMA,
+  LITERAL_TOKEN_PREFIX,
+  MIN_NUMERIC_QUOTE_CHARS,
+  MIN_QUOTE_CHARS,
   RagOrchestrator,
+  STOP_WORDS,
 } from '../../src/agent/RagOrchestrator.js';
+import { PrivacyGuard } from '../../src/privacy/PrivacyGuard.js';
 import { RateLimiter } from '../../src/gateway/RateLimiter.js';
 import type { GenAiClientLike } from '../../src/agent/GeminiOrchestrator.js';
 
@@ -487,7 +495,7 @@ describe('RagOrchestrator', () => {
     expect(parts[1].text).toContain('of "Doc 1".');
     expect(parts[1].text).not.toContain('Invoice');
 
-    expect(result.extractedText).toBe('Contact: finance@example.com');
+    expect(result.extractedText).toBe('Contact: [EMAIL_1]');
     expect(result.answer).toBe('The page lists finance@example.com.');
     expect(result.documentTitle).toBe('Invoice <2026>');
     expect(result.pageNumber).toBe(4);
@@ -646,5 +654,303 @@ describe('RagOrchestrator', () => {
         (err as { model?: string }).model === 'gemini-2.5-pro'
       );
     });
+  });
+
+  it('H1: exports grounding constants, enforces schema minLength, and rejects short/stop-word/PII-only quotes', async () => {
+    expect(MIN_QUOTE_CHARS).toBe(16);
+    expect(MIN_NUMERIC_QUOTE_CHARS).toBe(3);
+    expect(GEMINI_RAG_SCHEMA.properties.citations.items.properties.quote.minLength).toBe(
+      MIN_NUMERIC_QUOTE_CHARS,
+    );
+    expect(STOP_WORDS.has('the')).toBe(true);
+    expect(STOP_WORDS.has('der')).toBe(true);
+    expect(STOP_WORDS.has('oraz')).toBe(true);
+
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'Summary for [PERSON_1].',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'a' },
+          { chunkId: 'c1', quote: 'clause' },
+          { chunkId: 'c1', quote: 'the and of to for with' },
+          { chunkId: 'c1', quote: 'der die das und oder mit' },
+          { chunkId: 'c1', quote: 'oraz lub albo dla bez' },
+          { chunkId: 'c1', quote: '[EMAIL_1]' },
+          { chunkId: 'c1', quote: 'Valid contract clause applies.' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'Who is alice@example.com?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Doc',
+          paragraphIndex: 0,
+          text: 'The and of to for with der die das und oder mit oraz lub albo dla bez alice@example.com. Valid contract clause applies.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.citations).toHaveLength(1);
+    expect(result.citations[0].quote).toBe('Valid contract clause applies.');
+  });
+
+  it('H1: accepts legitimate short digit-bearing quotes and enforces Unicode token boundaries', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'Total is $50 due on 2026-04-15 (ref A99).',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: '14' }, // partial token inside 140 & too short
+          { chunkId: 'c1', quote: '140' }, // partial token? No, exact boundary in "1400" is rejected below
+          { chunkId: 'c1', quote: '$50' },
+          { chunkId: 'c1', quote: '2026-04-15' },
+          { chunkId: 'c1', quote: 'A99' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'What is the amount and due date?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Invoice',
+          paragraphIndex: 0,
+          text: 'Ref A99 amount $50 due 2026-04-15 refcode 1400.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.citations.map((c) => c.quote)).toEqual(['$50', '2026-04-15', 'A99']);
+  });
+
+  it('H1: deduplicates citations and caps at RAG_MAX_CHUNKS', async () => {
+    const chunks = Array.from({ length: RAG_MAX_CHUNKS }, (_, i) => ({
+      chunkId: `c${i + 1}`,
+      documentTitle: 'Manual',
+      paragraphIndex: i,
+      text: `Unique paragraph number ${i + 1} with sufficient verified wording.`,
+    }));
+
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'All clauses verified.',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'Unique paragraph number 1 with sufficient verified wording.' },
+          { chunkId: 'c1', quote: 'unique   paragraph number 1 with sufficient verified wording.' },
+          ...chunks.slice(1).map((c, idx) => ({
+            chunkId: c.chunkId,
+            quote: `Unique paragraph number ${idx + 2} with sufficient verified wording.`,
+          })),
+          { chunkId: 'c1', quote: 'sufficient verified wording.' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'Verify clauses',
+      chunks,
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.citations).toHaveLength(RAG_MAX_CHUNKS);
+    const uniqueKeys = new Set(result.citations.map((c) => `${c.chunkId}::${c.quote}`));
+    expect(uniqueKeys.size).toBe(RAG_MAX_CHUNKS);
+  });
+
+  it('H1: downgrades answer with fabricated digits to refusal while ignoring PII placeholder indices', async () => {
+    const { client: fabricatedClient } = createMockClient(
+      JSON.stringify({
+        answer: 'The annual fee is 9999 EUR.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'The annual fee is 250 EUR according to terms.' }],
+      }),
+    );
+
+    const orchestrator1 = new RagOrchestrator({ genAiClient: fabricatedClient });
+    const fabricatedResult = await orchestrator1.askGrounded({
+      question: 'What is the annual fee?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Terms',
+          paragraphIndex: 0,
+          text: 'The annual fee is 250 EUR according to terms.',
+        },
+      ],
+    });
+
+    expect(fabricatedResult.grounded).toBe(false);
+    expect(fabricatedResult.refused).toBe(true);
+    expect(fabricatedResult.citations).toEqual([]);
+    expect(fabricatedResult.answer).toBe(DEFAULT_REFUSAL_ANSWER);
+
+    // Ensure unmapped [PERSON_1] placeholder index "1" does NOT trigger false fabricated-digit refusal
+    const { client: placeholderClient } = createMockClient(
+      JSON.stringify({
+        answer: 'Contract signed by [PERSON_1] on valid terms.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'Contract signed by authorized officer on valid terms.' }],
+      }),
+    );
+
+    const orchestrator2 = new RagOrchestrator({ genAiClient: placeholderClient });
+    const placeholderResult = await orchestrator2.askGrounded({
+      question: 'Who signed the contract?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Terms',
+          paragraphIndex: 0,
+          text: 'Contract signed by authorized officer on valid terms.',
+        },
+      ],
+    });
+
+    expect(placeholderResult.grounded).toBe(true);
+    expect(placeholderResult.refused).toBe(false);
+  });
+
+  it('H2: propagates PII discovered in one segment to unlabeled occurrences in other chunks and question', async () => {
+    const realMask = PrivacyGuard.mask.bind(PrivacyGuard);
+    const maskSpy = vi.spyOn(PrivacyGuard, 'mask').mockImplementation((text: string) => {
+      if (text.includes('Contact person:')) {
+        return {
+          sanitizedText: text.replace('Marek Nowak', '[PERSON_1]'),
+          tokenCount: 1,
+          tokens: [
+            {
+              token: '[PERSON_1]',
+              type: 'PERSON',
+              originalValue: 'Marek Nowak',
+              startIndex: text.indexOf('Marek Nowak'),
+              endIndex: text.indexOf('Marek Nowak') + 'Marek Nowak'.length,
+            },
+          ],
+          timestamp: new Date().toISOString(),
+          riskLevel: 'MEDIUM',
+        };
+      }
+      return realMask(text);
+    });
+
+    try {
+      const { client, generateContent } = createMockClient(
+        JSON.stringify({
+          answer: 'Contact [PERSON_1] for approval.',
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'c1', quote: 'Contact person: [PERSON_1] handles approvals.' }],
+        }),
+      );
+
+      const orchestrator = new RagOrchestrator({ genAiClient: client });
+      const result = await orchestrator.askGrounded({
+        question: 'Did marek nowak approve the request?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Policy',
+            paragraphIndex: 0,
+            text: 'Contact person: Marek Nowak handles approvals.',
+          },
+          {
+            chunkId: 'c2',
+            documentTitle: 'Notes',
+            paragraphIndex: 1,
+            text: 'Escalated to Marek Nowak yesterday. Compare with Marek Nowakowski (different name).',
+          },
+        ],
+      });
+
+      const prompt = generateContent.mock.calls[0][0].contents as string;
+      expect(prompt).not.toContain('Marek Nowak');
+      expect(prompt).not.toContain('marek nowak');
+      expect(prompt).toContain('Did [PERSON_1] approve the request?');
+      expect(prompt).toContain('Escalated to [PERSON_1] yesterday.');
+      // Distinct longer name was NOT merged into [PERSON_1]
+      expect(prompt).toContain('[PERSON_2]');
+      expect(result.answer).toBe('Contact Marek Nowak for approval.');
+    } finally {
+      maskSpy.mockRestore();
+    }
+  });
+
+  it('M2: neutralizes literal [TYPE_N] token-shaped strings in input chunks/question and Vision extractedText', async () => {
+    const { client, generateContent } = createMockClient(
+      JSON.stringify({
+        answer: 'Confirmed [EMAIL_1] and note [LITERAL:EMAIL_1].',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'Verified literal token boundary clause.' }],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'Check alice@example.com against literal [EMAIL_1] in doc',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Spec',
+          paragraphIndex: 0,
+          text: 'Document mentions literal [EMAIL_1] example. Verified literal token boundary clause.',
+        },
+      ],
+    });
+
+    const prompt = generateContent.mock.calls[0][0].contents as string;
+    expect(prompt).toContain(`${LITERAL_TOKEN_PREFIX}EMAIL_1]`);
+    expect(prompt).toContain('[EMAIL_1]');
+    expect(prompt).not.toContain('alice@example.com');
+    expect(result.answer).toBe('Confirmed alice@example.com and note [LITERAL:EMAIL_1].');
+  });
+
+  it('M3: throws AiUpstreamPayloadError (502 AI_UPSTREAM_ERROR) on malformed JSON or non-object Gemini payloads without leaking raw text', async () => {
+    const secretPayload = 'NOT-JSON secret-pii@example.com raw-model-output';
+    const { client: badJsonClient } = createMockClient(secretPayload);
+    const orchestrator = new RagOrchestrator({ genAiClient: badJsonClient });
+
+    await expect(
+      orchestrator.askGrounded({
+        question: 'Q?',
+        chunks: [{ chunkId: 'c1', documentTitle: 'Doc', paragraphIndex: 0, text: 'Some content.' }],
+      }),
+    ).rejects.toSatisfy((err: unknown) => {
+      return (
+        err instanceof AiUpstreamPayloadError &&
+        err.status === 502 &&
+        err.code === 'AI_UPSTREAM_ERROR' &&
+        !err.message.includes('secret-pii@example.com') &&
+        !err.message.includes('raw-model-output')
+      );
+    });
+
+    const { client: arrayClient } = createMockClient('["not-an-object"]');
+    const orchestratorArray = new RagOrchestrator({ genAiClient: arrayClient });
+    await expect(
+      orchestratorArray.analyzeVisionPage({
+        documentTitle: 'Scan',
+        pageNumber: 1,
+        imageMimeType: 'image/png',
+        imageBase64: Buffer.from('img').toString('base64'),
+        consentConfirmed: true,
+      }),
+    ).rejects.toBeInstanceOf(AiUpstreamPayloadError);
   });
 });

@@ -237,7 +237,7 @@ describe('RAG & Vision API Routes (/api/rag/*)', () => {
         ragOrchestrator: new RagOrchestrator({
           genAiClient: createMockGenAi(
             JSON.stringify({
-              answer: 'Contact [EMAIL_1] per QUOTE-SECRET-777.',
+              answer: 'Contact [EMAIL_1] per QUOTE-SECRET-REF.',
               grounded: true,
               refused: false,
               citations: [
@@ -269,7 +269,7 @@ describe('RAG & Vision API Routes (/api/rag/*)', () => {
       expect(combinedLogs).toContain('chunkCount');
       expect(combinedLogs).not.toContain('QUESTION-SECRET-444');
       expect(combinedLogs).not.toContain('OMEGA-CHUNK-991');
-      expect(combinedLogs).not.toContain('QUOTE-SECRET-777');
+      expect(combinedLogs).not.toContain('QUOTE-SECRET-REF');
       expect(combinedLogs).not.toContain('alice@example.com');
     });
 

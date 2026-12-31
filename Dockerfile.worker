@@ -1,10 +1,11 @@
 # Multi-stage production Dockerfile for OSCAR Tier-2 GLiNER ONNX NER Worker (Google Cloud Run)
 # Note: Base image uses node:24-slim; pin by SHA-256 digest when registry lookup is available in your CI/release pipeline.
 
-# Stage 1: Install dependencies, compile TypeScript to dist/, and optionally preload GLiNER tokenizer + ONNX model
+# Stage 1: Install dependencies, compile TypeScript to dist/, and optionally preload GLiNER + embedding ONNX models
 FROM node:24-slim AS builder
 
 ARG NER_MODEL_ID=onnx-community/gliner_multi-v2.1
+ARG EMBED_MODEL_ID=Xenova/multilingual-e5-small
 ARG NER_CACHE_DIR=/app/.cache/transformers
 ARG NER_CONFIDENCE_THRESHOLD=0.4
 ARG PRELOAD_NER_MODEL=false
@@ -24,69 +25,120 @@ COPY server/ ./server/
 
 RUN npm --prefix shared run typecheck && npm --prefix server run build && npm --prefix server run build:dist
 
-# Ensure cache directory always exists with restrictive permissions and optionally pre-download tokenizer + FP16 GLiNER ONNX weights
+# Ensure cache directory always exists with restrictive permissions and optionally pre-download tokenizer + ONNX weights
 RUN mkdir -p "${NER_CACHE_DIR}" && chmod 0700 "${NER_CACHE_DIR}" && \
   if [ "${PRELOAD_NER_MODEL}" = "true" ]; then \
-    NER_MODEL_ID="${NER_MODEL_ID}" NER_CACHE_DIR="${NER_CACHE_DIR}" \
+    NER_MODEL_ID="${NER_MODEL_ID}" EMBED_MODEL_ID="${EMBED_MODEL_ID}" NER_CACHE_DIR="${NER_CACHE_DIR}" \
     node --input-type=module -e "\
+      import { randomBytes } from 'node:crypto'; \
       import { mkdir, open, unlink, rename } from 'node:fs/promises'; \
       import path from 'node:path'; \
       import { AutoTokenizer, env } from '/app/server/node_modules/@huggingface/transformers/dist/transformers.node.mjs'; \
       const MAX_GLINER_MODEL_BYTES = 1280 * 1024 * 1024; \
-      const modelId = process.env.NER_MODEL_ID; \
-      const cacheDir = process.env.NER_CACHE_DIR; \
-      env.cacheDir = cacheDir; \
-      env.allowRemoteModels = true; \
-      await AutoTokenizer.from_pretrained(modelId); \
-      const safeDir = modelId.trim().replace(/[^a-zA-Z0-9._/-]/g, '_').split('/').filter((s) => s && s !== '.' && s !== '..').join(path.sep); \
-      const encodedModel = modelId.split('/').map(encodeURIComponent).join('/'); \
-      let downloaded = false; \
-      for (const relPath of ['onnx/model_fp16.onnx', 'onnx/model.onnx']) { \
-        const url = 'https://huggingface.co/' + encodedModel + '/resolve/main/' + relPath; \
-        const res = await fetch(url); \
-        if (res.ok) { \
-          const contentLength = Number(res.headers.get('content-length') || '0'); \
-          if (Number.isFinite(contentLength) && contentLength > MAX_GLINER_MODEL_BYTES) { \
-            await res.body?.cancel().catch(() => undefined); \
-            throw new Error('GLiNER model exceeds MAX_GLINER_MODEL_BYTES (' + contentLength + ' > ' + MAX_GLINER_MODEL_BYTES + ')'); \
-          } \
-          if (!res.body) { \
-            throw new Error('Response body is empty for ' + url); \
-          } \
-          const target = path.join(cacheDir, safeDir, relPath); \
-          await mkdir(path.dirname(target), { recursive: true, mode: 0o700 }); \
-          const tmpTarget = target + '.tmp'; \
-          const handle = await open(tmpTarget, 'w', 0o600); \
-          let totalBytes = 0; \
-          try { \
-            const reader = res.body.getReader(); \
-            while (true) { \
-              const { done, value } = await reader.read(); \
-              if (done) break; \
-              totalBytes += value.byteLength; \
-              if (totalBytes > MAX_GLINER_MODEL_BYTES) { \
-                await reader.cancel().catch(() => undefined); \
-                throw new Error('GLiNER model stream exceeded MAX_GLINER_MODEL_BYTES (' + MAX_GLINER_MODEL_BYTES + ')'); \
-              } \
-              await handle.write(value); \
-            } \
-            await handle.close(); \
-            await rename(tmpTarget, target); \
-          } catch (err) { \
-            await handle.close().catch(() => undefined); \
-            await unlink(tmpTarget).catch(() => undefined); \
-            throw err; \
-          } \
-          downloaded = true; \
-          break; \
+      const MAX_EMBED_MODEL_BYTES = 512 * 1024 * 1024; \
+      const MAX_REDIRECTS = 5; \
+      const SAFE_MODEL_ID_RE = /^[A-Za-z0-9_.-]+\\/[A-Za-z0-9_.-]+$/; \
+      const ALLOWED_HOSTS = [ \
+        /^huggingface\\.co$/i, \
+        /^cdn-lfs(?:-[a-z0-9-]+)?\\.huggingface\\.co$/i, \
+        /^(?:[a-z0-9-]+\\.)*hf\\.co$/i, \
+      ]; \
+      const isAllowedUrl = (u) => u.protocol === 'https:' && ALLOWED_HOSTS.some((re) => re.test(u.hostname)); \
+      const validateModelId = (id) => { \
+        const t = String(id || '').trim(); \
+        if (!SAFE_MODEL_ID_RE.test(t)) throw new Error('Invalid modelId: ' + t); \
+        const [owner, repo] = t.split('/'); \
+        if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') { \
+          throw new Error('Traversal segment in modelId: ' + t); \
         } \
-        if (res.status !== 404) { \
+        return { owner, repo, encoded: encodeURIComponent(owner) + '/' + encodeURIComponent(repo) }; \
+      }; \
+      const fetchBounded = async (urlStr) => { \
+        let current = new URL(urlStr); \
+        for (let hop = 0; hop <= MAX_REDIRECTS; hop++) { \
+          if (!isAllowedUrl(current)) throw new Error('Disallowed download origin: ' + current.origin); \
+          const res = await fetch(current.toString(), { redirect: 'manual' }); \
+          if (res.status >= 300 && res.status < 400) { \
+            await res.body?.cancel().catch(() => undefined); \
+            if (hop >= MAX_REDIRECTS) throw new Error('Exceeded MAX_REDIRECTS (' + MAX_REDIRECTS + ')'); \
+            const loc = res.headers.get('location'); \
+            if (!loc || !loc.trim()) throw new Error('Redirect missing Location header'); \
+            const next = new URL(loc, current); \
+            if (!isAllowedUrl(next)) throw new Error('Disallowed redirect target: ' + next.origin); \
+            current = next; \
+            continue; \
+          } \
+          return res; \
+        } \
+        throw new Error('Exceeded MAX_REDIRECTS (' + MAX_REDIRECTS + ')'); \
+      }; \
+      const downloadFile = async (cacheDir, modelInfo, relPath, maxBytes, required) => { \
+        const resolvedCache = path.resolve(cacheDir); \
+        const target = path.resolve(resolvedCache, modelInfo.owner, modelInfo.repo, relPath); \
+        if (!target.startsWith(resolvedCache + path.sep)) throw new Error('Path escape detected for ' + relPath); \
+        const url = 'https://huggingface.co/' + modelInfo.encoded + '/resolve/main/' + relPath; \
+        const res = await fetchBounded(url); \
+        if (!res.ok) { \
+          await res.body?.cancel().catch(() => undefined); \
+          if (res.status === 404 && !required) return false; \
           throw new Error('Failed to download ' + url + ': HTTP ' + res.status); \
         } \
+        const contentLength = Number(res.headers.get('content-length') || '0'); \
+        if (Number.isFinite(contentLength) && contentLength > maxBytes) { \
+          await res.body?.cancel().catch(() => undefined); \
+          throw new Error('Payload exceeds cap (' + contentLength + ' > ' + maxBytes + ') for ' + relPath); \
+        } \
+        if (!res.body) throw new Error('Response body is empty for ' + url); \
+        await mkdir(path.dirname(target), { recursive: true, mode: 0o700 }); \
+        const tmpTarget = path.join(path.dirname(target), '.' + path.basename(target) + '.' + randomBytes(12).toString('hex') + '.tmp'); \
+        const handle = await open(tmpTarget, 'wx', 0o600); \
+        let totalBytes = 0; \
+        try { \
+          const reader = res.body.getReader(); \
+          while (true) { \
+            const { done, value } = await reader.read(); \
+            if (done) break; \
+            totalBytes += value.byteLength; \
+            if (totalBytes > maxBytes) { \
+              await reader.cancel().catch(() => undefined); \
+              throw new Error('Stream exceeded cap (' + maxBytes + ') for ' + relPath); \
+            } \
+            await handle.write(value); \
+          } \
+          await handle.close(); \
+          await rename(tmpTarget, target); \
+          return true; \
+        } catch (err) { \
+          await handle.close().catch(() => undefined); \
+          await unlink(tmpTarget).catch(() => undefined); \
+          throw err; \
+        } \
+      }; \
+      const cacheDir = process.env.NER_CACHE_DIR; \
+      const nerInfo = validateModelId(process.env.NER_MODEL_ID); \
+      const embedInfo = validateModelId(process.env.EMBED_MODEL_ID); \
+      env.cacheDir = cacheDir; \
+      env.allowRemoteModels = true; \
+      await AutoTokenizer.from_pretrained(process.env.NER_MODEL_ID.trim()); \
+      let nerDownloaded = false; \
+      for (const relPath of ['onnx/model_fp16.onnx', 'onnx/model.onnx']) { \
+        if (await downloadFile(cacheDir, nerInfo, relPath, MAX_GLINER_MODEL_BYTES, false)) { \
+          nerDownloaded = true; \
+          break; \
+        } \
       } \
-      if (!downloaded) { \
-        throw new Error('No ONNX weights found for ' + modelId); \
+      if (!nerDownloaded) throw new Error('No ONNX weights found for ' + process.env.NER_MODEL_ID); \
+      for (const relPath of ['config.json', 'tokenizer.json', 'tokenizer_config.json', 'special_tokens_map.json']) { \
+        await downloadFile(cacheDir, embedInfo, relPath, MAX_EMBED_MODEL_BYTES, true); \
       } \
+      let embedDownloaded = false; \
+      for (const relPath of ['onnx/model_quantized.onnx', 'onnx/model.onnx']) { \
+        if (await downloadFile(cacheDir, embedInfo, relPath, MAX_EMBED_MODEL_BYTES, false)) { \
+          embedDownloaded = true; \
+          break; \
+        } \
+      } \
+      if (!embedDownloaded) throw new Error('No ONNX weights found for ' + process.env.EMBED_MODEL_ID); \
     "; \
     chmod 0700 "${NER_CACHE_DIR}"; \
   fi
@@ -104,12 +156,14 @@ RUN npm --prefix server ci --omit=dev
 FROM node:24-slim AS runner
 
 ARG NER_MODEL_ID=onnx-community/gliner_multi-v2.1
+ARG EMBED_MODEL_ID=Xenova/multilingual-e5-small
 ARG NER_CACHE_DIR=/app/.cache/transformers
 ARG NER_CONFIDENCE_THRESHOLD=0.4
 
 ENV NODE_ENV=production
 ENV PORT=8080
 ENV NER_MODEL_ID=${NER_MODEL_ID}
+ENV EMBED_MODEL_ID=${EMBED_MODEL_ID}
 ENV NER_CACHE_DIR=${NER_CACHE_DIR}
 ENV NER_CONFIDENCE_THRESHOLD=${NER_CONFIDENCE_THRESHOLD}
 

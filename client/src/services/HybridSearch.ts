@@ -2,6 +2,16 @@ import type { ChunkSearchResult, DocumentChunk } from '@oscar/shared';
 import { buildSnippet, searchChunksBm25, type Bm25SearchOptions } from './LocalBm25Search';
 
 export const RRF_DEFAULT_K = 60;
+/**
+ * Conservative minimum cosine similarity floor for semantic chunk retrieval.
+ * E5 embedding spaces (e.g., `Xenova/multilingual-e5-small`) are anisotropic,
+ * so even unrelated passages can exhibit non-zero cosines while legitimate
+ * cross-lingual matches still sit comfortably above this floor. Keeping the
+ * threshold conservative at 0.2 filters out orthogonal/negative/weak noise so
+ * unrelated chunks do not flood RRF or suppress zero-match fallback, without
+ * dropping genuine multilingual matches.
+ */
+export const MIN_SEMANTIC_SIMILARITY = 0.2;
 const DEFAULT_LIMIT = 25;
 const DEFAULT_MAX_SNIPPET_LENGTH = 220;
 
@@ -65,7 +75,8 @@ export function cosineSimilarity(a: readonly number[], b: readonly number[]): nu
 
 /**
  * Ranks decrypted in-memory `DocumentChunk[]` by cosine similarity against a query vector.
- * Scores are clamped to >= 0 to satisfy `ChunkSearchResultSchema`.
+ * Returns `[]` on invalid inputs or embedding dimension mismatches, and drops chunks
+ * with non-finite, non-positive (`<= 0`), or below-floor (`< MIN_SEMANTIC_SIMILARITY`) scores.
  */
 export function rankChunksBySemanticSimilarity(
   chunks: readonly DocumentChunk[],
@@ -83,6 +94,12 @@ export function rankChunksBySemanticSimilarity(
     return [];
   }
 
+  for (let i = 0; i < embeddings.length; i++) {
+    if (embeddings[i].length !== queryEmbedding.length) {
+      return [];
+    }
+  }
+
   const maxSnippetLength = options.maxSnippetLength ?? DEFAULT_MAX_SNIPPET_LENGTH;
   const results: ChunkSearchResult[] = [];
 
@@ -93,11 +110,13 @@ export function rankChunksBySemanticSimilarity(
     }
 
     const rawScore = cosineSimilarity(embeddings[i], queryEmbedding);
-    const score = rawScore > 0 && Number.isFinite(rawScore) ? rawScore : 0;
+    if (!Number.isFinite(rawScore) || rawScore <= 0 || rawScore < MIN_SEMANTIC_SIMILARITY) {
+      continue;
+    }
 
     results.push({
       chunk,
-      score,
+      score: rawScore,
       snippet: buildSnippet(chunk.text, [], maxSnippetLength),
       matchedTerms: [],
     });

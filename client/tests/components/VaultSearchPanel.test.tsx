@@ -1419,7 +1419,10 @@ describe('VaultSearchPanel', () => {
       );
     });
 
-    it('switches heading and discloses POST /api/embed in AI mode', () => {
+    it('switches heading and discloses honest embedding worker and Gemini data flow in AI mode with zero automatic AI calls before submit', () => {
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag');
+      const embedSpy = vi.spyOn(EmbedClient, 'embedTextsInBatches');
+
       render(
         <VaultSearchPanel
           hasActiveKey={true}
@@ -1440,8 +1443,28 @@ describe('VaultSearchPanel', () => {
         screen.getByRole('heading', { name: 'Hybrid Content Search (BM25 + Semantic)' }),
       ).toBeInTheDocument();
       const disclosure = screen.getByTestId('vault-ai-mode-disclosure');
+      expect(disclosure).toHaveTextContent(/oscar-ner-worker/);
       expect(disclosure).toHaveTextContent(/POST \/api\/embed/);
+      expect(disclosure).toHaveTextContent(/unmasked/i);
+      expect(disclosure).toHaveTextContent(/NOT Google Gemini/i);
+      expect(disclosure).toHaveTextContent(/falls back to local BM25/i);
+      expect(disclosure).toHaveTextContent(/zero-match fallback/i);
+      expect(disclosure).toHaveTextContent(/up to 5 top matched excerpts/i);
+      expect(disclosure).toHaveTextContent(/2,000 chars/i);
+      expect(disclosure).toHaveTextContent(/Google Gemini/);
       expect(disclosure).toHaveTextContent(/POST \/api\/rag\/ask/);
+      expect(disclosure).toHaveTextContent(/No AI request is made automatically before submit/i);
+      expect(disclosure).toHaveTextContent(/Gemini API Free Tier/i);
+
+      // Typing into search or AI question input must not trigger automatic AI or embed calls
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'budget' },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'What is the budget?' },
+      });
+      expect(ragSpy).not.toHaveBeenCalled();
+      expect(embedSpy).not.toHaveBeenCalled();
     });
 
     it('falls back to local BM25 when cached embeddingModelId differs across documents', async () => {
