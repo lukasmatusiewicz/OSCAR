@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import type { DocumentMetadataPayload, EncryptedDocumentEntity } from '@oscar/shared';
 import { VaultSearchPanel } from '../../src/components/organisms/VaultSearchPanel';
 import { DocumentIndexCache } from '../../src/services/DocumentIndexCache';
+import * as EmbedClient from '../../src/services/EmbedClient';
 import { EpubParserService } from '../../src/services/EpubParserService';
 import { PdfParserService } from '../../src/services/PdfParserService';
 import * as RagClient from '../../src/services/RagClient';
@@ -406,6 +407,7 @@ describe('VaultSearchPanel', () => {
       fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
       await waitFor(() => {
         expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+        expect(classicBtn).not.toBeDisabled();
       });
       expect(ragSpy).not.toHaveBeenCalled();
 
@@ -1173,6 +1175,561 @@ describe('VaultSearchPanel', () => {
         expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
       });
       expect(ragSpy.mock.calls[0][0].chunks[0].chunkId).toBe(`${DOC_PDF_ID}:pg1:p0`);
+    });
+  });
+
+  describe('Hybrid Semantic Search (v2.1)', () => {
+    it('makes zero /api/embed calls in Classic mode even when worker is configured', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      const embedSpy = vi.spyOn(EmbedClient, 'embedTextsInBatches');
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Classic local BM25 only paragraph.',
+            hasImages: false,
+          },
+        ],
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'classic' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(embedSpy).not.toHaveBeenCalled();
+      expect(screen.queryByTestId('semantic-fallback-note')).not.toBeInTheDocument();
+    });
+
+    it('computes and caches passage embeddings for legacy cached index in AI mode and ranks with hybrid RRF', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      const putSpy = vi.spyOn(DocumentIndexCache, 'put').mockResolvedValue(undefined);
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Unrelated office furniture inventory list.',
+            hasImages: false,
+          },
+          {
+            id: `${DOC_PDF_ID}:pg2:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 2,
+            paragraphIndex: 0,
+            text: 'Vehicle coverage extension and premium schedule.',
+            hasImages: false,
+          },
+        ],
+      });
+
+      const embedSpy = vi
+        .spyOn(EmbedClient, 'embedTextsInBatches')
+        .mockImplementation(async (_texts, mode) => {
+          if (mode === 'passage') {
+            return {
+              embeddings: [
+                [0, 1],
+                [0.98, 0.02],
+              ],
+              modelId: 'Xenova/multilingual-e5-small',
+              dimension: 2,
+              durationMs: 30,
+            };
+          }
+          return {
+            embeddings: [[1, 0]],
+            modelId: 'Xenova/multilingual-e5-small',
+            dimension: 2,
+            durationMs: 12,
+          };
+        });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'car insurance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(embedSpy).toHaveBeenCalledTimes(2);
+      expect(embedSpy.mock.calls[0][1]).toBe('passage');
+      expect(embedSpy.mock.calls[1][1]).toBe('query');
+
+      // Updated encrypted cache record with embeddings & modelId
+      expect(putSpy).toHaveBeenCalledTimes(1);
+      expect(putSpy.mock.calls[0][0].embeddingModelId).toBe('Xenova/multilingual-e5-small');
+      expect(putSpy.mock.calls[0][0].embeddings).toEqual([
+        [0, 1],
+        [0.98, 0.02],
+      ]);
+
+      // Semantic match surfaced chunk pg2 first even though exact BM25 terms didn't match
+      const items = screen.getByTestId('vault-search-results').querySelectorAll('li');
+      expect(items[0]).toHaveAttribute('data-testid', `vault-search-result-${DOC_PDF_ID}:pg2:p0`);
+      expect(screen.queryByTestId('semantic-fallback-note')).not.toBeInTheDocument();
+    });
+
+    it('falls back to pure BM25 with subtle inline note when VITE_NER_WORKER_URL is unset', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(false);
+      const embedSpy = vi.spyOn(EmbedClient, 'embedTextsInBatches');
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Quarterly compliance audit summary.',
+            hasImages: false,
+          },
+        ],
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'compliance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(embedSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /embedding worker not configured/i,
+      );
+    });
+
+    it('falls back to pure BM25 with subtle inline note when /api/embed fails during query or direct Ask AI', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      vi.spyOn(EmbedClient, 'embedTextsInBatches').mockRejectedValue(
+        new EmbedClient.EmbedWorkerError('Worker timed out', 504),
+      );
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Quarterly revenue totals confirmed.',
+            hasImages: false,
+          },
+        ],
+        embeddings: [[0.5, 0.5]],
+        embeddingModelId: 'Xenova/multilingual-e5-small',
+      });
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag').mockResolvedValue({
+        answer: 'Confirmed quarterly revenue totals.',
+        grounded: true,
+        refused: false,
+        citations: [],
+        modelId: 'gemini-2.5-flash',
+        durationMs: 110,
+        provenance: 'GEMINI_FLASH',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_PDF_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'What are the revenue totals?' },
+      });
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
+      });
+
+      expect(ragSpy).toHaveBeenCalledTimes(1);
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /falling back to local BM25/i,
+      );
+    });
+
+    it('switches heading and discloses POST /api/embed in AI mode', () => {
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      expect(
+        screen.getByRole('heading', { name: 'Local Content Search (BM25)' }),
+      ).toBeInTheDocument();
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+
+      expect(
+        screen.getByRole('heading', { name: 'Hybrid Content Search (BM25 + Semantic)' }),
+      ).toBeInTheDocument();
+      const disclosure = screen.getByTestId('vault-ai-mode-disclosure');
+      expect(disclosure).toHaveTextContent(/POST \/api\/embed/);
+      expect(disclosure).toHaveTextContent(/POST \/api\/rag\/ask/);
+    });
+
+    it('falls back to local BM25 when cached embeddingModelId differs across documents', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      const embedSpy = vi.spyOn(EmbedClient, 'embedTextsInBatches');
+      vi.spyOn(DocumentIndexCache, 'get').mockImplementation(async (docId: string) => {
+        if (docId === DOC_EPUB_ID) {
+          return {
+            docId: DOC_EPUB_ID,
+            version: 1,
+            updatedAt: '2026-12-27T10:00:00.000Z',
+            chunks: [
+              {
+                id: `${DOC_EPUB_ID}:ch0:p0`,
+                docId: DOC_EPUB_ID,
+                documentTitle: 'Field Guide',
+                chapterTitle: 'Intro',
+                paragraphIndex: 0,
+                text: 'Quarterly compliance summary in epub.',
+                hasImages: false,
+              },
+            ],
+            embeddings: [[0.5, 0.5]],
+            embeddingModelId: 'model-v1',
+          };
+        }
+        return {
+          docId: DOC_PDF_ID,
+          version: 1,
+          updatedAt: '2026-12-27T11:00:00.000Z',
+          chunks: [
+            {
+              id: `${DOC_PDF_ID}:pg1:p0`,
+              docId: DOC_PDF_ID,
+              documentTitle: 'Audit Report',
+              pageNumber: 1,
+              paragraphIndex: 0,
+              text: 'Quarterly compliance summary in pdf.',
+              hasImages: false,
+            },
+          ],
+          embeddings: [[0.4, 0.6]],
+          embeddingModelId: 'model-v2',
+        };
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'compliance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(embedSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /embedding model mismatch/i,
+      );
+    });
+
+    it('falls back to local BM25 when query embedding modelId differs from cached document modelId', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      vi.spyOn(EmbedClient, 'embedTextsInBatches').mockResolvedValue({
+        embeddings: [[1, 0]],
+        modelId: 'model-query-different',
+        dimension: 2,
+        durationMs: 10,
+      });
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Quarterly compliance summary in pdf.',
+            hasImages: false,
+          },
+        ],
+        embeddings: [[0.9, 0.1]],
+        embeddingModelId: 'model-doc-cached',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'compliance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /embedding model mismatch/i,
+      );
+    });
+
+    it('falls back to local BM25 when cached embedding dimensions are inconsistent across documents', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      const embedSpy = vi.spyOn(EmbedClient, 'embedTextsInBatches');
+      vi.spyOn(DocumentIndexCache, 'get').mockImplementation(async (docId: string) => {
+        if (docId === DOC_EPUB_ID) {
+          return {
+            docId: DOC_EPUB_ID,
+            version: 1,
+            updatedAt: '2026-12-27T10:00:00.000Z',
+            chunks: [
+              {
+                id: `${DOC_EPUB_ID}:ch0:p0`,
+                docId: DOC_EPUB_ID,
+                documentTitle: 'Field Guide',
+                chapterTitle: 'Intro',
+                paragraphIndex: 0,
+                text: 'Quarterly compliance summary in epub.',
+                hasImages: false,
+              },
+            ],
+            embeddings: [[0.5, 0.5]],
+            embeddingModelId: 'same-model',
+          };
+        }
+        return {
+          docId: DOC_PDF_ID,
+          version: 1,
+          updatedAt: '2026-12-27T11:00:00.000Z',
+          chunks: [
+            {
+              id: `${DOC_PDF_ID}:pg1:p0`,
+              docId: DOC_PDF_ID,
+              documentTitle: 'Audit Report',
+              pageNumber: 1,
+              paragraphIndex: 0,
+              text: 'Quarterly compliance summary in pdf.',
+              hasImages: false,
+            },
+          ],
+          embeddings: [[0.4, 0.5, 0.1]],
+          embeddingModelId: 'same-model',
+        };
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'compliance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(embedSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /falling back to local BM25/i,
+      );
+    });
+
+    it('falls back to local BM25 when passage embedding fails on a legacy cached doc or freshly parsed doc', async () => {
+      vi.spyOn(EmbedClient, 'isNerWorkerConfigured').mockReturnValue(true);
+      vi.spyOn(EmbedClient, 'embedTextsInBatches').mockRejectedValue(
+        new EmbedClient.EmbedWorkerError('Worker unavailable', 503),
+      );
+      vi.spyOn(DocumentIndexCache, 'get').mockImplementation(async (docId: string) => {
+        if (docId === DOC_EPUB_ID) {
+          return {
+            docId: DOC_EPUB_ID,
+            version: 1,
+            updatedAt: '2026-12-27T10:00:00.000Z',
+            chunks: [
+              {
+                id: `${DOC_EPUB_ID}:ch0:p0`,
+                docId: DOC_EPUB_ID,
+                documentTitle: 'Field Guide',
+                chapterTitle: 'Intro',
+                paragraphIndex: 0,
+                text: 'Legacy cached compliance note.',
+                hasImages: false,
+              },
+            ],
+          };
+        }
+        return null;
+      });
+      vi.spyOn(DocumentIndexCache, 'put').mockResolvedValue(undefined);
+      vi.spyOn(PdfParserService, 'parse').mockResolvedValue([
+        {
+          id: `${DOC_PDF_ID}:pg1:p0`,
+          docId: DOC_PDF_ID,
+          documentTitle: 'Audit Report',
+          pageNumber: 1,
+          paragraphIndex: 0,
+          text: 'Freshly parsed compliance note.',
+          hasImages: false,
+        },
+      ]);
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={DOCUMENTS}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn().mockResolvedValue(new Uint8Array([1, 2, 3]))}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'compliance' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+      });
+
+      expect(screen.getByTestId('semantic-fallback-note')).toHaveTextContent(
+        /falling back to local BM25/i,
+      );
+    });
+
+    it('surfaces indexing error and skips askGroundedRag on direct Ask AI when decryption fails', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue(null);
+      const ragSpy = vi.spyOn(RagClient, 'askGroundedRag');
+      const decryptBytes = vi.fn().mockRejectedValue(new Error('Direct decrypt failure'));
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={decryptBytes}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-scope'), {
+        target: { value: DOC_PDF_ID },
+      });
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'What happened?' },
+      });
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-error')).toHaveTextContent(
+          'Direct decrypt failure',
+        );
+      });
+      expect(ragSpy).not.toHaveBeenCalled();
     });
   });
 });
