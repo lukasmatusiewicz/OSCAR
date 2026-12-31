@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   RAG_MAX_CHUNK_TEXT_LENGTH,
   RAG_MAX_QUESTION_LENGTH,
@@ -11,12 +11,20 @@ import {
   type VisionPageResponse,
 } from '@oscar/shared';
 import { DocumentIndexCache } from '../../services/DocumentIndexCache';
+import { embedTextsInBatches, isNerWorkerConfigured } from '../../services/EmbedClient';
 import { EpubParserService } from '../../services/EpubParserService';
+import { searchChunksHybrid } from '../../services/HybridSearch';
 import { searchChunksBm25 } from '../../services/LocalBm25Search';
 import { PdfParserService } from '../../services/PdfParserService';
 import { analyzeVisionPage, askGroundedRag } from '../../services/RagClient';
 
 const MAX_RAG_EXCERPTS = 5;
+
+const FALLBACK_UNCONFIGURED_NOTE =
+  'Semantic search unavailable (embedding worker not configured); using local BM25.';
+const FALLBACK_EMBED_ERROR_NOTE = 'Semantic embedding request failed; falling back to local BM25.';
+const FALLBACK_MODEL_MISMATCH_NOTE =
+  'Embedding model mismatch detected across documents or query; falling back to local BM25.';
 
 export interface VaultSearchPanelProps {
   hasActiveKey: boolean;
@@ -56,11 +64,93 @@ function formatLocationLabel(
   return `¶${paragraphIndex + 1}`;
 }
 
+function hasValidEmbeddings(
+  index: DocumentIndex,
+): index is DocumentIndex & { embeddings: number[][]; embeddingModelId: string } {
+  return (
+    Array.isArray(index.embeddings) &&
+    index.embeddings.length === index.chunks.length &&
+    typeof index.embeddingModelId === 'string' &&
+    index.embeddingModelId.length > 0
+  );
+}
+
+function areEmbeddingDimensionsConsistent(embeddings: readonly (readonly number[])[]): boolean {
+  if (embeddings.length === 0) {
+    return true;
+  }
+  const expectedDim = embeddings[0].length;
+  if (expectedDim === 0) {
+    return false;
+  }
+  for (let i = 1; i < embeddings.length; i++) {
+    if (embeddings[i].length !== expectedDim) {
+      return false;
+    }
+  }
+  return true;
+}
+
 function isPdfDocument(meta: DocumentMetadataPayload | undefined, chunk: DocumentChunk): boolean {
   if (meta) {
     return meta.mimeType === 'application/pdf' || meta.fileName.toLowerCase().endsWith('.pdf');
   }
   return chunk.pageNumber !== undefined;
+}
+
+async function rankChunksWithOptionalHybrid(params: {
+  chunks: DocumentChunk[];
+  embeddings: number[][] | null;
+  embeddingModelId: string | null;
+  query: string;
+  useHybrid: boolean;
+  semanticFallbackReason: string | null;
+  docId?: string;
+  limit: number;
+}): Promise<{ ranked: ChunkSearchResult[]; fallbackNote: string | null }> {
+  const {
+    chunks,
+    embeddings,
+    embeddingModelId,
+    query,
+    useHybrid,
+    semanticFallbackReason,
+    docId,
+    limit,
+  } = params;
+  const searchOptions = { ...(docId ? { docId } : {}), limit };
+
+  if (useHybrid && embeddings && chunks.length > 0) {
+    try {
+      const queryEmbedded = await embedTextsInBatches([query], 'query');
+      if (embeddingModelId && queryEmbedded.modelId !== embeddingModelId) {
+        return {
+          ranked: searchChunksBm25(chunks, query, searchOptions),
+          fallbackNote: FALLBACK_MODEL_MISMATCH_NOTE,
+        };
+      }
+      return {
+        ranked: searchChunksHybrid(
+          chunks,
+          embeddings,
+          query,
+          queryEmbedded.embeddings[0],
+          searchOptions,
+        ),
+        fallbackNote: null,
+      };
+    } catch {
+      return {
+        ranked: searchChunksBm25(chunks, query, searchOptions),
+        fallbackNote: FALLBACK_EMBED_ERROR_NOTE,
+      };
+    }
+  }
+
+  return {
+    ranked: searchChunksBm25(chunks, query, searchOptions),
+    fallbackNote: useHybrid ? semanticFallbackReason : null,
+  };
 }
 
 /**
@@ -91,12 +181,21 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
   const [isAskingRag, setIsAskingRag] = useState(false);
   const [ragResponse, setRagResponse] = useState<RagAskResponse | null>(null);
   const [ragError, setRagError] = useState<string | null>(null);
+  const [semanticFallbackNote, setSemanticFallbackNote] = useState<string | null>(null);
 
   // Per-page Vision consent + result state
   const [visionConsentTarget, setVisionConsentTarget] = useState<PendingVisionTarget | null>(null);
   const [isAnalyzingVision, setIsAnalyzingVision] = useState(false);
   const [visionResult, setVisionResult] = useState<VisionPageResponse | null>(null);
   const [visionError, setVisionError] = useState<string | null>(null);
+
+  const isMountedRef = useRef(true);
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const searchableDocs = documents.filter((doc) => Boolean(decryptedMetadata[doc.id]));
 
@@ -138,16 +237,47 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
   const indexDocuments = useCallback(
     async (
       targets: EncryptedDocumentEntity[],
-    ): Promise<{ collectedChunks: DocumentChunk[]; failedDocs: string[] }> => {
+      options: { computeEmbeddings?: boolean } = {},
+    ): Promise<{
+      collectedChunks: DocumentChunk[];
+      collectedEmbeddings: number[][] | null;
+      collectedEmbeddingModelId: string | null;
+      failedDocs: string[];
+      semanticFallbackReason: string | null;
+    }> => {
       const collectedChunks: DocumentChunk[] = [];
+      const collectedEmbeddings: number[][] = [];
       const failedDocs: string[] = [];
+
+      const shouldComputeEmbeddings = Boolean(options.computeEmbeddings);
+      let canUseEmbeddings = shouldComputeEmbeddings && isNerWorkerConfigured();
+      let collectedEmbeddingModelId: string | null = null;
+      let hasModelMismatch = false;
+      let semanticFallbackReason: string | null =
+        shouldComputeEmbeddings && !canUseEmbeddings ? FALLBACK_UNCONFIGURED_NOTE : null;
+
+      const recordModelId = (modelId: string): boolean => {
+        if (collectedEmbeddingModelId === null) {
+          collectedEmbeddingModelId = modelId;
+          return true;
+        }
+        if (collectedEmbeddingModelId !== modelId) {
+          hasModelMismatch = true;
+          canUseEmbeddings = false;
+          semanticFallbackReason = FALLBACK_MODEL_MISMATCH_NOTE;
+          return false;
+        }
+        return true;
+      };
 
       for (let i = 0; i < targets.length; i++) {
         const doc = targets[i];
         const meta = decryptedMetadata[doc.id];
         if (!meta) continue;
 
-        setProgressText(`Checking index ${i + 1}/${targets.length}: ${meta.title}...`);
+        if (isMountedRef.current) {
+          setProgressText(`Checking index ${i + 1}/${targets.length}: ${meta.title}...`);
+        }
 
         let cached: DocumentIndex | null = null;
         try {
@@ -158,11 +288,50 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
 
         if (isFreshIndex(cached, doc.updatedAt)) {
           collectedChunks.push(...cached.chunks);
+
+          if (canUseEmbeddings) {
+            if (hasValidEmbeddings(cached)) {
+              if (recordModelId(cached.embeddingModelId)) {
+                collectedEmbeddings.push(...cached.embeddings);
+              }
+            } else if (cached.chunks.length > 0) {
+              try {
+                if (isMountedRef.current) {
+                  setProgressText(
+                    `Computing semantic embeddings ${i + 1}/${targets.length}: ${meta.title}...`,
+                  );
+                }
+                const embedded = await embedTextsInBatches(
+                  cached.chunks.map((c) => c.text),
+                  'passage',
+                );
+                if (recordModelId(embedded.modelId)) {
+                  collectedEmbeddings.push(...embedded.embeddings);
+                }
+
+                const updatedRecord: DocumentIndex = {
+                  ...cached,
+                  embeddings: embedded.embeddings,
+                  embeddingModelId: embedded.modelId,
+                };
+                try {
+                  await DocumentIndexCache.put(updatedRecord);
+                } catch {
+                  // Cache write failure should not block in-RAM hybrid search.
+                }
+              } catch {
+                canUseEmbeddings = false;
+                semanticFallbackReason = FALLBACK_EMBED_ERROR_NOTE;
+              }
+            }
+          }
           continue;
         }
 
         try {
-          setProgressText(`Decrypting & indexing ${i + 1}/${targets.length}: ${meta.title}...`);
+          if (isMountedRef.current) {
+            setProgressText(`Decrypting & indexing ${i + 1}/${targets.length}: ${meta.title}...`);
+          }
           const bytes = await decryptDocumentBytes(doc.id);
           const isEpub =
             meta.mimeType === 'application/epub+zip' ||
@@ -178,12 +347,37 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
                 documentTitle: meta.title,
               });
 
-          const indexRecord: DocumentIndex = {
+          let indexRecord: DocumentIndex = {
             docId: doc.id,
             version: 1,
             updatedAt: doc.updatedAt,
             chunks,
           };
+
+          if (canUseEmbeddings && chunks.length > 0) {
+            try {
+              if (isMountedRef.current) {
+                setProgressText(
+                  `Computing semantic embeddings ${i + 1}/${targets.length}: ${meta.title}...`,
+                );
+              }
+              const embedded = await embedTextsInBatches(
+                chunks.map((c) => c.text),
+                'passage',
+              );
+              if (recordModelId(embedded.modelId)) {
+                collectedEmbeddings.push(...embedded.embeddings);
+              }
+              indexRecord = {
+                ...indexRecord,
+                embeddings: embedded.embeddings,
+                embeddingModelId: embedded.modelId,
+              };
+            } catch {
+              canUseEmbeddings = false;
+              semanticFallbackReason = FALLBACK_EMBED_ERROR_NOTE;
+            }
+          }
 
           try {
             await DocumentIndexCache.put(indexRecord);
@@ -198,7 +392,24 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
         }
       }
 
-      return { collectedChunks, failedDocs };
+      const embeddingsReady =
+        canUseEmbeddings &&
+        !hasModelMismatch &&
+        collectedEmbeddings.length === collectedChunks.length &&
+        areEmbeddingDimensionsConsistent(collectedEmbeddings) &&
+        (collectedChunks.length === 0 || collectedEmbeddingModelId !== null);
+
+      if (shouldComputeEmbeddings && canUseEmbeddings && !embeddingsReady) {
+        semanticFallbackReason = FALLBACK_EMBED_ERROR_NOTE;
+      }
+
+      return {
+        collectedChunks,
+        collectedEmbeddings: embeddingsReady ? collectedEmbeddings : null,
+        collectedEmbeddingModelId: embeddingsReady ? collectedEmbeddingModelId : null,
+        failedDocs,
+        semanticFallbackReason,
+      };
     },
     [decryptDocumentBytes, decryptedMetadata],
   );
@@ -214,6 +425,7 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       // Clear previous RAG answer immediately when starting a new search
       setRagResponse(null);
       setRagError(null);
+      setSemanticFallbackNote(null);
 
       const targets =
         scope === 'ALL' ? searchableDocs : searchableDocs.filter((doc) => doc.id === scope);
@@ -229,25 +441,61 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       setHasRunSearch(true);
 
       try {
-        const { collectedChunks, failedDocs } = await indexDocuments(targets);
+        const useHybrid = searchMode === 'ai';
+        const {
+          collectedChunks,
+          collectedEmbeddings,
+          collectedEmbeddingModelId,
+          failedDocs,
+          semanticFallbackReason,
+        } = await indexDocuments(targets, { computeEmbeddings: useHybrid });
 
-        const ranked = searchChunksBm25(collectedChunks, trimmedQuery, {
+        if (!isMountedRef.current) {
+          return;
+        }
+
+        const { ranked, fallbackNote } = await rankChunksWithOptionalHybrid({
+          chunks: collectedChunks,
+          embeddings: collectedEmbeddings,
+          embeddingModelId: collectedEmbeddingModelId,
+          query: trimmedQuery,
+          useHybrid,
+          semanticFallbackReason,
           ...(scope !== 'ALL' ? { docId: scope } : {}),
           limit: 25,
         });
-        setResults(ranked);
 
-        if (failedDocs.length > 0) {
-          setError(`Some documents could not be indexed: ${failedDocs.join(' | ')}`);
+        if (isMountedRef.current && fallbackNote) {
+          setSemanticFallbackNote(fallbackNote);
+        }
+
+        if (isMountedRef.current) {
+          setResults(ranked);
+          if (failedDocs.length > 0) {
+            setError(`Some documents could not be indexed: ${failedDocs.join(' | ')}`);
+          }
         }
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Local document search failed.');
+        if (isMountedRef.current) {
+          setError(err instanceof Error ? err.message : 'Local document search failed.');
+        }
       } finally {
-        setIsSearching(false);
-        setProgressText(null);
+        if (isMountedRef.current) {
+          setIsSearching(false);
+          setProgressText(null);
+        }
       }
     },
-    [hasActiveKey, indexDocuments, isAskingRag, isSearching, query, scope, searchableDocs],
+    [
+      hasActiveKey,
+      indexDocuments,
+      isAskingRag,
+      isSearching,
+      query,
+      scope,
+      searchMode,
+      searchableDocs,
+    ],
   );
 
   const handleAskAi = useCallback(
@@ -281,19 +529,34 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
       setError(null);
       setRagError(null);
       setRagResponse(null);
+      setSemanticFallbackNote(null);
 
       let collectedChunks: DocumentChunk[] = [];
+      let collectedEmbeddings: number[][] | null = null;
+      let collectedEmbeddingModelId: string | null = null;
       let failedDocs: string[] = [];
+      let semanticFallbackReason: string | null = null;
       try {
-        const indexed = await indexDocuments(targets);
+        const indexed = await indexDocuments(targets, { computeEmbeddings: true });
         collectedChunks = indexed.collectedChunks;
+        collectedEmbeddings = indexed.collectedEmbeddings;
+        collectedEmbeddingModelId = indexed.collectedEmbeddingModelId;
         failedDocs = indexed.failedDocs;
+        semanticFallbackReason = indexed.semanticFallbackReason;
       } catch (err: unknown) {
-        setError(err instanceof Error ? err.message : 'Local document search failed.');
+        if (isMountedRef.current) {
+          setError(err instanceof Error ? err.message : 'Local document search failed.');
+        }
         return;
       } finally {
-        setIsSearching(false);
-        setProgressText(null);
+        if (isMountedRef.current) {
+          setIsSearching(false);
+          setProgressText(null);
+        }
+      }
+
+      if (!isMountedRef.current) {
+        return;
       }
 
       if (failedDocs.length > 0) {
@@ -303,10 +566,21 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
         return;
       }
 
-      const ranked = searchChunksBm25(collectedChunks, trimmedQuestion, {
+      const { ranked, fallbackNote } = await rankChunksWithOptionalHybrid({
+        chunks: collectedChunks,
+        embeddings: collectedEmbeddings,
+        embeddingModelId: collectedEmbeddingModelId,
+        query: trimmedQuestion,
+        useHybrid: true,
+        semanticFallbackReason,
         docId: scope,
         limit: MAX_RAG_EXCERPTS,
       });
+
+      if (isMountedRef.current && fallbackNote) {
+        setSemanticFallbackNote(fallbackNote);
+      }
+
       const selectedResults: ChunkSearchResult[] =
         ranked.length > 0
           ? ranked
@@ -433,7 +707,9 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
               color: 'var(--oscar-text)',
             }}
           >
-            Local Content Search (BM25)
+            {searchMode === 'ai'
+              ? 'Hybrid Content Search (BM25 + Semantic)'
+              : 'Local Content Search (BM25)'}
           </h3>
           <p style={{ margin: 0, fontSize: '0.8rem', color: 'var(--oscar-text-muted)' }}>
             Decrypts and searches inside PDF/EPUB files in browser RAM only. Cached chunks are
@@ -535,7 +811,10 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             type="button"
             aria-pressed={searchMode === 'classic'}
             data-testid="vault-search-mode-classic"
-            onClick={() => setSearchMode('classic')}
+            onClick={() => {
+              setSearchMode('classic');
+              setSemanticFallbackNote(null);
+            }}
             disabled={isSearching || isAskingRag}
             className="oscar-btn"
             style={{
@@ -611,12 +890,15 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
               color: 'var(--oscar-text-muted)',
             }}
           >
-            <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> Run local
-            BM25 keyword search above first (or select a specific document and click{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> When the
+            embedding worker is configured, chunk text is sent to the zero-persistence{' '}
+            <code style={{ fontSize: '0.75rem' }}>POST /api/embed</code> worker for hybrid semantic
+            ranking; otherwise OSCAR falls back to local BM25. Run search above first (or select a
+            specific document and click{' '}
             <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> directly) to send only
             the top matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the
-            whole document) after Tier-1 PII masking with zero DB persistence. No AI request is made
-            automatically. On the{' '}
+            whole document) to <code style={{ fontSize: '0.75rem' }}>POST /api/rag/ask</code> after
+            Tier-1 PII masking with zero DB persistence. No AI request is made automatically. On the{' '}
             <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
             use submitted prompts to improve its models, which is why OSCAR masks detected PII
             before sending excerpts.
@@ -691,6 +973,23 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             </div>
           </form>
         </>
+      )}
+
+      {semanticFallbackNote && (
+        <div
+          role="status"
+          data-testid="semantic-fallback-note"
+          style={{
+            padding: '0.45rem 0.7rem',
+            borderRadius: '6px',
+            backgroundColor: 'var(--oscar-surface-muted)',
+            border: '1px solid var(--oscar-border)',
+            color: 'var(--oscar-text-muted)',
+            fontSize: '0.76rem',
+          }}
+        >
+          {semanticFallbackNote}
+        </div>
       )}
 
       {progressText && (

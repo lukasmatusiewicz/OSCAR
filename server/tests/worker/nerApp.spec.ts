@@ -1,8 +1,13 @@
 import request from 'supertest';
 import type { Express } from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { NER_WORKER_MAX_TEXT_LENGTH } from '@oscar/shared';
+import {
+  EMBED_MAX_TEXT_LENGTH,
+  EMBED_MAX_TEXTS_PER_BATCH,
+  NER_WORKER_MAX_TEXT_LENGTH,
+} from '@oscar/shared';
 import { createNerWorkerApp, parseCorsOrigins } from '../../src/worker/nerApp.js';
+import { createTextEmbedder } from '../../src/worker/embeddingPipeline.js';
 import {
   createDefaultNerPipeline,
   createNerAnalyzer,
@@ -453,6 +458,165 @@ describe('createNerWorkerApp', () => {
       verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
     });
     expect(app).toBeDefined();
+  });
+
+  describe('POST /api/embed', () => {
+    it('returns embeddings on happy path and logs zero PII or vectors', async () => {
+      const sensitiveText = 'Private medical invoice for Helena Richter IBAN DE89370400440532013000';
+      const infoSpy = vi.spyOn(logger, 'info');
+      const warnSpy = vi.spyOn(logger, 'warn');
+      const errorSpy = vi.spyOn(logger, 'error');
+      const debugSpy = vi.spyOn(logger, 'debug');
+
+      const pipelineSpy = vi.fn(async (texts: string[]) =>
+        texts.map(() => [0.123456, -0.654321, 0.5]),
+      );
+
+      const app = createNerWorkerApp({
+        allowedUid: TEST_ALLOWED_UID,
+        verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+        analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+        embedder: createTextEmbedder({
+          modelId: 'mock/e5-small',
+          pipeline: pipelineSpy,
+        }),
+      });
+
+      const res = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({ texts: [sensitiveText], mode: 'passage' });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({
+        embeddings: [[0.123456, -0.654321, 0.5]],
+        modelId: 'mock/e5-small',
+        dimension: 3,
+        durationMs: expect.any(Number),
+      });
+      expect(pipelineSpy).toHaveBeenCalledWith([`passage: ${sensitiveText}`], {
+        pooling: 'mean',
+        normalize: true,
+      });
+
+      expect(infoSpy).toHaveBeenCalledWith(
+        'NerWorker',
+        'Text embedding completed',
+        expect.objectContaining({
+          statusCode: 200,
+          textCount: 1,
+          mode: 'passage',
+          dimension: 3,
+          modelId: 'mock/e5-small',
+        }),
+      );
+
+      const allLogOutput = JSON.stringify([
+        ...infoSpy.mock.calls,
+        ...warnSpy.mock.calls,
+        ...errorSpy.mock.calls,
+        ...debugSpy.mock.calls,
+      ]);
+
+      for (const forbidden of [
+        sensitiveText,
+        'Helena Richter',
+        'DE89370400440532013000',
+        '0.123456',
+        '-0.654321',
+      ]) {
+        expect(allLogOutput).not.toContain(forbidden);
+      }
+    });
+
+    it('fails closed on auth (401 missing/bad token, 403 wrong UID)', async () => {
+      const app = createNerWorkerApp({
+        allowedUid: TEST_ALLOWED_UID,
+        analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+        embedder: createTextEmbedder({ pipeline: async () => [[0.1, 0.2]] }),
+        verifyIdToken: async (token) => {
+          if (token === 'valid-owner') return { uid: TEST_ALLOWED_UID };
+          if (token === 'valid-other') return { uid: 'other-uid' };
+          throw new Error('Invalid token');
+        },
+      });
+
+      const noHeader = await request(app)
+        .post('/api/embed')
+        .send({ texts: ['hello'], mode: 'query' });
+      expect(noHeader.status).toBe(401);
+
+      const badToken = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer expired')
+        .send({ texts: ['hello'], mode: 'query' });
+      expect(badToken.status).toBe(401);
+
+      const wrongUid = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer valid-other')
+        .send({ texts: ['hello'], mode: 'query' });
+      expect(wrongUid.status).toBe(403);
+    });
+
+    it('enforces rate limiting before auth and JSON body parsing', async () => {
+      const app = createNerWorkerApp({
+        allowedUid: TEST_ALLOWED_UID,
+        verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+        analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+        embedder: createTextEmbedder({ pipeline: async () => [[0.1, 0.2]] }),
+        rateLimit: { windowMs: 60_000, limit: 1 },
+      });
+
+      const first = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({ texts: ['first'], mode: 'query' });
+      expect(first.status).toBe(200);
+
+      const malformed = await request(app)
+        .post('/api/embed')
+        .set('Content-Type', 'application/json')
+        .send('{invalid-json');
+      expect(malformed.status).toBe(429);
+      expect(malformed.body.error).toBe('RATE_LIMIT_EXCEEDED');
+    });
+
+    it('returns 400 on invalid batch size, empty string, oversized text, or invalid mode', async () => {
+      const app = createNerWorkerApp({
+        allowedUid: TEST_ALLOWED_UID,
+        verifyIdToken: async () => ({ uid: TEST_ALLOWED_UID }),
+        analyzer: createNerAnalyzer({ pipeline: async () => [] }),
+        embedder: createTextEmbedder({ pipeline: async () => [[0.1, 0.2]] }),
+      });
+
+      const emptyBatch = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({ texts: [], mode: 'query' });
+      expect(emptyBatch.status).toBe(400);
+
+      const tooMany = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({
+          texts: Array.from({ length: EMBED_MAX_TEXTS_PER_BATCH + 1 }, (_, i) => `t${i}`),
+          mode: 'passage',
+        });
+      expect(tooMany.status).toBe(400);
+
+      const tooLong = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({ texts: ['a'.repeat(EMBED_MAX_TEXT_LENGTH + 1)], mode: 'query' });
+      expect(tooLong.status).toBe(400);
+
+      const badMode = await request(app)
+        .post('/api/embed')
+        .set('Authorization', 'Bearer ok')
+        .send({ texts: ['valid'], mode: 'unknown' });
+      expect(badMode.status).toBe(400);
+    });
   });
 });
 

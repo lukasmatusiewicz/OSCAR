@@ -722,12 +722,22 @@ export const DocumentChunkSchema = z.object({
 
 export type DocumentChunk = z.infer<typeof DocumentChunkSchema>;
 
-export const DocumentIndexSchema = z.object({
-  docId: DocumentIdSchema,
-  version: z.literal(1),
-  updatedAt: z.iso.datetime(),
-  chunks: z.array(DocumentChunkSchema),
-});
+export const DocumentIndexSchema = z
+  .object({
+    docId: DocumentIdSchema,
+    version: z.literal(1),
+    updatedAt: z.iso.datetime(),
+    chunks: z.array(DocumentChunkSchema),
+    embeddings: z.array(z.array(z.number().finite())).optional(),
+    embeddingModelId: z.string().min(1).optional(),
+  })
+  .refine(
+    (index) => index.embeddings === undefined || index.embeddings.length === index.chunks.length,
+    {
+      message: 'embeddings length must match chunks length when provided',
+      path: ['embeddings'],
+    },
+  );
 
 export type DocumentIndex = z.infer<typeof DocumentIndexSchema>;
 
@@ -827,3 +837,30 @@ export const VisionPageResponseSchema = z.object({
 });
 
 export type VisionPageResponse = z.infer<typeof VisionPageResponseSchema>;
+
+// ==========================================
+// 11. Semantic RAG Embedding Worker Contracts (v2.1)
+// ==========================================
+
+export const EMBED_MAX_TEXTS_PER_BATCH = 32;
+export const EMBED_MAX_TEXT_LENGTH = 2_000;
+
+export const EmbedModeSchema = z.enum(['query', 'passage']);
+export type EmbedMode = z.infer<typeof EmbedModeSchema>;
+
+export const EmbedRequestSchema = z.object({
+  texts: z
+    .array(z.string().min(1).max(EMBED_MAX_TEXT_LENGTH))
+    .min(1)
+    .max(EMBED_MAX_TEXTS_PER_BATCH),
+  mode: EmbedModeSchema,
+});
+export type EmbedRequest = z.infer<typeof EmbedRequestSchema>;
+
+export const EmbedResponseSchema = z.object({
+  embeddings: z.array(z.array(z.number().finite())),
+  modelId: z.string().min(1),
+  dimension: z.number().int().positive(),
+  durationMs: z.number().nonnegative(),
+});
+export type EmbedResponse = z.infer<typeof EmbedResponseSchema>;

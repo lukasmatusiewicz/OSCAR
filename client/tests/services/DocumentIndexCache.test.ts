@@ -553,4 +553,50 @@ describe('DocumentIndexCache', () => {
       `oscar-index-v1|local-dev-user|${DOC_ID}`,
     );
   });
+
+  it('encrypts and round-trips embeddings + embeddingModelId with zero plaintext vectors on disk', async () => {
+    const mock = createMockIndexedDB();
+    const indexWithEmbeddings: DocumentIndex = {
+      ...makeSampleIndex(),
+      embeddings: [[0.123456, -0.654321, 0.987654]],
+      embeddingModelId: 'Xenova/multilingual-e5-small',
+    };
+
+    await DocumentIndexCache.put(indexWithEmbeddings, {
+      indexedDB: mock.indexedDB,
+      uid: 'user-embed',
+    });
+
+    const rawRecord = mock.store.get(DOC_ID);
+    expect(rawRecord).toBeDefined();
+    expect(rawRecord?.encryptedBytes[0]).toBe(0x02);
+
+    const decodedRaw = new TextDecoder('utf-8', { fatal: false }).decode(rawRecord?.encryptedBytes);
+    expect(decodedRaw).not.toContain('multilingual-e5-small');
+    expect(decodedRaw).not.toContain('0.123456');
+    expect(decodedRaw).not.toContain('SUPER_SECRET_PLAINTEXT_MARKER');
+
+    const loaded = await DocumentIndexCache.get(DOC_ID, {
+      indexedDB: mock.indexedDB,
+      uid: 'user-embed',
+    });
+    expect(loaded).toEqual(indexWithEmbeddings);
+  });
+
+  it('remains backwards compatible when reading legacy cached index without embeddings', async () => {
+    const mock = createMockIndexedDB();
+    const legacyIndex = makeSampleIndex();
+    await DocumentIndexCache.put(legacyIndex, {
+      indexedDB: mock.indexedDB,
+      uid: 'user-legacy',
+    });
+
+    const loaded = await DocumentIndexCache.get(DOC_ID, {
+      indexedDB: mock.indexedDB,
+      uid: 'user-legacy',
+    });
+    expect(loaded).toEqual(legacyIndex);
+    expect(loaded?.embeddings).toBeUndefined();
+    expect(loaded?.embeddingModelId).toBeUndefined();
+  });
 });
