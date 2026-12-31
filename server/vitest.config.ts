@@ -15,7 +15,7 @@ export default defineConfig({
     include: ['tests/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json', 'html'],
+      reporter: ['text', 'json', 'html', 'lcov'],
       include: ['src/**'],
       exclude: ['src/index.ts', 'src/types/**'],
       thresholds: {

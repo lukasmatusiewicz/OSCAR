@@ -348,3 +348,5 @@ Building on the `v1.5` Confidential Document Vault foundation, OSCAR's `v2.0` ro
    - When invoked, text is sent strictly to the user's own scale-to-zero `2 GiB RAM` Cloud Run worker—with no database persistence and no outbound Gemini API call—preserving the zero-persistence inspection boundary.
 5. **i18n Language Switcher (`EN` / `PL` / `DE`) in `Settings` (not yet implemented):**
    - Planned UI localization switcher in `SettingsView` supporting English (`EN`), Polish (`PL`), and German (`DE`). Not yet implemented in the current release.
+6. **Binary `Float32Array` Embedding Storage in `DocumentIndexCache` (planned optimization):**
+   - Store vectors as binary `Float32Array` inside the `IndexedDB` AES-256-GCM encrypted payload instead of JSON-serialized `number[][]` arrays to shrink each 384-dim `Xenova/multilingual-e5-small` vector from ~4–6 KB to a fixed 1.5 KB (`384 × 4` bytes) and reduce JSON parse/stringify overhead on large document libraries.
