@@ -19,11 +19,12 @@ export default defineConfig({
       VITE_API_BASE_URL: '',
       VITE_GATEWAY_URL: '',
       VITE_FIREBASE_API_KEY: '',
+      VITE_NER_WORKER_URL: '',
     },
     setupFiles: ['./tests/setup.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text', 'json', 'html'],
+      reporter: ['text', 'json', 'html', 'lcov'],
       include: ['src/**/*.{ts,tsx}'],
       exclude: ['src/main.tsx', 'src/vite-env.d.ts', 'src/types/**'],
       thresholds: {
