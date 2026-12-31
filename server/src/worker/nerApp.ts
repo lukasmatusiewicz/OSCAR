@@ -1,6 +1,12 @@
 import express, { type Express, type RequestHandler } from 'express';
 import cors from 'cors';
-import { NerWorkerRequestSchema, NerWorkerResponseSchema, type NerEntityType } from '@oscar/shared';
+import {
+  EmbedRequestSchema,
+  EmbedResponseSchema,
+  NerWorkerRequestSchema,
+  NerWorkerResponseSchema,
+  type NerEntityType,
+} from '@oscar/shared';
 import { createHealthRouter } from '../routes/health.js';
 import { errorHandler } from '../middleware/errorHandler.js';
 import {
@@ -15,6 +21,7 @@ import {
 } from '../middleware/rateLimit.js';
 import { logger } from '../utils/logger.js';
 import { createNerAnalyzer, type NerAnalyzer } from './nerPipeline.js';
+import { createTextEmbedder, type TextEmbedder } from './embeddingPipeline.js';
 
 export const DEFAULT_WORKER_CORS_ORIGIN = 'http://localhost:5173';
 export const DEFAULT_WORKER_PORT = 8080;
@@ -22,6 +29,7 @@ export const DEFAULT_WORKER_PORT = 8080;
 export interface NerWorkerAppOptions {
   corsOrigin?: string | string[];
   analyzer?: NerAnalyzer;
+  embedder?: TextEmbedder;
   confidenceThreshold?: number;
   authMiddleware?: RequestHandler;
   verifyIdToken?: VerifyIdTokenFn;
@@ -56,9 +64,9 @@ function countLabels(entities: ReadonlyArray<{ type: NerEntityType }>): Record<s
  *
  * Security posture:
  * - Public `/api/health` readiness endpoint only
- * - Default-deny `/api/ner/analyze` behind IP rate limit -> Firebase Auth -> UID rate limit
+ * - Default-deny `/api/ner/analyze` and `/api/embed` behind IP rate limit -> Firebase Auth -> UID rate limit
  * - Strict CORS without `credentials: true`
- * - Zero-PII logging (never logs raw input text or detected entity strings)
+ * - Zero-PII logging (never logs raw input text, detected entity strings, or embedding vectors)
  */
 export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
   const isProd = isProductionRuntime();
@@ -99,6 +107,7 @@ export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
 
   const analyzer =
     options.analyzer ?? createNerAnalyzer({ confidenceThreshold: options.confidenceThreshold });
+  const embedder = options.embedder ?? createTextEmbedder();
   const apiRateLimiter = createApiRateLimiter(options.rateLimit);
   const uidRateLimiter = createUidRateLimiter(options.rateLimit);
   const authMiddleware =
@@ -128,6 +137,31 @@ export function createNerWorkerApp(options: NerWorkerAppOptions = {}): Express {
         durationMs: validatedResponse.durationMs,
         entityCount: validatedResponse.entities.length,
         labelCounts: countLabels(validatedResponse.entities),
+        modelId: validatedResponse.modelId,
+      });
+
+      res.status(200).json(validatedResponse);
+    },
+  );
+
+  // Default-deny protected text embedding route (rate-limit and auth before JSON body parsing)
+  app.post(
+    '/api/embed',
+    apiRateLimiter,
+    authMiddleware,
+    uidRateLimiter,
+    express.json({ limit: '256kb' }),
+    async (req, res) => {
+      const parsedRequest = EmbedRequestSchema.parse(req.body);
+      const rawResult = await embedder.embed(parsedRequest.texts, parsedRequest.mode);
+      const validatedResponse = EmbedResponseSchema.parse(rawResult);
+
+      logger.info('NerWorker', 'Text embedding completed', {
+        statusCode: 200,
+        durationMs: validatedResponse.durationMs,
+        textCount: parsedRequest.texts.length,
+        mode: parsedRequest.mode,
+        dimension: validatedResponse.dimension,
         modelId: validatedResponse.modelId,
       });
 
