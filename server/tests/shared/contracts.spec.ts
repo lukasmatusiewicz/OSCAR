@@ -49,6 +49,11 @@ import {
   RagAskResponseSchema,
   VisionPageRequestSchema,
   VisionPageResponseSchema,
+  EMBED_MAX_TEXTS_PER_BATCH,
+  EMBED_MAX_TEXT_LENGTH,
+  EmbedModeSchema,
+  EmbedRequestSchema,
+  EmbedResponseSchema,
 } from '@oscar/shared';
 
 describe('Shared Domain Contracts Suite', () => {
@@ -833,6 +838,138 @@ describe('Shared Domain Contracts Suite', () => {
         VisionPageResponseSchema.safeParse({
           ...validResponse,
           extractedText: 'x'.repeat(10_001),
+        }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe('Semantic RAG Embedding Worker Contracts (v2.1)', () => {
+    const validDocId = 'doc_001_valid_entity_id_1234';
+    const validChunk = {
+      id: 'chunk_0001',
+      docId: validDocId,
+      documentTitle: 'Zero Knowledge Handbook',
+      paragraphIndex: 0,
+      text: 'AES-256-GCM provides authenticated encryption for document chunks.',
+    };
+
+    it('exports expected embedding constants and EmbedModeSchema', () => {
+      expect(EMBED_MAX_TEXTS_PER_BATCH).toBe(32);
+      expect(EMBED_MAX_TEXT_LENGTH).toBe(2_000);
+      expect(EmbedModeSchema.options).toEqual(['query', 'passage']);
+      expect(EmbedModeSchema.safeParse('query').success).toBe(true);
+      expect(EmbedModeSchema.safeParse('passage').success).toBe(true);
+      expect(EmbedModeSchema.safeParse('document').success).toBe(false);
+    });
+
+    it('validates EmbedRequestSchema bounds and mode', () => {
+      expect(
+        EmbedRequestSchema.safeParse({
+          texts: ['hello world'],
+          mode: 'query',
+        }).success,
+      ).toBe(true);
+
+      expect(
+        EmbedRequestSchema.safeParse({
+          texts: Array.from({ length: EMBED_MAX_TEXTS_PER_BATCH }, (_, i) => `chunk ${i}`),
+          mode: 'passage',
+        }).success,
+      ).toBe(true);
+
+      expect(EmbedRequestSchema.safeParse({ texts: [], mode: 'query' }).success).toBe(false);
+      expect(EmbedRequestSchema.safeParse({ texts: [''], mode: 'query' }).success).toBe(false);
+      expect(
+        EmbedRequestSchema.safeParse({
+          texts: ['a'.repeat(EMBED_MAX_TEXT_LENGTH + 1)],
+          mode: 'query',
+        }).success,
+      ).toBe(false);
+      expect(
+        EmbedRequestSchema.safeParse({
+          texts: Array.from({ length: EMBED_MAX_TEXTS_PER_BATCH + 1 }, (_, i) => `chunk ${i}`),
+          mode: 'passage',
+        }).success,
+      ).toBe(false);
+      expect(
+        EmbedRequestSchema.safeParse({
+          texts: ['valid'],
+          mode: 'invalid',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('validates EmbedResponseSchema including finite numbers and positive integer dimension', () => {
+      const valid = {
+        embeddings: [
+          [0.1, -0.2, 0.3],
+          [0.4, 0.5, -0.6],
+        ],
+        modelId: 'Xenova/multilingual-e5-small',
+        dimension: 3,
+        durationMs: 12.5,
+      };
+      expect(EmbedResponseSchema.safeParse(valid).success).toBe(true);
+      expect(
+        EmbedResponseSchema.safeParse({
+          ...valid,
+          embeddings: [[0.1, Number.NaN, 0.3]],
+        }).success,
+      ).toBe(false);
+      expect(
+        EmbedResponseSchema.safeParse({
+          ...valid,
+          embeddings: [[0.1, Number.POSITIVE_INFINITY, 0.3]],
+        }).success,
+      ).toBe(false);
+      expect(EmbedResponseSchema.safeParse({ ...valid, dimension: 0 }).success).toBe(false);
+      expect(EmbedResponseSchema.safeParse({ ...valid, dimension: 3.5 }).success).toBe(false);
+      expect(EmbedResponseSchema.safeParse({ ...valid, modelId: '' }).success).toBe(false);
+      expect(EmbedResponseSchema.safeParse({ ...valid, durationMs: -1 }).success).toBe(false);
+    });
+
+    it('keeps DocumentIndexSchema backwards compatible and enforces embeddings length match when provided', () => {
+      const legacyIndex = {
+        docId: validDocId,
+        version: 1 as const,
+        updatedAt: '2026-12-27T12:00:00.000Z',
+        chunks: [validChunk],
+      };
+      expect(DocumentIndexSchema.safeParse(legacyIndex).success).toBe(true);
+
+      expect(
+        DocumentIndexSchema.safeParse({
+          ...legacyIndex,
+          embeddings: [[0.1, 0.2, 0.3]],
+          embeddingModelId: 'Xenova/multilingual-e5-small',
+        }).success,
+      ).toBe(true);
+
+      // Length mismatch rejected
+      expect(
+        DocumentIndexSchema.safeParse({
+          ...legacyIndex,
+          embeddings: [
+            [0.1, 0.2, 0.3],
+            [0.4, 0.5, 0.6],
+          ],
+          embeddingModelId: 'Xenova/multilingual-e5-small',
+        }).success,
+      ).toBe(false);
+
+      // Non-finite embedding value rejected
+      expect(
+        DocumentIndexSchema.safeParse({
+          ...legacyIndex,
+          embeddings: [[0.1, Number.NaN, 0.3]],
+        }).success,
+      ).toBe(false);
+
+      // Empty embeddingModelId rejected
+      expect(
+        DocumentIndexSchema.safeParse({
+          ...legacyIndex,
+          embeddingModelId: '',
         }).success,
       ).toBe(false);
     });
