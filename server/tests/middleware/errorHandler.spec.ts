@@ -2,6 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import type { Request, Response, NextFunction } from 'express';
 import { ZodError, z } from 'zod';
 import { errorHandler, NotFoundError } from '../../src/middleware/errorHandler.js';
+import { AiUpstreamPayloadError } from '../../src/agent/RagOrchestrator.js';
+import { RateLimitError, TimeoutError } from '../../src/gateway/RateLimiter.js';
 import { DecryptionError, InvalidKeyError } from '../../src/security/EncryptionService.js';
 import { logger } from '../../src/utils/logger.js';
 
@@ -371,5 +373,42 @@ describe('errorHandler Middleware', () => {
       'CUSTOM_SAFE_CODE',
     );
     expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('secret@example.com');
+  });
+
+  it('maps RateLimitError to 429 AI_RATE_LIMITED, TimeoutError to 503 AI_UNAVAILABLE, and AiUpstreamPayloadError to 502 AI_UPSTREAM_ERROR', () => {
+    const errorSpy = vi.spyOn(logger, 'error').mockImplementation(() => {});
+    const req = createMockReq('POST', '/api/rag/ask');
+    const next = vi.fn() as NextFunction;
+
+    const mockRate = createMockRes();
+    errorHandler(new RateLimitError('secret quota details'), req, mockRate.res, next);
+    expect(mockRate.statusCode).toBe(429);
+    expect(mockRate.body).toEqual(
+      expect.objectContaining({
+        code: 'AI_RATE_LIMITED',
+      }),
+    );
+    expect(JSON.stringify(mockRate.body)).not.toContain('secret quota details');
+
+    const mockTimeout = createMockRes();
+    errorHandler(new TimeoutError('internal 8000ms timer'), req, mockTimeout.res, next);
+    expect(mockTimeout.statusCode).toBe(503);
+    expect(mockTimeout.body).toEqual(
+      expect.objectContaining({
+        code: 'AI_UNAVAILABLE',
+      }),
+    );
+    expect(JSON.stringify(mockTimeout.body)).not.toContain('8000ms');
+
+    const mockUpstream = createMockRes();
+    errorHandler(new AiUpstreamPayloadError('raw model text'), req, mockUpstream.res, next);
+    expect(mockUpstream.statusCode).toBe(502);
+    expect(mockUpstream.body).toEqual(
+      expect.objectContaining({
+        code: 'AI_UPSTREAM_ERROR',
+      }),
+    );
+    expect(JSON.stringify(mockUpstream.body)).not.toContain('raw model text');
+    expect(JSON.stringify(errorSpy.mock.calls)).not.toContain('raw model text');
   });
 });

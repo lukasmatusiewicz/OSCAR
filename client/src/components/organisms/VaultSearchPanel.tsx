@@ -18,7 +18,7 @@ import { searchChunksBm25 } from '../../services/LocalBm25Search';
 import { PdfParserService } from '../../services/PdfParserService';
 import { analyzeVisionPage, askGroundedRag } from '../../services/RagClient';
 
-const MAX_RAG_EXCERPTS = 5;
+export const MAX_RAG_EXCERPTS = 5;
 
 const FALLBACK_UNCONFIGURED_NOTE =
   'Semantic search unavailable (embedding worker not configured); using local BM25.';
@@ -890,15 +890,20 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
               color: 'var(--oscar-text-muted)',
             }}
           >
-            <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> When the
-            embedding worker is configured, chunk text is sent to the zero-persistence{' '}
-            <code style={{ fontSize: '0.75rem' }}>POST /api/embed</code> worker for hybrid semantic
-            ranking; otherwise OSCAR falls back to local BM25. Run search above first (or select a
-            specific document and click{' '}
-            <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> directly) to send only
-            the top matched excerpts (max {MAX_RAG_EXCERPTS}, each capped at 2,000 chars — never the
-            whole document) to <code style={{ fontSize: '0.75rem' }}>POST /api/rag/ask</code> after
-            Tier-1 PII masking with zero DB persistence. No AI request is made automatically. On the{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>AI Mode Disclosure:</strong> On first AI
+            search or indexing, in-scope chunk text and the search query are sent{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>unmasked</strong> to the isolated
+            self-hosted embedding worker (
+            <code style={{ fontSize: '0.75rem' }}>oscar-ner-worker</code>,{' '}
+            <code style={{ fontSize: '0.75rem' }}>POST /api/embed</code>, zero persistence, NOT
+            Google Gemini) when configured; otherwise OSCAR falls back to local BM25. Run search
+            above first (or select a specific document and click{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Ask AI</strong> directly) to send only up
+            to {MAX_RAG_EXCERPTS} top matched excerpts (or the first {MAX_RAG_EXCERPTS} chunks on
+            zero-match fallback, each capped at {RAG_MAX_CHUNK_TEXT_LENGTH.toLocaleString('en-US')}{' '}
+            chars — never the whole document) to Google Gemini (
+            <code style={{ fontSize: '0.75rem' }}>POST /api/rag/ask</code>) after Tier-1 PII masking
+            with zero DB persistence. No AI request is made automatically before submit. On the{' '}
             <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
             use submitted prompts to improve its models, which is why OSCAR masks detected PII
             before sending excerpts.
