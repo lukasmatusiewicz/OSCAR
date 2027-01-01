@@ -1380,7 +1380,7 @@ describe('RagOrchestrator', () => {
       );
 
       const orchestrator = new RagOrchestrator({
-        genAiClient: { models: { generateContent } },
+        genAiClient: { models: { generateContent } } as unknown as GenAiClientLike,
       });
 
       const askPromise = orchestrator.askGrounded({
