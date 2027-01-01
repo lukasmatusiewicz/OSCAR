@@ -75,7 +75,7 @@ export const DEFAULT_GEMINI_API_VERSION = 'v1beta';
 
 export const DEFAULT_GEMINI_MODEL = 'gemini-helium';
 
-export const DEFAULT_MAX_OUTPUT_TOKENS = 2048;
+export const DEFAULT_MAX_OUTPUT_TOKENS = 8192;
 
 export function resolveGeminiModel(override?: string): string {
   const candidate = override?.trim() || process.env.GEMINI_MODEL?.trim();

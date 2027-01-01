@@ -654,6 +654,10 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
     setError(null);
     try {
       await DocumentIndexCache.clear();
+      setResults([]);
+      setRagResponse(null);
+      setRagError(null);
+      setSemanticFallbackNote(null);
       setProgressText('Encrypted local index cache cleared.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to clear index cache.');

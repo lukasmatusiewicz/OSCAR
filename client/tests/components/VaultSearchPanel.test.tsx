@@ -1754,5 +1754,83 @@ describe('VaultSearchPanel', () => {
       });
       expect(ragSpy).not.toHaveBeenCalled();
     });
+
+    it('clears stale search results, ragResponse, ragError, and semanticFallbackNote on Clear Index Cache while keeping query input intact', async () => {
+      vi.spyOn(DocumentIndexCache, 'get').mockResolvedValue({
+        docId: DOC_PDF_ID,
+        version: 1,
+        updatedAt: '2026-12-27T11:00:00.000Z',
+        chunks: [
+          {
+            id: `${DOC_PDF_ID}:pg1:p0`,
+            docId: DOC_PDF_ID,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            text: 'Alpha quarterly summary with verified metrics.',
+            hasImages: false,
+          },
+        ],
+      });
+      const clearSpy = vi.spyOn(DocumentIndexCache, 'clear').mockResolvedValue(undefined);
+      vi.spyOn(EmbedClient, 'embedTexts').mockRejectedValueOnce(new Error('Embed unavailable'));
+      vi.spyOn(RagClient, 'askGroundedRag').mockResolvedValueOnce({
+        answer: 'Alpha metrics verified.',
+        grounded: true,
+        refused: false,
+        citations: [
+          {
+            chunkId: `${DOC_PDF_ID}:pg1:p0`,
+            documentTitle: 'Audit Report',
+            pageNumber: 1,
+            paragraphIndex: 0,
+            quote: 'Alpha quarterly summary with verified metrics.',
+          },
+        ],
+        modelId: 'gemini-helium',
+        durationMs: 120,
+        provenance: 'GEMINI_FLASH',
+      });
+
+      render(
+        <VaultSearchPanel
+          hasActiveKey={true}
+          documents={[DOCUMENTS[1]]}
+          decryptedMetadata={METADATA}
+          decryptDocumentBytes={vi.fn()}
+          onOpenDocument={vi.fn()}
+        />,
+      );
+
+      fireEvent.click(screen.getByTestId('vault-search-mode-ai'));
+      fireEvent.change(screen.getByTestId('vault-content-search-input'), {
+        target: { value: 'alpha' },
+      });
+      fireEvent.click(screen.getByTestId('vault-index-and-search-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-search-results')).toBeInTheDocument();
+        expect(screen.getByTestId('semantic-fallback-note')).toBeInTheDocument();
+      });
+
+      fireEvent.change(screen.getByTestId('vault-ai-question-input'), {
+        target: { value: 'What are the metrics?' },
+      });
+      fireEvent.click(screen.getByTestId('vault-ask-rag-btn'));
+
+      await waitFor(() => {
+        expect(screen.getByTestId('vault-rag-answer')).toBeInTheDocument();
+      });
+
+      fireEvent.click(screen.getByTestId('clear-index-cache-btn'));
+
+      await waitFor(() => {
+        expect(clearSpy).toHaveBeenCalledTimes(1);
+        expect(screen.queryByTestId('vault-search-results')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('vault-rag-answer')).not.toBeInTheDocument();
+        expect(screen.queryByTestId('semantic-fallback-note')).not.toBeInTheDocument();
+      });
+      expect(screen.getByTestId('vault-content-search-input')).toHaveValue('alpha');
+    });
   });
 });
