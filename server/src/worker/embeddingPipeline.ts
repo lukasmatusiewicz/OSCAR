@@ -1,6 +1,112 @@
+import { lstatSync } from 'node:fs';
+import path from 'node:path';
 import type { EmbedMode, EmbedResponse } from '@oscar/shared';
 
 export const DEFAULT_EMBED_MODEL_ID = 'Xenova/multilingual-e5-small';
+export const MAX_EMBED_MODEL_BYTES = 512 * 1_024 * 1_024;
+export const EMBED_MAX_REDIRECTS = 5;
+export const SAFE_EMBED_MODEL_ID_REGEX = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export const EMBED_REQUIRED_FILES = [
+  'config.json',
+  'tokenizer.json',
+  'tokenizer_config.json',
+  'special_tokens_map.json',
+] as const;
+export const EMBED_MODEL_CANDIDATES = ['onnx/model_quantized.onnx', 'onnx/model.onnx'] as const;
+
+const ALLOWED_EMBED_HOST_PATTERNS: readonly RegExp[] = [
+  /^huggingface\.co$/i,
+  /^cdn-lfs(?:-[a-z0-9-]+)?\.huggingface\.co$/i,
+  /^(?:[a-z0-9-]+\.)*hf\.co$/i,
+];
+
+/**
+ * Validates that an embedding model identifier matches strict `owner/repo` syntax
+ * with no path traversal segments.
+ */
+export function validateEmbedModelId(modelId: string): { owner: string; repo: string } {
+  const trimmed = modelId.trim();
+  if (!SAFE_EMBED_MODEL_ID_REGEX.test(trimmed)) {
+    throw new Error(
+      `Invalid embedding modelId "${modelId}": expected strict "owner/repo" format using [A-Za-z0-9_.-].`,
+    );
+  }
+  const [owner, repo] = trimmed.split('/');
+  if (!owner || !repo || owner === '.' || owner === '..' || repo === '.' || repo === '..') {
+    throw new Error(
+      `Invalid embedding modelId "${modelId}": path traversal segments are forbidden.`,
+    );
+  }
+  return { owner, repo };
+}
+
+/**
+ * Ensures download URLs use HTTPS and belong to the allowlisted Hugging Face hosts.
+ */
+export function isAllowedEmbedDownloadUrl(url: URL): boolean {
+  if (url.protocol !== 'https:') {
+    return false;
+  }
+  return ALLOWED_EMBED_HOST_PATTERNS.some((pattern) => pattern.test(url.hostname));
+}
+
+/**
+ * Resolves a model file path strictly contained within `cacheDir`.
+ */
+export function resolveSafeEmbedPath(
+  cacheDir: string,
+  modelId: string,
+  relativePath: string,
+): string {
+  const { owner, repo } = validateEmbedModelId(modelId);
+  const resolvedCacheDir = path.resolve(cacheDir);
+  const resolvedTargetPath = path.resolve(resolvedCacheDir, owner, repo, relativePath);
+  if (!resolvedTargetPath.startsWith(resolvedCacheDir + path.sep)) {
+    throw new Error('Resolved embedding model path escapes the configured cache directory.');
+  }
+  return resolvedTargetPath;
+}
+
+function isRegularNonSymlinkFile(filePath: string): boolean {
+  try {
+    const stat = lstatSync(filePath);
+    return stat.isFile() && !stat.isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Checks whether required embedding model files are present locally as regular
+ * non-symlink files inside `cacheDir`. Never performs network calls or logs PII.
+ */
+export function isEmbedderOfflineReady(
+  options: {
+    modelId?: string;
+    cacheDir?: string;
+  } = {},
+): boolean {
+  const modelId =
+    options.modelId?.trim() || process.env.EMBED_MODEL_ID?.trim() || DEFAULT_EMBED_MODEL_ID;
+  const cacheDir = options.cacheDir?.trim() || process.env.NER_CACHE_DIR?.trim();
+  if (!cacheDir) {
+    return false;
+  }
+
+  try {
+    validateEmbedModelId(modelId);
+    for (const relPath of ['config.json', 'tokenizer.json']) {
+      if (!isRegularNonSymlinkFile(resolveSafeEmbedPath(cacheDir, modelId, relPath))) {
+        return false;
+      }
+    }
+    return EMBED_MODEL_CANDIDATES.some((relPath) =>
+      isRegularNonSymlinkFile(resolveSafeEmbedPath(cacheDir, modelId, relPath)),
+    );
+  } catch {
+    return false;
+  }
+}
 
 export type EmbeddingPipelineFn = (
   texts: string[],
@@ -128,6 +234,7 @@ export function createDefaultEmbeddingPipeline(options: {
 }): EmbeddingPipelineFn {
   const modelId =
     options.modelId?.trim() || process.env.EMBED_MODEL_ID?.trim() || DEFAULT_EMBED_MODEL_ID;
+  validateEmbedModelId(modelId);
   const cacheDir = options.cacheDir?.trim() || process.env.NER_CACHE_DIR?.trim() || undefined;
   const allowRemoteModels = resolveAllowRemoteModels(options.allowRemoteModels);
 
@@ -175,6 +282,7 @@ export function createDefaultEmbeddingPipeline(options: {
 export function createTextEmbedder(options: TextEmbedderOptions = {}): TextEmbedder {
   const modelId =
     options.modelId?.trim() || process.env.EMBED_MODEL_ID?.trim() || DEFAULT_EMBED_MODEL_ID;
+  validateEmbedModelId(modelId);
   const cacheDir = options.cacheDir?.trim() || process.env.NER_CACHE_DIR?.trim() || undefined;
   const allowRemoteModels = resolveAllowRemoteModels(options.allowRemoteModels);
 

@@ -1,10 +1,22 @@
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDefaultEmbeddingPipeline,
   createTextEmbedder,
   DEFAULT_EMBED_MODEL_ID,
+  EMBED_MAX_REDIRECTS,
+  EMBED_MODEL_CANDIDATES,
+  EMBED_REQUIRED_FILES,
   formatE5Input,
+  isAllowedEmbedDownloadUrl,
+  isEmbedderOfflineReady,
+  MAX_EMBED_MODEL_BYTES,
   normalizeEmbeddingOutputs,
+  resolveSafeEmbedPath,
+  SAFE_EMBED_MODEL_ID_REGEX,
+  validateEmbedModelId,
 } from '../../src/worker/embeddingPipeline.js';
 
 const mockExtractor = vi.fn(
@@ -220,5 +232,99 @@ describe('createDefaultEmbeddingPipeline & createTextEmbedder', () => {
     const factoryRes = await factoryEmbedder.embed(['single'], 'query');
     expect(factoryRes.embeddings).toEqual([[0.6, 0.8]]);
     expect(factoryRes.dimension).toBe(2);
+  });
+});
+
+describe('H3 embedding model safety & offline readiness helpers', () => {
+  const tempDirs: string[] = [];
+
+  afterEach(() => {
+    while (tempDirs.length > 0) {
+      const dir = tempDirs.pop();
+      if (dir) {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  it('exports model limits, regex, and required files constants', () => {
+    expect(MAX_EMBED_MODEL_BYTES).toBe(512 * 1024 * 1024);
+    expect(EMBED_MAX_REDIRECTS).toBe(5);
+    expect(SAFE_EMBED_MODEL_ID_REGEX.test(DEFAULT_EMBED_MODEL_ID)).toBe(true);
+    expect(EMBED_REQUIRED_FILES).toContain('config.json');
+    expect(EMBED_REQUIRED_FILES).toContain('tokenizer.json');
+    expect(EMBED_MODEL_CANDIDATES).toContain('onnx/model_quantized.onnx');
+  });
+
+  it('validates model IDs and rejects traversal or malformed IDs fail-fast', () => {
+    expect(validateEmbedModelId('Xenova/multilingual-e5-small')).toEqual({
+      owner: 'Xenova',
+      repo: 'multilingual-e5-small',
+    });
+    expect(() => validateEmbedModelId('../evil')).toThrow(/Invalid embedding modelId/i);
+    expect(() => validateEmbedModelId('owner/..')).toThrow(/path traversal/i);
+    expect(() => validateEmbedModelId('./repo')).toThrow(/path traversal/i);
+    expect(() => validateEmbedModelId('no-slash')).toThrow(/Invalid embedding modelId/i);
+    expect(() => createDefaultEmbeddingPipeline({ modelId: '../traversal' })).toThrow(
+      /Invalid embedding modelId/i,
+    );
+    expect(() => createTextEmbedder({ modelId: 'owner/..' })).toThrow(/path traversal/i);
+  });
+
+  it('enforces HTTPS-only Hugging Face allowlist for download URLs', () => {
+    expect(isAllowedEmbedDownloadUrl(new URL('https://huggingface.co/Xenova/m/resolve/main/a'))).toBe(true);
+    expect(isAllowedEmbedDownloadUrl(new URL('https://cdn-lfs-us-1.huggingface.co/x'))).toBe(true);
+    expect(isAllowedEmbedDownloadUrl(new URL('https://cas-bridge.xethub.hf.co/y'))).toBe(true);
+    expect(isAllowedEmbedDownloadUrl(new URL('http://huggingface.co/insecure'))).toBe(false);
+    expect(isAllowedEmbedDownloadUrl(new URL('https://evil.example.com/model.onnx'))).toBe(false);
+  });
+
+  it('prevents cache path escape in resolveSafeEmbedPath', () => {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), 'oscar-embed-test-'));
+    tempDirs.push(cacheDir);
+
+    const safePath = resolveSafeEmbedPath(
+      cacheDir,
+      'Xenova/multilingual-e5-small',
+      'onnx/model_quantized.onnx',
+    );
+    expect(safePath.startsWith(path.resolve(cacheDir) + path.sep)).toBe(true);
+    expect(() =>
+      resolveSafeEmbedPath(cacheDir, 'Xenova/multilingual-e5-small', '../../../etc/passwd'),
+    ).toThrow(/escapes the configured cache directory/i);
+  });
+
+  it('reports offline readiness accurately and rejects missing files or symlinks', () => {
+    expect(isEmbedderOfflineReady({ cacheDir: '', modelId: DEFAULT_EMBED_MODEL_ID })).toBe(false);
+    expect(
+      isEmbedderOfflineReady({ cacheDir: '/tmp/nonexistent-oscar-dir', modelId: '../bad' }),
+    ).toBe(false);
+
+    const cacheDir = mkdtempSync(path.join(tmpdir(), 'oscar-embed-ready-'));
+    tempDirs.push(cacheDir);
+    const modelDir = path.join(cacheDir, 'Xenova', 'multilingual-e5-small');
+    const onnxDir = path.join(modelDir, 'onnx');
+    mkdirSync(onnxDir, { recursive: true });
+
+    writeFileSync(path.join(modelDir, 'config.json'), '{}');
+    expect(isEmbedderOfflineReady({ cacheDir, modelId: DEFAULT_EMBED_MODEL_ID })).toBe(false);
+
+    writeFileSync(path.join(modelDir, 'tokenizer.json'), '{}');
+    expect(isEmbedderOfflineReady({ cacheDir, modelId: DEFAULT_EMBED_MODEL_ID })).toBe(false);
+
+    const realTarget = path.join(cacheDir, 'real.onnx');
+    writeFileSync(realTarget, 'weights');
+    const onnxPath = path.join(onnxDir, 'model_quantized.onnx');
+
+    try {
+      symlinkSync(realTarget, onnxPath);
+      expect(isEmbedderOfflineReady({ cacheDir, modelId: DEFAULT_EMBED_MODEL_ID })).toBe(false);
+      rmSync(onnxPath);
+    } catch {
+      // Symlink creation may require elevated privileges on some Windows hosts.
+    }
+
+    writeFileSync(onnxPath, 'weights');
+    expect(isEmbedderOfflineReady({ cacheDir, modelId: DEFAULT_EMBED_MODEL_ID })).toBe(true);
   });
 });

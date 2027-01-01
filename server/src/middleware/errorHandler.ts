@@ -1,5 +1,6 @@
 import { ErrorRequestHandler } from 'express';
 import { ZodError } from 'zod';
+import { RateLimitError, TimeoutError } from '../gateway/RateLimiter.js';
 import { DecryptionError, InvalidKeyError } from '../security/EncryptionService.js';
 import { logger } from '../utils/logger.js';
 
@@ -279,7 +280,40 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return res.status(422).json(response);
   }
 
-  // 8. @google/genai ApiError -> mapped upstream AI status with safe non-PII diagnostics
+  // 8. RateLimiter quota exhaustion -> 429 Too Many Requests
+  if (err instanceof RateLimitError || (err instanceof Error && err.name === 'RateLimitError')) {
+    logSafeRequestError(err, 429, req.method, req.path, 'AI_RATE_LIMITED');
+    const response: StructuredGenericErrorResponse = {
+      error: 'AI rate limit exceeded',
+      code: 'AI_RATE_LIMITED',
+      message: 'The upstream AI service is temporarily rate-limited. Please try again shortly.',
+    };
+    return res.status(429).json(response);
+  }
+
+  // 9. RateLimiter SLA timeout -> 503 Service Unavailable (safe message, no internal details)
+  if (err instanceof TimeoutError || (err instanceof Error && err.name === 'TimeoutError')) {
+    logSafeRequestError(err, 503, req.method, req.path, 'AI_UNAVAILABLE');
+    const response: StructuredGenericErrorResponse = {
+      error: 'AI service unavailable',
+      code: 'AI_UNAVAILABLE',
+      message: 'The upstream AI service is temporarily unavailable. Please try again shortly.',
+    };
+    return res.status(503).json(response);
+  }
+
+  // 10. Upstream AI malformed JSON / non-object payload -> 502 Bad Gateway
+  if (err instanceof Error && err.name === 'AiUpstreamPayloadError') {
+    logSafeRequestError(err, 502, req.method, req.path, 'AI_UPSTREAM_ERROR');
+    const response: StructuredGenericErrorResponse = {
+      error: 'AI upstream error',
+      code: 'AI_UPSTREAM_ERROR',
+      message: 'The upstream AI service returned a malformed response.',
+    };
+    return res.status(502).json(response);
+  }
+
+  // 11. @google/genai ApiError -> mapped upstream AI status with safe non-PII diagnostics
   if (isGenAiApiError(err)) {
     const mapped = mapGenAiApiError(err.status);
     const upstreamCode = extractSafeUpstreamCode(err);
@@ -297,7 +331,7 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, next) => {
     return res.status(mapped.status).json(response);
   }
 
-  // 9. Fallback for unexpected internal errors -> 500 Internal Server Error
+  // 12. Fallback for unexpected internal errors -> 500 Internal Server Error
   logSafeRequestError(err, 500, req.method, req.path);
   const response: StructuredGenericErrorResponse = {
     error: 'Internal server error',

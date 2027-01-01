@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import type { ChunkSearchResult, DocumentChunk } from '@oscar/shared';
 import {
+  MIN_SEMANTIC_SIMILARITY,
   RRF_DEFAULT_K,
   cosineSimilarity,
   rankChunksBySemanticSimilarity,
@@ -40,7 +41,7 @@ describe('HybridSearch', () => {
   });
 
   describe('rankChunksBySemanticSimilarity', () => {
-    it('filters by docId, clamps negative scores to 0, limits results, and tie-breaks by chunk.id', () => {
+    it('filters by docId, drops negative scores, limits results, and tie-breaks by chunk.id', () => {
       const chunks = [
         makeChunk(`${DOC_A}:p2`, DOC_A, 'Second chunk with exact tie score'),
         makeChunk(`${DOC_A}:p1`, DOC_A, 'First chunk with exact tie score'),
@@ -51,7 +52,7 @@ describe('HybridSearch', () => {
         [1, 0], // tie with p1
         [1, 0], // tie with p2
         [1, 0], // doc B
-        [-1, 0], // negative -> clamped to 0
+        [-1, 0], // negative -> dropped
       ];
 
       const scoped = rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0], {
@@ -65,7 +66,82 @@ describe('HybridSearch', () => {
       expect(scoped[0].score).toBeCloseTo(1, 6);
 
       const all = rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0], { limit: 10 });
-      expect(all.find((r) => r.chunk.id === `${DOC_A}:p3`)?.score).toBe(0);
+      expect(all.find((r) => r.chunk.id === `${DOC_A}:p3`)).toBeUndefined();
+      expect(all).toHaveLength(3);
+    });
+
+    it('drops zero and negative cosine scores instead of emitting zero-score entries', () => {
+      const chunks = [
+        makeChunk(`${DOC_A}:zero`, DOC_A, 'Orthogonal vector chunk'),
+        makeChunk(`${DOC_A}:neg`, DOC_A, 'Opposite vector chunk'),
+        makeChunk(`${DOC_A}:pos`, DOC_A, 'Matching vector chunk'),
+      ];
+      const embeddings = [
+        [0, 1],
+        [-1, 0],
+        [0.9, 0.1],
+      ];
+
+      const results = rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0], { limit: 10 });
+      expect(results.map((r) => r.chunk.id)).toEqual([`${DOC_A}:pos`]);
+      expect(results[0].score).toBeGreaterThanOrEqual(MIN_SEMANTIC_SIMILARITY);
+    });
+
+    it('returns empty array when any chunk embedding dimension mismatches queryEmbedding', () => {
+      const chunks = [
+        makeChunk(`${DOC_A}:ok`, DOC_A, 'Valid 2D vector'),
+        makeChunk(`${DOC_A}:bad`, DOC_A, 'Mismatched 3D vector'),
+      ];
+      const embeddings = [
+        [1, 0],
+        [1, 0, 0],
+      ];
+
+      expect(rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0])).toEqual([]);
+      expect(rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0], { docId: DOC_A })).toEqual(
+        [],
+      );
+    });
+
+    it('drops low-similarity chunks below MIN_SEMANTIC_SIMILARITY and preserves/ranks matches at or above the floor', () => {
+      const belowCosine = MIN_SEMANTIC_SIMILARITY - 0.05;
+      const belowSin = Math.sqrt(1 - belowCosine * belowCosine);
+      const exactSin = Math.sqrt(1 - MIN_SEMANTIC_SIMILARITY * MIN_SEMANTIC_SIMILARITY);
+      const highCosine = 0.85;
+      const highSin = Math.sqrt(1 - highCosine * highCosine);
+
+      const chunks = [
+        makeChunk(`${DOC_A}:below`, DOC_A, 'Below floor similarity'),
+        makeChunk(`${DOC_A}:exact`, DOC_A, 'At floor similarity'),
+        makeChunk(`${DOC_A}:high`, DOC_A, 'High similarity'),
+      ];
+      const embeddings = [
+        [belowCosine, belowSin],
+        [MIN_SEMANTIC_SIMILARITY, exactSin],
+        [highCosine, highSin],
+      ];
+
+      const results = rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0], { limit: 10 });
+      expect(results.map((r) => r.chunk.id)).toEqual([`${DOC_A}:high`, `${DOC_A}:exact`]);
+      expect(results[0].score).toBeCloseTo(highCosine, 6);
+      expect(results[1].score).toBeCloseTo(MIN_SEMANTIC_SIMILARITY, 6);
+    });
+
+    it('returns empty array when all chunks fall below MIN_SEMANTIC_SIMILARITY', () => {
+      const belowCosine = MIN_SEMANTIC_SIMILARITY - 0.05;
+      const belowSin = Math.sqrt(1 - belowCosine * belowCosine);
+      const chunks = [
+        makeChunk(`${DOC_A}:c1`, DOC_A, 'Orthogonal chunk'),
+        makeChunk(`${DOC_A}:c2`, DOC_A, 'Weak similarity chunk'),
+        makeChunk(`${DOC_A}:c3`, DOC_A, 'Negative similarity chunk'),
+      ];
+      const embeddings = [
+        [0, 1],
+        [belowCosine, belowSin],
+        [-0.5, 0.5],
+      ];
+
+      expect(rankChunksBySemanticSimilarity(chunks, embeddings, [1, 0])).toEqual([]);
     });
 
     it('returns empty array on mismatched lengths, empty query, or limit <= 0', () => {
