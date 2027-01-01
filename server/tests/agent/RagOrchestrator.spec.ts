@@ -1276,4 +1276,77 @@ describe('RagOrchestrator', () => {
       infoSpy.mockRestore();
     }
   });
+
+  it('v2.1.1: does not falsely refuse inline bracketed citation markers [1], [2], [3] or markdown heading ordinals', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer:
+          '### 1. Summary\nFirst clause applies [1]. Second clause governs termination [2][3].',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'First clause applies to all members.' },
+          { chunkId: 'c2', quote: 'Second clause governs termination with notice.' },
+        ],
+      }),
+    );
+
+    const result = await new RagOrchestrator({ genAiClient: client }).askGrounded({
+      question: 'Summarize the clauses',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Doc',
+          paragraphIndex: 0,
+          text: 'First clause applies to all members.',
+        },
+        {
+          chunkId: 'c2',
+          documentTitle: 'Doc',
+          paragraphIndex: 1,
+          text: 'Second clause governs termination with notice.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.refused).toBe(false);
+    expect(result.citations).toHaveLength(2);
+  });
+
+  it('v2.1.1: still refuses fabricated factual numbers (2099, €999, and [2099])', async () => {
+    const fabricatedAnswers = [
+      'Renewed in 2099 under standard terms.',
+      'Total cost is €999 under standard terms.',
+      'Reference year [2099] under standard terms.',
+    ];
+
+    for (const answer of fabricatedAnswers) {
+      const { client } = createMockClient(
+        JSON.stringify({
+          answer,
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'c1', quote: 'Renewed in 2026 for €100 under standard terms.' }],
+        }),
+      );
+
+      const result = await new RagOrchestrator({ genAiClient: client }).askGrounded({
+        question: 'When and how much?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Contract',
+            paragraphIndex: 0,
+            text: 'Renewed in 2026 for €100 under standard terms.',
+          },
+        ],
+      });
+
+      expect(result.grounded).toBe(false);
+      expect(result.refused).toBe(true);
+      expect(result.answer).toBe(DEFAULT_REFUSAL_ANSWER);
+      expect(result.citations).toEqual([]);
+    }
+  });
 });
