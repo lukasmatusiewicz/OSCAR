@@ -51,7 +51,7 @@ export function isAllowedEmbedDownloadUrl(url: URL): boolean {
 }
 
 /**
- * Resolves a model file path strictly contained within `cacheDir`.
+ * Resolves a model file path strictly contained within the model directory inside `cacheDir`.
  */
 export function resolveSafeEmbedPath(
   cacheDir: string,
@@ -60,9 +60,13 @@ export function resolveSafeEmbedPath(
 ): string {
   const { owner, repo } = validateEmbedModelId(modelId);
   const resolvedCacheDir = path.resolve(cacheDir);
-  const resolvedTargetPath = path.resolve(resolvedCacheDir, owner, repo, relativePath);
+  const resolvedModelDir = path.resolve(resolvedCacheDir, owner, repo);
+  const resolvedTargetPath = path.resolve(resolvedModelDir, relativePath);
   if (!resolvedTargetPath.startsWith(resolvedCacheDir + path.sep)) {
     throw new Error('Resolved embedding model path escapes the configured cache directory.');
+  }
+  if (!resolvedTargetPath.startsWith(resolvedModelDir + path.sep)) {
+    throw new Error('Resolved embedding file path escapes the configured model directory.');
   }
   return resolvedTargetPath;
 }
