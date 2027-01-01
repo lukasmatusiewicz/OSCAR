@@ -140,6 +140,35 @@ RUN mkdir -p "${NER_CACHE_DIR}" && chmod 0700 "${NER_CACHE_DIR}" && \
       } \
       if (!embedDownloaded) throw new Error('No ONNX weights found for ' + process.env.EMBED_MODEL_ID); \
     "; \
+    NER_ALLOW_REMOTE_MODELS=false EMBED_MODEL_ID="${EMBED_MODEL_ID}" NER_CACHE_DIR="${NER_CACHE_DIR}" \
+    node --input-type=module -e "\
+      const { createTextEmbedder, resolveEmbedDtype } = await import('/app/server/dist/server/src/worker/embeddingPipeline.js'); \
+      const modelId = process.env.EMBED_MODEL_ID.trim(); \
+      const cacheDir = process.env.NER_CACHE_DIR; \
+      const dtype = resolveEmbedDtype(cacheDir, modelId); \
+      const embedder = createTextEmbedder({ modelId, cacheDir, allowRemoteModels: false }); \
+      const startedAt = Date.now(); \
+      const res = await embedder.embed(['offline smoke check'], 'query'); \
+      const durationMs = Date.now() - startedAt; \
+      if (!Array.isArray(res?.embeddings) || res.embeddings.length !== 1) { \
+        throw new Error('Offline embed smoke check failed: expected embeddings length 1'); \
+      } \
+      if (!Number.isInteger(res.dimension) || res.dimension <= 0) { \
+        throw new Error('Offline embed smoke check failed: invalid dimension ' + String(res.dimension)); \
+      } \
+      const vec = res.embeddings[0]; \
+      if (!Array.isArray(vec) || vec.length !== res.dimension) { \
+        throw new Error('Offline embed smoke check failed: vector length mismatch'); \
+      } \
+      if (!vec.every((v) => typeof v === 'number' && Number.isFinite(v))) { \
+        throw new Error('Offline embed smoke check failed: non-finite embedding value'); \
+      } \
+      const norm = Math.hypot(...vec); \
+      if (!Number.isFinite(norm) || Math.abs(norm - 1) >= 1e-2) { \
+        throw new Error('Offline embed smoke check failed: unexpected L2 norm ' + String(norm)); \
+      } \
+      console.log('Offline embed smoke check OK:', JSON.stringify({ modelId, dtype, dimension: res.dimension, durationMs, norm: norm.toFixed(4) })); \
+    "; \
     chmod 0700 "${NER_CACHE_DIR}"; \
   fi
 
