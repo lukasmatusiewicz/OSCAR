@@ -907,10 +907,12 @@ export const VaultSearchPanel: React.FC<VaultSearchPanelProps> = ({
             zero-match fallback, each capped at {RAG_MAX_CHUNK_TEXT_LENGTH.toLocaleString('en-US')}{' '}
             chars — never the whole document) to Google Gemini (
             <code style={{ fontSize: '0.75rem' }}>POST /api/rag/ask</code>) after Tier-1 PII masking
-            with zero DB persistence. No AI request is made automatically before submit. On the{' '}
-            <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong>, Google may
-            use submitted prompts to improve its models, which is why OSCAR masks detected PII
-            before sending excerpts.
+            with zero DB persistence. No AI request is made automatically before submit. Avoid the{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Gemini API Free Tier</strong> for private
+            documents (Google may use submitted prompts to improve its models) and use the{' '}
+            <strong style={{ color: 'var(--oscar-text)' }}>Paid Tier</strong> instead (where Google
+            does not use submitted prompts to improve its models). OSCAR masks detected PII before
+            sending excerpts.
           </div>
 
           <form

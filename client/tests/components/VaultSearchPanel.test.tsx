@@ -393,6 +393,9 @@ describe('VaultSearchPanel', () => {
       expect(disclosure).toHaveTextContent(/Tier-1 PII masking/i);
       expect(disclosure).toHaveTextContent(/Gemini API Free Tier/i);
       expect(disclosure).toHaveTextContent(/improve its models/i);
+      expect(disclosure).toHaveTextContent(/Paid Tier/i);
+      expect(disclosure).toHaveTextContent(/does not use submitted prompts to improve its models/i);
+      expect(disclosure).toHaveTextContent(/masks detected PII before sending excerpts/i);
       expect(screen.getByLabelText('Question for AI')).toBeInTheDocument();
       const askAiBtn = screen.getByTestId('vault-ask-rag-btn');
       expect(askAiBtn).toHaveTextContent('Ask AI');
@@ -1455,6 +1458,7 @@ describe('VaultSearchPanel', () => {
       expect(disclosure).toHaveTextContent(/POST \/api\/rag\/ask/);
       expect(disclosure).toHaveTextContent(/No AI request is made automatically before submit/i);
       expect(disclosure).toHaveTextContent(/Gemini API Free Tier/i);
+      expect(disclosure).toHaveTextContent(/Paid Tier/i);
 
       // Typing into search or AI question input must not trigger automatic AI or embed calls
       fireEvent.change(screen.getByTestId('vault-content-search-input'), {
