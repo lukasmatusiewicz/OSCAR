@@ -13,6 +13,7 @@ export const EMBED_REQUIRED_FILES = [
   'special_tokens_map.json',
 ] as const;
 export const EMBED_MODEL_CANDIDATES = ['onnx/model_quantized.onnx', 'onnx/model.onnx'] as const;
+export const DEFAULT_EMBED_DTYPE = 'q8' as const;
 
 const ALLOWED_EMBED_HOST_PATTERNS: readonly RegExp[] = [
   /^huggingface\.co$/i,
@@ -78,6 +79,33 @@ function isRegularNonSymlinkFile(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Resolves the ONNX quantization dtype matching the cached embedding model file.
+ * Returns `'q8'` for `onnx/model_quantized.onnx`, `'fp32'` when only `onnx/model.onnx`
+ * is present as a regular non-symlink file, and defaults to `DEFAULT_EMBED_DTYPE` (`'q8'`).
+ */
+export function resolveEmbedDtype(
+  cacheDir?: string,
+  modelId: string = DEFAULT_EMBED_MODEL_ID,
+): 'q8' | 'fp32' {
+  if (!cacheDir) {
+    return DEFAULT_EMBED_DTYPE;
+  }
+  try {
+    if (
+      isRegularNonSymlinkFile(resolveSafeEmbedPath(cacheDir, modelId, 'onnx/model_quantized.onnx'))
+    ) {
+      return 'q8';
+    }
+    if (isRegularNonSymlinkFile(resolveSafeEmbedPath(cacheDir, modelId, 'onnx/model.onnx'))) {
+      return 'fp32';
+    }
+  } catch {
+    return DEFAULT_EMBED_DTYPE;
+  }
+  return DEFAULT_EMBED_DTYPE;
 }
 
 /**
@@ -255,8 +283,10 @@ export function createDefaultEmbeddingPipeline(options: {
         }
         transformers.env.allowRemoteModels = allowRemoteModels;
 
+        const dtype = resolveEmbedDtype(cacheDir, modelId);
         const extractor = await transformers.pipeline('feature-extraction', modelId, {
           ...(cacheDir ? { cache_dir: cacheDir } : {}),
+          dtype,
           local_files_only: !allowRemoteModels,
         });
 

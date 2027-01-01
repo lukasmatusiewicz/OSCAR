@@ -10,6 +10,7 @@ import {
 } from '@oscar/shared';
 import { RateLimiter } from '../gateway/RateLimiter.js';
 import { PrivacyGuard, TOKEN_PATTERN } from '../privacy/PrivacyGuard.js';
+import { logger } from '../utils/logger.js';
 import {
   DEFAULT_GEMINI_API_VERSION,
   DEFAULT_GEMINI_MODEL,
@@ -294,6 +295,8 @@ export class AiUpstreamPayloadError extends Error {
   }
 }
 
+export type RagRefusalReason = 'model_refused' | 'no_valid_citations' | 'unsupported_digits';
+
 export interface RagOrchestratorOptions {
   apiKey?: string;
   model?: string;
@@ -462,10 +465,12 @@ function meetsQuoteLengthPolicy(normalizedQuote: string): boolean {
 
 /**
  * Extracts digit-bearing tokens from an answer after stripping `[TYPE_N]` placeholders
- * so synthetic token indices are never flagged as fabricated numbers.
+ * and leading markdown numbered-list ordinals (`1. `, `2) `) so synthetic token indices
+ * and list markers are never flagged as fabricated numbers.
  */
 function extractDigitBearingTokens(answer: string): string[] {
-  const withoutTokens = answer
+  const withoutListOrdinals = answer.replace(/^[ \t]*\d+[.)][ \t]+/gm, '');
+  const withoutTokens = withoutListOrdinals
     .replace(GLOBAL_TOKEN_RE, ' ')
     .replace(GLOBAL_LITERAL_TOKEN_MARKER_RE, ' ');
   const parts = withoutTokens.split(/\s+/);
@@ -813,6 +818,15 @@ export class RagOrchestrator {
     const durationMs = Date.now() - startTime;
 
     if (parsed.refused === true || parsed.grounded === false || validCitations.length === 0) {
+      const refusalReason: RagRefusalReason =
+        parsed.refused === true ? 'model_refused' : 'no_valid_citations';
+      logger.info('RagOrchestrator', 'Grounded answer refused', {
+        refusalReason,
+        model: this.model,
+        durationMs,
+        citationCount: validCitations.length,
+        requestedChunkCount: request.chunks.length,
+      });
       return {
         answer: parsed.refused === true ? rehydratedAnswer : DEFAULT_REFUSAL_ANSWER,
         grounded: false,
@@ -825,8 +839,8 @@ export class RagOrchestrator {
     }
 
     // Answer-support check: every digit-bearing token in the rehydrated answer (excluding
-    // synthetic `[TYPE_N]` placeholders) must appear on Unicode token boundaries in at least
-    // one cited chunk's normalized text.
+    // synthetic `[TYPE_N]` placeholders and markdown list ordinals) must appear on Unicode
+    // token boundaries in at least one cited chunk's normalized text.
     const answerDigitTokens = extractDigitBearingTokens(rehydratedAnswer);
     if (answerDigitTokens.length > 0) {
       const citedNormalizedTexts = validCitations.map(
@@ -836,6 +850,14 @@ export class RagOrchestrator {
         citedNormalizedTexts.some((chunkText) => matchesOnUnicodeWordBoundary(chunkText, token)),
       );
       if (!allDigitsSupported) {
+        const refusalReason: RagRefusalReason = 'unsupported_digits';
+        logger.info('RagOrchestrator', 'Grounded answer refused', {
+          refusalReason,
+          model: this.model,
+          durationMs,
+          citationCount: validCitations.length,
+          requestedChunkCount: request.chunks.length,
+        });
         return {
           answer: DEFAULT_REFUSAL_ANSWER,
           grounded: false,

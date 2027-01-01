@@ -32,6 +32,7 @@ import {
 } from '../../src/agent/RagOrchestrator.js';
 import { PrivacyGuard } from '../../src/privacy/PrivacyGuard.js';
 import { RateLimiter } from '../../src/gateway/RateLimiter.js';
+import { logger } from '../../src/utils/logger.js';
 import type { GenAiClientLike } from '../../src/agent/GeminiOrchestrator.js';
 
 function createMockClient(responseText: string | null | undefined): {
@@ -952,5 +953,159 @@ describe('RagOrchestrator', () => {
         consentConfirmed: true,
       }),
     ).rejects.toBeInstanceOf(AiUpstreamPayloadError);
+  });
+
+  it('allows grounded markdown numbered-list answers without false digit refusals', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer:
+          'Summary of obligations:\n1. Submit written notice before departure.\n2) Return all company equipment upon exit.',
+        grounded: true,
+        refused: false,
+        citations: [
+          { chunkId: 'c1', quote: 'Submit written notice before departure.' },
+          { chunkId: 'c1', quote: 'Return all company equipment upon exit.' },
+        ],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'List the exit obligations.',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Handbook',
+          paragraphIndex: 0,
+          text: 'Submit written notice before departure. Return all company equipment upon exit.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.refused).toBe(false);
+    expect(result.citations).toHaveLength(2);
+  });
+
+  it('still refuses unsupported digits inside numbered-list item bodies', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: '1. Total is 99999 EUR.\n2. Standard terms apply.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'Total is 500 EUR under standard terms apply.' }],
+      }),
+    );
+
+    const orchestrator = new RagOrchestrator({ genAiClient: client });
+    const result = await orchestrator.askGrounded({
+      question: 'What is the total?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Invoice',
+          paragraphIndex: 0,
+          text: 'Total is 500 EUR under standard terms apply.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(false);
+    expect(result.refused).toBe(true);
+    expect(result.citations).toEqual([]);
+    expect(result.answer).toBe(DEFAULT_REFUSAL_ANSWER);
+  });
+
+  it('logs zero-PII refusalReason metadata on model_refused, no_valid_citations, and unsupported_digits', async () => {
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+
+    try {
+      // 1. model_refused
+      const { client: refusedClient } = createMockClient(
+        JSON.stringify({
+          answer: 'No data about secret-user@example.com in excerpts.',
+          grounded: false,
+          refused: true,
+          citations: [],
+        }),
+      );
+      await new RagOrchestrator({ genAiClient: refusedClient }).askGrounded({
+        question: 'Tell me about secret-user@example.com',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Doc',
+            paragraphIndex: 0,
+            text: 'Confidential chunk body text.',
+          },
+        ],
+      });
+
+      // 2. no_valid_citations
+      const { client: noCitClient } = createMockClient(
+        JSON.stringify({
+          answer: 'Fabricated answer with private note.',
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'missing', quote: 'Non-existent verbatim quote.' }],
+        }),
+      );
+      await new RagOrchestrator({ genAiClient: noCitClient }).askGrounded({
+        question: 'Private question text?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Doc',
+            paragraphIndex: 0,
+            text: 'Different source wording here.',
+          },
+        ],
+      });
+
+      // 3. unsupported_digits
+      const { client: digitClient } = createMockClient(
+        JSON.stringify({
+          answer: '1. Total is 99999 EUR.',
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'c1', quote: 'Total is 500 EUR according to invoice.' }],
+        }),
+      );
+      await new RagOrchestrator({ genAiClient: digitClient }).askGrounded({
+        question: 'How much is owed?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Invoice',
+            paragraphIndex: 0,
+            text: 'Total is 500 EUR according to invoice.',
+          },
+        ],
+      });
+
+      expect(infoSpy).toHaveBeenCalledTimes(3);
+      const reasons = infoSpy.mock.calls.map((call) => (call[2] as { refusalReason?: string }).refusalReason);
+      expect(reasons).toEqual(['model_refused', 'no_valid_citations', 'unsupported_digits']);
+
+      for (const call of infoSpy.mock.calls) {
+        expect(call[0]).toBe('RagOrchestrator');
+        const serialized = JSON.stringify(call);
+        expect(serialized).not.toContain('secret-user@example.com');
+        expect(serialized).not.toContain('Confidential chunk body text');
+        expect(serialized).not.toContain('Fabricated answer');
+        expect(serialized).not.toContain('Private question text');
+        expect(serialized).not.toContain('99999');
+        const meta = call[2] as Record<string, unknown>;
+        expect(Object.keys(meta).sort()).toEqual([
+          'citationCount',
+          'durationMs',
+          'model',
+          'refusalReason',
+          'requestedChunkCount',
+        ]);
+      }
+    } finally {
+      infoSpy.mockRestore();
+    }
   });
 });

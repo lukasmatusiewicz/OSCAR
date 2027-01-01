@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   createDefaultEmbeddingPipeline,
   createTextEmbedder,
+  DEFAULT_EMBED_DTYPE,
   DEFAULT_EMBED_MODEL_ID,
   EMBED_MAX_REDIRECTS,
   EMBED_MODEL_CANDIDATES,
@@ -14,6 +15,7 @@ import {
   isEmbedderOfflineReady,
   MAX_EMBED_MODEL_BYTES,
   normalizeEmbeddingOutputs,
+  resolveEmbedDtype,
   resolveSafeEmbedPath,
   SAFE_EMBED_MODEL_ID_REGEX,
   validateEmbedModelId,
@@ -149,6 +151,7 @@ describe('createDefaultEmbeddingPipeline & createTextEmbedder', () => {
     expect(mockPipeline).toHaveBeenCalledTimes(1);
     expect(mockPipeline).toHaveBeenCalledWith('feature-extraction', DEFAULT_EMBED_MODEL_ID, {
       cache_dir: '/var/cache/oscar-models',
+      dtype: DEFAULT_EMBED_DTYPE,
       local_files_only: true,
     });
     expect(mockEnv.cacheDir).toBe('/var/cache/oscar-models');
@@ -177,6 +180,7 @@ describe('createDefaultEmbeddingPipeline & createTextEmbedder', () => {
     await pipelineFn(['query: test'], { pooling: 'mean', normalize: true });
 
     expect(mockPipeline).toHaveBeenCalledWith('feature-extraction', 'custom/e5-model', {
+      dtype: DEFAULT_EMBED_DTYPE,
       local_files_only: false,
     });
     expect(mockEnv.allowRemoteModels).toBe(true);
@@ -342,5 +346,42 @@ describe('H3 embedding model safety & offline readiness helpers', () => {
 
     writeFileSync(onnxPath, 'weights');
     expect(isEmbedderOfflineReady({ cacheDir, modelId: DEFAULT_EMBED_MODEL_ID })).toBe(true);
+  });
+
+  it('resolves dtype to q8 by default/when quantized model exists and fp32 when only model.onnx is cached', async () => {
+    expect(DEFAULT_EMBED_DTYPE).toBe('q8');
+    expect(resolveEmbedDtype()).toBe('q8');
+    expect(resolveEmbedDtype('/tmp/nonexistent-oscar-dir', '../bad')).toBe('q8');
+
+    const cacheDir = mkdtempSync(path.join(tmpdir(), 'oscar-embed-dtype-'));
+    tempDirs.push(cacheDir);
+    const onnxDir = path.join(cacheDir, 'Xenova', 'multilingual-e5-small', 'onnx');
+    mkdirSync(onnxDir, { recursive: true });
+
+    // Empty cache falls back to q8
+    expect(resolveEmbedDtype(cacheDir, DEFAULT_EMBED_MODEL_ID)).toBe('q8');
+
+    // Only unquantized model.onnx present -> fp32
+    const fp32Path = path.join(onnxDir, 'model.onnx');
+    writeFileSync(fp32Path, 'fp32-weights');
+    expect(resolveEmbedDtype(cacheDir, DEFAULT_EMBED_MODEL_ID)).toBe('fp32');
+
+    mockPipeline.mockClear();
+    const pipelineFn = createDefaultEmbeddingPipeline({
+      cacheDir,
+      modelId: DEFAULT_EMBED_MODEL_ID,
+      allowRemoteModels: false,
+    });
+    await pipelineFn(['query: test'], { pooling: 'mean', normalize: true });
+    expect(mockPipeline).toHaveBeenCalledWith('feature-extraction', DEFAULT_EMBED_MODEL_ID, {
+      cache_dir: cacheDir,
+      dtype: 'fp32',
+      local_files_only: true,
+    });
+
+    // When both exist, quantized takes precedence -> q8
+    const q8Path = path.join(onnxDir, 'model_quantized.onnx');
+    writeFileSync(q8Path, 'q8-weights');
+    expect(resolveEmbedDtype(cacheDir, DEFAULT_EMBED_MODEL_ID)).toBe('q8');
   });
 });
