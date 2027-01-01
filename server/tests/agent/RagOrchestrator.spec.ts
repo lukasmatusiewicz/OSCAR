@@ -1096,14 +1096,182 @@ describe('RagOrchestrator', () => {
         expect(serialized).not.toContain('Private question text');
         expect(serialized).not.toContain('99999');
         const meta = call[2] as Record<string, unknown>;
-        expect(Object.keys(meta).sort()).toEqual([
-          'citationCount',
-          'durationMs',
-          'model',
-          'refusalReason',
-          'requestedChunkCount',
-        ]);
+        const expectedKeys =
+          meta.refusalReason === 'unsupported_digits'
+            ? [
+                'citationCount',
+                'durationMs',
+                'model',
+                'refusalReason',
+                'requestedChunkCount',
+                'unsupportedDigitCount',
+              ]
+            : ['citationCount', 'durationMs', 'model', 'refusalReason', 'requestedChunkCount'];
+        expect(Object.keys(meta).sort()).toEqual(expectedKeys);
+        if (meta.refusalReason === 'unsupported_digits') {
+          expect(meta.unsupportedDigitCount).toBe(1);
+        }
       }
+    } finally {
+      infoSpy.mockRestore();
+    }
+  });
+
+  it('v2.1.1: does not falsely refuse bold numbered lists or inline parenthesized list markers', async () => {
+    const { client: boldListClient } = createMockClient(
+      JSON.stringify({
+        answer: '**1.** First fact applies.\n**2.** Second fact applies.\n- **3.** Third bullet.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'First fact applies and second fact applies.' }],
+      }),
+    );
+
+    const boldResult = await new RagOrchestrator({ genAiClient: boldListClient }).askGrounded({
+      question: 'List the facts',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Doc',
+          paragraphIndex: 0,
+          text: 'First fact applies and second fact applies.',
+        },
+      ],
+    });
+    expect(boldResult.grounded).toBe(true);
+    expect(boldResult.refused).toBe(false);
+
+    const { client: inlineParenClient } = createMockClient(
+      JSON.stringify({
+        answer: '(1) first point and (2) second point, plus (3).',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'First point and second point are verified.' }],
+      }),
+    );
+
+    const inlineResult = await new RagOrchestrator({
+      genAiClient: inlineParenClient,
+    }).askGrounded({
+      question: 'Summarize the points',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Doc',
+          paragraphIndex: 0,
+          text: 'First point and second point are verified.',
+        },
+      ],
+    });
+    expect(inlineResult.grounded).toBe(true);
+    expect(inlineResult.refused).toBe(false);
+  });
+
+  it('v2.1.1: normalizes thousand/decimal separators across answer and chunks', async () => {
+    const cases: Array<{ answerNum: string; chunkNum: string }> = [
+      { answerNum: '1.000', chunkNum: '1000' },
+      { answerNum: '1000', chunkNum: '1.000' },
+      { answerNum: '1.000', chunkNum: '1,000' },
+      { answerNum: '1.000', chunkNum: '1\u00a0000' },
+      { answerNum: '1\u00a0000', chunkNum: '1000' },
+    ];
+
+    for (const { answerNum, chunkNum } of cases) {
+      const { client } = createMockClient(
+        JSON.stringify({
+          answer: `Total balance is ${answerNum} EUR.`,
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'c1', quote: `Balance recorded as ${chunkNum} EUR today.` }],
+        }),
+      );
+
+      const result = await new RagOrchestrator({ genAiClient: client }).askGrounded({
+        question: 'What is the total balance?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Ledger',
+            paragraphIndex: 0,
+            text: `Balance recorded as ${chunkNum} EUR today.`,
+          },
+        ],
+      });
+
+      expect(result.grounded).toBe(true);
+      expect(result.refused).toBe(false);
+    }
+  });
+
+  it('v2.1.1: accepts answer digits present in another sent (non-cited) request chunk', async () => {
+    const { client } = createMockClient(
+      JSON.stringify({
+        answer: 'Confirmed policy effective in 2026.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'Confirmed policy applies to all accounts.' }],
+      }),
+    );
+
+    const result = await new RagOrchestrator({ genAiClient: client }).askGrounded({
+      question: 'When is the policy effective?',
+      chunks: [
+        {
+          chunkId: 'c1',
+          documentTitle: 'Policy',
+          paragraphIndex: 0,
+          text: 'Confirmed policy applies to all accounts.',
+        },
+        {
+          chunkId: 'c2',
+          documentTitle: 'Policy',
+          paragraphIndex: 1,
+          text: 'Effective year is 2026.',
+        },
+      ],
+    });
+
+    expect(result.grounded).toBe(true);
+    expect(result.refused).toBe(false);
+  });
+
+  it('v2.1.1: still refuses fabricated year (2099) and currency amount (€999) and logs unsupportedDigitCount only', async () => {
+    const infoSpy = vi.spyOn(logger, 'info').mockImplementation(() => undefined);
+    try {
+      const { client } = createMockClient(
+        JSON.stringify({
+          answer: 'Renewed in (2099) for €999 total.',
+          grounded: true,
+          refused: false,
+          citations: [{ chunkId: 'c1', quote: 'Renewed in 2026 for €100 total.' }],
+        }),
+      );
+
+      const result = await new RagOrchestrator({ genAiClient: client }).askGrounded({
+        question: 'When and how much?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Contract',
+            paragraphIndex: 0,
+            text: 'Renewed in 2026 for €100 total.',
+          },
+        ],
+      });
+
+      expect(result.grounded).toBe(false);
+      expect(result.refused).toBe(true);
+      expect(result.answer).toBe(DEFAULT_REFUSAL_ANSWER);
+      expect(result.citations).toEqual([]);
+      expect(infoSpy).toHaveBeenCalledTimes(1);
+
+      const meta = infoSpy.mock.calls[0][2] as Record<string, unknown>;
+      expect(meta.refusalReason).toBe('unsupported_digits');
+      expect(meta.unsupportedDigitCount).toBe(2);
+      const serialized = JSON.stringify(infoSpy.mock.calls[0]);
+      expect(serialized).not.toContain('2099');
+      expect(serialized).not.toContain('999');
+      expect(serialized).not.toContain('Renewed');
     } finally {
       infoSpy.mockRestore();
     }

@@ -383,7 +383,7 @@ describe('GeminiOrchestrator', () => {
   });
 
   describe('FinOps maxOutputTokens Safeguard', () => {
-    it('defaults maxOutputTokens to DEFAULT_MAX_OUTPUT_TOKENS (2048)', async () => {
+    it('defaults maxOutputTokens to DEFAULT_MAX_OUTPUT_TOKENS (8192)', async () => {
       const prevEnv = process.env.GEMINI_MAX_OUTPUT_TOKENS;
       delete process.env.GEMINI_MAX_OUTPUT_TOKENS;
 
@@ -398,8 +398,8 @@ describe('GeminiOrchestrator', () => {
 
       await orchestrator.extractTask('Budget review');
       const callArgs = mockGenerateContent.mock.calls[0][0] as GenerateContentParams;
-      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(2048);
-      expect(callArgs.config.maxOutputTokens).toBe(2048);
+      expect(DEFAULT_MAX_OUTPUT_TOKENS).toBe(8192);
+      expect(callArgs.config.maxOutputTokens).toBe(8192);
 
       if (prevEnv !== undefined) {
         process.env.GEMINI_MAX_OUTPUT_TOKENS = prevEnv;

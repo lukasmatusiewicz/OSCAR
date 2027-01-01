@@ -463,16 +463,41 @@ function meetsQuoteLengthPolicy(normalizedQuote: string): boolean {
   );
 }
 
+const NUMERIC_SEPARATOR_RE = /[.,\u00a0 ]+/g;
+const INLINE_PAREN_ORDINAL_RE = /(?:^|(?<=[ \t:;—–,-]))\(\d{1,2}\)(?=[ \t.,;:]|$)/g;
+const LIST_ORDINAL_PREFIX_RE = /^[ \t]*(?:[-*][ \t]+)?\*{0,2}\(?\d+[.)]\*{0,2}[ \t]+/gm;
+
 /**
- * Extracts digit-bearing tokens from an answer after stripping `[TYPE_N]` placeholders
- * and leading markdown numbered-list ordinals (`1. `, `2) `) so synthetic token indices
- * and list markers are never flagged as fabricated numbers.
+ * Strips thousand/decimal separators (`.`, `,`, NBSP, regular space) from a
+ * digit-bearing token so formatted numbers like `1.000`, `1,000`, `1 000`, and
+ * `1\u00a0000` match unformatted `1000`.
+ */
+function normalizeNumericToken(token: string): string {
+  return token.replace(NUMERIC_SEPARATOR_RE, '');
+}
+
+/**
+ * Collapses thousand/decimal separators inside digit sequences so formatted
+ * numbers in chunk text can be matched on Unicode word boundaries.
+ */
+function normalizeChunkNumericSeparators(text: string): string {
+  return text.replace(/(\d)[.,\u00a0 ]+(?=\d)/g, '$1');
+}
+
+/**
+ * Extracts digit-bearing tokens from an answer after stripping `[TYPE_N]` placeholders,
+ * `[LITERAL:TYPE_N]` markers, markdown/bold/bulleted/parenthesized list ordinals, and
+ * inline parenthesized list markers `(1)`, `(2)` so synthetic indices and list markers
+ * are never flagged as fabricated numbers while factual 4-digit years like `(2026)` remain.
  */
 function extractDigitBearingTokens(answer: string): string[] {
-  const withoutListOrdinals = answer.replace(/^[ \t]*\d+[.)][ \t]+/gm, '');
+  const withoutListOrdinals = answer
+    .replace(LIST_ORDINAL_PREFIX_RE, '')
+    .replace(INLINE_PAREN_ORDINAL_RE, ' ');
   const withoutTokens = withoutListOrdinals
     .replace(GLOBAL_TOKEN_RE, ' ')
-    .replace(GLOBAL_LITERAL_TOKEN_MARKER_RE, ' ');
+    .replace(GLOBAL_LITERAL_TOKEN_MARKER_RE, ' ')
+    .replace(/(\d)[\u00a0 ]+(?=\d{3}(?!\d))/g, '$1');
   const parts = withoutTokens.split(/\s+/);
   const result: string[] = [];
 
@@ -839,17 +864,36 @@ export class RagOrchestrator {
     }
 
     // Answer-support check: every digit-bearing token in the rehydrated answer (excluding
-    // synthetic `[TYPE_N]` placeholders and markdown list ordinals) must appear on Unicode
-    // token boundaries in at least one cited chunk's normalized text.
+    // synthetic `[TYPE_N]` placeholders and list ordinals/markers) must appear on Unicode
+    // token boundaries (raw or with numeric separators normalized) in at least one chunk
+    // sent in this request.
     const answerDigitTokens = extractDigitBearingTokens(rehydratedAnswer);
     if (answerDigitTokens.length > 0) {
-      const citedNormalizedTexts = validCitations.map(
-        (cit) => normalizedChunkTextById.get(cit.chunkId) ?? '',
+      const requestNormalizedTexts = request.chunks.map((chunk) => {
+        let normalized = normalizedChunkTextById.get(chunk.chunkId);
+        if (normalized === undefined) {
+          normalized = normalizeForQuoteMatch(chunk.text);
+          normalizedChunkTextById.set(chunk.chunkId, normalized);
+        }
+        return normalized;
+      });
+      const requestNumericNormalizedTexts = requestNormalizedTexts.map(
+        normalizeChunkNumericSeparators,
       );
-      const allDigitsSupported = answerDigitTokens.every((token) =>
-        citedNormalizedTexts.some((chunkText) => matchesOnUnicodeWordBoundary(chunkText, token)),
-      );
-      if (!allDigitsSupported) {
+      let unsupportedDigitCount = 0;
+      for (const token of answerDigitTokens) {
+        const normalizedToken = normalizeNumericToken(token);
+        const isSupported = requestNormalizedTexts.some(
+          (chunkText, idx) =>
+            matchesOnUnicodeWordBoundary(chunkText, token) ||
+            (normalizedToken.length > 0 &&
+              matchesOnUnicodeWordBoundary(requestNumericNormalizedTexts[idx], normalizedToken)),
+        );
+        if (!isSupported) {
+          unsupportedDigitCount += 1;
+        }
+      }
+      if (unsupportedDigitCount > 0) {
         const refusalReason: RagRefusalReason = 'unsupported_digits';
         logger.info('RagOrchestrator', 'Grounded answer refused', {
           refusalReason,
@@ -857,6 +901,7 @@ export class RagOrchestrator {
           durationMs,
           citationCount: validCitations.length,
           requestedChunkCount: request.chunks.length,
+          unsupportedDigitCount,
         });
         return {
           answer: DEFAULT_REFUSAL_ANSWER,
