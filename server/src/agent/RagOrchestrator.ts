@@ -21,6 +21,7 @@ import {
 
 export { DEFAULT_GEMINI_API_VERSION, DEFAULT_GEMINI_MODEL };
 
+export const DEFAULT_RAG_TIMEOUT_MS = 30_000;
 export const MIN_QUOTE_CHARS = 16;
 export const MIN_NUMERIC_QUOTE_CHARS = 3;
 export const MAX_ANSWER_LENGTH = 4000;
@@ -689,7 +690,8 @@ export class RagOrchestrator {
 
   constructor(options: RagOrchestratorOptions = {}) {
     this.model = resolveGeminiModel(options.model);
-    this.rateLimiter = options.rateLimiter ?? new RateLimiter();
+    this.rateLimiter =
+      options.rateLimiter ?? new RateLimiter({ timeoutMs: DEFAULT_RAG_TIMEOUT_MS });
     this.maxOutputTokens = resolveMaxOutputTokens(options.maxOutputTokens);
 
     if (options.genAiClient) {

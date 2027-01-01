@@ -21,6 +21,7 @@ import {
   AiUpstreamPayloadError,
   DEFAULT_GEMINI_API_VERSION,
   DEFAULT_GEMINI_MODEL,
+  DEFAULT_RAG_TIMEOUT_MS,
   DEFAULT_REFUSAL_ANSWER,
   GEMINI_RAG_SCHEMA,
   GEMINI_VISION_SCHEMA,
@@ -1347,6 +1348,62 @@ describe('RagOrchestrator', () => {
       expect(result.refused).toBe(true);
       expect(result.answer).toBe(DEFAULT_REFUSAL_ANSWER);
       expect(result.citations).toEqual([]);
+    }
+  });
+
+  it('uses DEFAULT_RAG_TIMEOUT_MS (30_000ms) so a 10s generateContent call is not aborted', async () => {
+    expect(DEFAULT_RAG_TIMEOUT_MS).toBe(30_000);
+
+    vi.useFakeTimers();
+    try {
+      const responsePayload = JSON.stringify({
+        answer: 'Confirmed after ten seconds.',
+        grounded: true,
+        refused: false,
+        citations: [{ chunkId: 'c1', quote: 'Confirmed after ten seconds under standard terms.' }],
+      });
+
+      const generateContent = vi.fn(
+        ({ config }: { config?: { abortSignal?: AbortSignal } }) =>
+          new Promise<{ text: string }>((resolve, reject) => {
+            const signal = config?.abortSignal;
+            const timer = setTimeout(() => resolve({ text: responsePayload }), 10_000);
+            signal?.addEventListener(
+              'abort',
+              () => {
+                clearTimeout(timer);
+                reject(signal.reason ?? new Error('aborted'));
+              },
+              { once: true },
+            );
+          }),
+      );
+
+      const orchestrator = new RagOrchestrator({
+        genAiClient: { models: { generateContent } } as unknown as GenAiClientLike,
+      });
+
+      const askPromise = orchestrator.askGrounded({
+        question: 'What is confirmed?',
+        chunks: [
+          {
+            chunkId: 'c1',
+            documentTitle: 'Contract',
+            paragraphIndex: 0,
+            text: 'Confirmed after ten seconds under standard terms.',
+          },
+        ],
+      });
+
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await askPromise;
+
+      expect(result.grounded).toBe(true);
+      expect(result.refused).toBe(false);
+      expect(result.answer).toBe('Confirmed after ten seconds.');
+      expect(result.citations).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
     }
   });
 });
