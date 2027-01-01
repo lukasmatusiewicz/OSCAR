@@ -294,6 +294,22 @@ describe('H3 embedding model safety & offline readiness helpers', () => {
     ).toThrow(/escapes the configured cache directory/i);
   });
 
+  it('prevents sibling model directory traversal in resolveSafeEmbedPath', () => {
+    const cacheDir = mkdtempSync(path.join(tmpdir(), 'oscar-embed-model-dir-'));
+    tempDirs.push(cacheDir);
+
+    const modelDir = path.resolve(cacheDir, 'Xenova', 'multilingual-e5-small');
+    const safePath = resolveSafeEmbedPath(
+      cacheDir,
+      'Xenova/multilingual-e5-small',
+      'onnx/model_quantized.onnx',
+    );
+    expect(safePath.startsWith(modelDir + path.sep)).toBe(true);
+    expect(() =>
+      resolveSafeEmbedPath(cacheDir, 'Xenova/multilingual-e5-small', '../other-repo/model.onnx'),
+    ).toThrow(/escapes the configured model directory/i);
+  });
+
   it('reports offline readiness accurately and rejects missing files or symlinks', () => {
     expect(isEmbedderOfflineReady({ cacheDir: '', modelId: DEFAULT_EMBED_MODEL_ID })).toBe(false);
     expect(
