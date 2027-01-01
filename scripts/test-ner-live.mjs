@@ -74,6 +74,55 @@ async function main() {
     });
   }
 
+  const embedEndpoint = `${baseUrl}/api/embed`;
+  const embedStartedAt = Date.now();
+  let embedStatus = 'ERR';
+  let embedDurationMs = 0;
+  let dimSummary = '-';
+
+  try {
+    const response = await fetch(embedEndpoint, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ texts: ['synthetic live smoke query'], mode: 'query' }),
+    });
+
+    embedDurationMs = Date.now() - embedStartedAt;
+
+    if (response.status !== 200) {
+      embedStatus = `HTTP ${response.status}`;
+    } else {
+      const data = await response.json();
+      const valid =
+        Array.isArray(data?.embeddings) &&
+        data.embeddings.length === 1 &&
+        typeof data?.dimension === 'number' &&
+        Number.isInteger(data.dimension) &&
+        data.dimension > 0 &&
+        Array.isArray(data.embeddings[0]) &&
+        data.embeddings[0].length === data.dimension &&
+        data.embeddings[0].every((v) => typeof v === 'number' && Number.isFinite(v));
+
+      if (valid) {
+        embedStatus = 'OK';
+        dimSummary = `dim=${data.dimension}`;
+      } else {
+        embedStatus = 'INVALID_RESPONSE';
+      }
+    }
+  } catch {
+    embedDurationMs = Date.now() - embedStartedAt;
+    embedStatus = 'NETWORK_ERROR';
+  }
+
+  rows.push({
+    doc: 'POST /api/embed (query)',
+    status: embedStatus,
+    time: formatSeconds(embedDurationMs),
+    entities: '-',
+    types: dimSummary,
+  });
+
   console.table(rows);
 
   const failed = rows.filter((row) => row.status !== 'OK');
