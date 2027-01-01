@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { initializeApp, getApps, applicationDefault, App } from 'firebase-admin/app';
 import {
   getFirestore,
@@ -95,15 +96,11 @@ export class FirestoreTaskStore implements ITaskRepository {
 
     if (process.env.FIRESTORE_EMULATOR_HOST) {
       const appName =
-        apps.length > 0
-          ? `oscar-emu-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
-          : undefined;
+        apps.length > 0 ? `oscar-emu-${Date.now()}-${randomBytes(4).toString('hex')}` : undefined;
       app = initializeApp({ projectId }, appName);
     } else {
       const appName =
-        apps.length > 0
-          ? `oscar-app-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`
-          : undefined;
+        apps.length > 0 ? `oscar-app-${Date.now()}-${randomBytes(4).toString('hex')}` : undefined;
       app = initializeApp(
         {
           credential: applicationDefault(),

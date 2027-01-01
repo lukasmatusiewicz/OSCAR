@@ -121,7 +121,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
 
   // Decrypt on tasks change or initial load
   useEffect(() => {
-    decryptAllTasks(tasks);
+    void decryptAllTasks(tasks);
   }, [tasks, decryptAllTasks]);
 
   // Re-attempt decryption whenever hasActiveKey transitions from false to true (e.g., F5 key init)
@@ -183,7 +183,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
           return copy;
         });
       } else if (ClientCryptoService.hasSessionKey()) {
-        (async () => {
+        void (async () => {
           let taskSubkey: Uint8Array | null = null;
           try {
             taskSubkey = await ClientCryptoService.deriveTaskSubkey();
@@ -368,7 +368,7 @@ export function useTasks(initialTasks: TaskEntity[] = [], hasActiveKey?: boolean
       const isLocalOnly = Boolean(localOnlyIdsRef.current[taskId]);
 
       // Re-encrypt updated payload with HKDF task subkey and dispatch to gateway
-      (async () => {
+      void (async () => {
         if (ClientCryptoService.hasSessionKey()) {
           let taskSubkey: Uint8Array | null = null;
           try {
